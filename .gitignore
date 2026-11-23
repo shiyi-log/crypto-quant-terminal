@@ -78,3 +78,7 @@ __pycache__/
 /test_quant.db
 /lefthook.yml
 /量化/
+
+# Playwright 运行截图、报告和本机测试结果
+/output/playwright/
+/vben/test-results/

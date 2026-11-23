@@ -21,7 +21,14 @@ def main() -> int:
         LOG.parent.mkdir(parents=True, exist_ok=True)
         with LOG.open("a") as fh:
             fh.write(f"{now.isoformat()} sleeping until {target.isoformat()}\n")
-        time.sleep(max(1.0, (target - now).total_seconds()))
+        # Sleep in bounded chunks: a single 24h sleep can be lost across
+        # macOS suspend/clock changes and never wake at the boundary.
+        while True:
+            current = datetime.now().astimezone()
+            remaining = (target - current).total_seconds()
+            if remaining <= 0:
+                break
+            time.sleep(min(300.0, remaining))
         # macOS sleep can return a few hundred ms early.  The runner keys the
         # DVOL observation to the UTC-day boundary, so a pre-boundary wake
         # would record the previous day and fail as unknown.

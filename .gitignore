@@ -85,3 +85,6 @@ __pycache__/
 
 # Turborepo 本机构建缓存
 .turbo/
+
+# 本机构建缓存
+.build/

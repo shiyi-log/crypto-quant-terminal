@@ -82,3 +82,6 @@ __pycache__/
 # Playwright 运行截图、报告和本机测试结果
 /output/playwright/
 /vben/test-results/
+
+# Turborepo 本机构建缓存
+.turbo/

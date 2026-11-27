@@ -1,8 +1,8 @@
 {
-  "cash_equity": 49787.65132213259,
+  "cash_equity": 49687.99399068768,
   "initial_equity": 50000.0,
-  "last_equity": 54717.4457303849,
-  "last_timestamp": 1795305605357,
+  "last_equity": 54617.78839893999,
+  "last_timestamp": 1795737606732,
   "positions": {
     "1792886405422-1795766400000-80000.0": {
       "entry_premium_usd": 719.1369755000001,

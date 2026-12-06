@@ -28,6 +28,27 @@ def isolated_dsn():
     return make_conninfo(**config, connect_timeout=5)
 
 
+def control_orderflow(admin, schema):
+    """通过标准输入控制缺表故障，避免暴露测试专用的 HTTP 路由。"""
+    active = "orderflow_surge_events"
+    unavailable = "orderflow_surge_events_fixture_unavailable"
+    for line in sys.stdin:
+        match line.rstrip("\n"):
+            case "interrupt-orderflow":
+                source, target, signal = active, unavailable, "orderflow-unavailable"
+            case "restore-orderflow":
+                source, target, signal = unavailable, active, "orderflow-available"
+            case _:
+                raise ValueError("订单流联测夹具收到未知控制指令；请检查测试端发送的命令")
+        # 表名固定，只在本轮生成的测试 schema 中重命名表。
+        statement = sql.SQL("ALTER TABLE {} RENAME TO {}").format(
+            sql.Identifier(schema, source), sql.Identifier(target),
+        )
+        admin.execute(statement)
+        # 提交完成后再发信号，避免页面刷新时仍读到变更前的状态。
+        print(signal, flush=True)
+
+
 def main(directory):
     dsn = isolated_dsn()
     os.environ["QUANT_AUTH_DIR"] = str(directory / "auth")
@@ -43,6 +64,7 @@ def main(directory):
     with psycopg.connect(dsn, autocommit=True) as admin:
         if not 170000 <= admin.info.server_version < 180000:
             raise RuntimeError("Use an isolated PostgreSQL 17 test database")
+        admin.execute("SET lock_timeout TO '2s'")
         store = DataStore(root=directory, dsn=dsn, schema=schema, max_connections=2)
         try:
             store.migrate_schema()
@@ -67,7 +89,7 @@ def main(directory):
                 worker.start()
                 try:
                     print("ready", flush=True)
-                    sys.stdin.read()  # Parent closes stdin after the browser assertions.
+                    control_orderflow(admin, schema)  # 父进程关闭标准输入后退出夹具。
                 finally:
                     server.shutdown()
                     worker.join()

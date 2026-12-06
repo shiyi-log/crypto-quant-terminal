@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { installDemoFixture } from './demo-fixture';
@@ -45,7 +46,7 @@ function send(
   });
 }
 
-test('订单流统计使用真实登录、HTTP 和隔离 PostgreSQL', async ({ page }) => {
+test('订单流统计在隔离 PostgreSQL 查询失败后可刷新恢复', async ({ page }) => {
   const dsn = process.env.QUANT_ORDERFLOW_E2E_TEST_DSN;
   test.skip(
     !dsn,
@@ -72,18 +73,21 @@ test('订单流统计使用真实登录、HTTP 和隔离 PostgreSQL', async ({ p
   const closed = new Promise<number | null>((resolve) =>
     backend.once('close', resolve),
   );
+  const failure = once(backend, 'error').then(([error]) => {
+    throw error;
+  });
+  const signals = createInterface({ input: backend.stdout });
+  const lines = signals[Symbol.asyncIterator]();
+  async function expectSignal(signal: string) {
+    const actual = await Promise.race([
+      lines.next().then(({ value }) => value),
+      failure,
+    ]);
+    expect(actual).toBe(signal);
+  }
   backend.stdin.on('error', () => {});
   try {
-    const ready = await Promise.race([
-      once(backend.stdout, 'data').then(([chunk]: [Buffer]) =>
-        chunk.toString(),
-      ),
-      once(backend, 'error').then(([error]) => {
-        throw error;
-      }),
-      closed.then(() => ''),
-    ]);
-    expect(ready).toBe('ready\n');
+    await expectSignal('ready');
     expect((await send(socket, statsPath)).status).toBe(401);
 
     const fixture = await installDemoFixture(page);
@@ -187,6 +191,39 @@ test('订单流统计使用真实登录、HTTP 和隔离 PostgreSQL', async ({ p
       );
     }
 
+    const refresh = page.getByRole('button', { name: '刷新统计' });
+    const alert = page.getByRole('alert');
+    const statsUrl = origin + statsPath + btcQuery;
+    // 等隔离数据库确认故障已生效，再从浏览器发起真实查询。
+    backend.stdin.write('interrupt-orderflow\n');
+    await expectSignal('orderflow-unavailable');
+    const [unavailable] = await Promise.all([
+      page.waitForResponse(statsUrl),
+      refresh.click(),
+    ]);
+    expect(unavailable.status()).toBe(503);
+    expect(await unavailable.json()).toEqual({
+      detail: '数据库暂时不可用，请检查 PostgreSQL 服务',
+    });
+    await expect(alert).toHaveText(
+      '刷新失败。下方为上次读取的结果，请刷新重试。',
+    );
+    await expect(cells).toHaveText(['1', '0.00%', '0.00%', '未知']);
+
+    backend.stdin.write('restore-orderflow\n');
+    await expectSignal('orderflow-available');
+    const [recovered] = await Promise.all([
+      page.waitForResponse(statsUrl),
+      refresh.click(),
+    ]);
+    expect(recovered.status()).toBe(200);
+    expect(await recovered.request().headerValue('authorization')).toBe(
+      'Bearer ' + token,
+    );
+    expect(await recovered.json()).toEqual(JSON.parse(current.body.toString()));
+    await expect(alert).toHaveCount(0);
+    await expect(cells).toHaveText(['1', '0.00%', '0.00%', '未知']);
+
     await page.getByLabel('交易对').selectOption('ETH/USDT:USDT');
     await expect
       .poll(() => verified)
@@ -204,6 +241,7 @@ test('订单流统计使用真实登录、HTTP 和隔离 PostgreSQL', async ({ p
     try {
       await closed;
     } finally {
+      signals.close();
       clearTimeout(cleanup);
       await rm(directory, { force: true, recursive: true });
     }

@@ -2,8 +2,9 @@
 
 `DemoEvidenceStore` 把清洗后的账户事实原文、请求证据和引用关系固定在 PostgreSQL。
 迁移为 `database/demo_migrations/0005_account_evidence_archive.sql`，不改写 0001–0004。
-普通初始化不隐式安装结构；运维先显式执行全局迁移，再执行 DemoStore 的
-`ensure_schema()`，运行时使用 `check_schema()` 核对迁移身份。
+普通初始化不隐式安装结构；运维先显式执行全局迁移，再执行 `DemoEvidenceStore` 自身的
+`ensure_schema()` 安装共享 Demo 迁移，运行时使用 `check_schema()` 核对迁移身份。
+证据归档不继承订单存储，不暴露订单预占、发单领取或成交写入接口。
 
 ## 采集接口
 

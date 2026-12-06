@@ -279,7 +279,8 @@ def _distribution(values: deque[float]) -> dict[str, Any]:
 
 class MarketLiveService:
     def __init__(
-        self, *, verifier: Callable[[str], Any], allowed_origins: set[str] | frozenset[str],
+        self, *, verifier: Callable[[str], Any],
+        allowed_origins: set[str] | frozenset[str] | Callable[[], frozenset[str]],
         intervals: frozenset[str] = DEFAULT_INTERVALS,
         upstream_connector: Callable[[str], Any] | None = None, archive: Any = None,
         surge_detector: VolumeSurgeDetector | None = None,
@@ -291,7 +292,8 @@ class MarketLiveService:
         if min(auth_timeout, auth_check_interval, flush_interval, send_timeout, retry_initial,
                retry_max) <= 0 or max_subscriptions < 1:
             raise ValueError("timeouts and subscription limit must be positive")
-        self.verifier, self.allowed_origins = verifier, frozenset(allowed_origins)
+        self.verifier = verifier
+        self.allowed_origins = allowed_origins if callable(allowed_origins) else frozenset(allowed_origins)
         self.intervals = frozenset(intervals)
         self.upstream_connector, self.archive = upstream_connector, archive
         self.surge_sink = surge_sink
@@ -401,9 +403,14 @@ class MarketLiveService:
 
     async def websocket(self, request: web.Request) -> web.StreamResponse:
         origin = request.headers.get("Origin")
-        if (origin is not None and origin not in self.allowed_origins) or (
-            origin is None and request.remote not in LOCAL_ADDRESSES
-        ):
+        if origin is not None:
+            allowed_origins = self.allowed_origins
+            if callable(allowed_origins):
+                allowed_origins = await asyncio.to_thread(allowed_origins)
+            reject_origin = origin not in allowed_origins
+        else:
+            reject_origin = request.remote not in LOCAL_ADDRESSES
+        if reject_origin:
             raise web.HTTPForbidden(text="Origin not allowed")
         if request.query:
             raise web.HTTPBadRequest(text="Use the first WebSocket message for authentication")
@@ -753,7 +760,9 @@ def main() -> None:
     archive = CandleArchiveWriter(auth_service.get_store)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = create_app(
-        verifier=auth_service.verify_token, allowed_origins=auth_service.ALLOWED_ORIGINS,
+        verifier=auth_service.verify_token,
+        allowed_origins=(auth_service.browser_origins if auth_service.managed_ports_enabled()
+                         else auth_service.ALLOWED_ORIGINS),
         intervals=frozenset(auth_service.BINANCE_INTERVALS), archive=archive,
     )
     # An access token is forbidden in the URL; also keep arbitrary queries out of logs.

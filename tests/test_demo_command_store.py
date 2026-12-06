@@ -11,7 +11,6 @@ import pytest
 
 from data_store import DataStore
 from demo_evidence_store import DemoEvidenceStore
-from demo_store import DemoStore
 from runtime_config import load_environment
 
 load_environment()
@@ -41,6 +40,14 @@ def binding(account='command-account', **changes):
 def submit(store, **changes):
     return store.enqueue(binding_id='binding-1', command_id='command-1', kind='pause_entries',
                          actor='operator-1', reason_code='operator_pause', submitted_ms=1000, **changes)
+
+
+def test_offline_passive_ledger_does_not_expose_order_or_fill_methods():
+    # 被动命令账本的调用方不能借命令接口接触订单、提交状态或成交事实。
+    ledger = api().DemoCommandStore(object(), 'command-account')
+    for name in ('get_order', 'reserve_order', 'claim_submission', 'record_fill'):
+        with pytest.raises(AttributeError):
+            getattr(ledger, name)
 
 
 def test_offline_frozen_binding_keeps_deep_copies_and_never_claims_authenticity():
@@ -343,7 +350,12 @@ def database():
     data = DataStore(dsn=dsn, schema=schema, max_connections=6)
     try:
         data.migrate_schema()
-        DemoStore(data).ensure_schema()
+        commands = api().DemoCommandStore(data, 'schema-check')
+        # 启动预检不能创建结构；只有显式安装后才允许通过。
+        with pytest.raises(RuntimeError, match='Demo migrations missing'):
+            commands.check_schema()
+        commands.ensure_schema()
+        assert commands.check_schema() is True
         with data._connection() as conn:
             assert conn.execute('SELECT current_database() AS name').fetchone()['name'] == 'quant_test'
         yield data

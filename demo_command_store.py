@@ -9,7 +9,8 @@ import logging
 import re
 
 from demo_evidence_store import DemoEvidenceStore, HASHES
-from demo_store import DemoStore
+from demo_schema import check_demo_schema, ensure_demo_schema
+from demo_store import ENVIRONMENT
 
 LOGGER = logging.getLogger(__name__)
 SCOPE = ('environment', 'account_id', 'stage_id', 'strategy_version_id', 'run_id')
@@ -99,12 +100,21 @@ class FrozenCommandBinding:
         return _hash(self.to_dict())
 
 
-class DemoCommandStore(DemoStore):
-    """只有数据库事务；claim票据不证明进程锁、批准或实际执行。"""
+class DemoCommandStore:
+    """仅持久化被动命令；领取票据不证明进程锁、批准或实际执行。"""
 
     def __init__(self, data_store, account_id):
+        self.store = data_store
         self.account_id = _id(account_id)
-        super().__init__(data_store, 'command_control')
+        self.environment = ENVIRONMENT
+
+    def ensure_schema(self):
+        """仅在显式运维操作中安装现有 Demo 迁移。"""
+        return ensure_demo_schema(self.store)
+
+    def check_schema(self):
+        """只读核对已安装迁移及校验和，缺失时禁止继续。"""
+        return check_demo_schema(self.store)
 
     def _account(self):
         return self.environment, self.account_id
@@ -331,22 +341,28 @@ class DemoCommandStore(DemoStore):
         LOGGER.info('Demo 被动命令已提交 类型=%s 状态=%s；尚未执行交易', kind, state['status'])
         return self._receipt(state)
 
-    def get(self, command_id):
+    def _read_command(self, command_id, *, include_events):
         command_id = _id(command_id)
         with self.store._connection() as conn:
             self._lock(conn)
-            state = self._state(conn, command_id)
-        return deepcopy(state)
+            rows = self._chain(conn) if include_events else None
+            state = self._state(conn, command_id, rows)
+            events = ([deepcopy(row['payload']) for row in rows if row['command_id'] == command_id]
+                      if rows is not None and state is not None else [])
+        return deepcopy(state), events
+
+    def get(self, command_id):
+        state, _ = self._read_command(command_id, include_events=False)
+        return state
 
     def events(self, command_id):
-        command_id = _id(command_id)
-        with self.store._connection() as conn:
-            self._lock(conn)
-            rows = self._chain(conn)
-            if self._state(conn, command_id, rows) is None:
-                return []
-            result = [deepcopy(row['payload']) for row in rows if row['command_id'] == command_id]
-        return result
+        _, events = self._read_command(command_id, include_events=True)
+        return events
+
+    def get_command_snapshot(self, command_id):
+        """在同一账户事务锁内读取已提交状态和有序事件，不产生处理票据。"""
+        state, events = self._read_command(command_id, include_events=True)
+        return {'command': state, 'events': events}
 
     def unresolved_commands(self):
         """在账户锁内重放全部意图，只列出仍需保守处理的状态。"""

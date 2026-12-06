@@ -402,18 +402,18 @@ class TrxBackfillTests(unittest.TestCase):
             self.assertEqual(stored[1]["extras"], rows[1]["extras"])
             summary = conn.execute("SELECT rows,first_timestamp,last_timestamp FROM candle_datasets").fetchone()
             self.assertEqual(summary["rows"], 2)
-            # A later unversioned file cannot erase either a WS fact or the
-            # official source/taker evidence of the new historical row.
+            # 后续未版本化的文件不能覆盖带 live_event_timestamp 的 WS 事实或新历史行的官方 source/taker 证据
             from data_store import DataStore
             store = DataStore(dsn=os.environ["QUANT_TEST_DATABASE_URL"], schema=schema)
-            store._sql = sql
+            self.addCleanup(store.close)
+            # deep copy 并替换两字段：extras 改为 {"closed": True}，close 改为 9.0
             stale = deepcopy(rows)
             for row in stale:
                 row["extras"] = {"closed": True}
                 row["close"] = 9.0
-            stale_values = [[Jsonb(row[key]) if key == "extras" else row[key] for key in columns] for row in stale]
-            blocked = store._copy_upsert(conn, "candles", list(columns), [*IDENTITY, "timestamp"], stale_values)
-            self.assertEqual(blocked["written"], 0)
+            # upsert_candles 接收 list[dict]，键为 columns（*IDENTITY, timestamp, *OHLCV, extras, source_key）
+            written = store.upsert_candles(*identity("5m"), stale, source_key=None)
+            self.assertEqual(written, 0)
             stored_again = conn.execute("SELECT timestamp,extras FROM candles ORDER BY timestamp").fetchall()
             self.assertEqual(stored_again, stored)
             window = list(windows(BASE, BASE + 600_000, "5m"))[0]

@@ -7,6 +7,7 @@ from logging.handlers import RotatingFileHandler
 import json
 from pathlib import Path
 
+from local_service_ports import managed_ports_required
 from service_state import atomic_json, desired_state, lifecycle_lock, set_desired, timestamp
 
 
@@ -73,22 +74,34 @@ def run_lifecycle(manager, action: str, selected: list, root: Path) -> int:
     return 0
 
 
-def service_snapshot(manager, root: Path, selected: list | None = None) -> list[dict]:
+def service_snapshot(manager, root: Path, selected: list | None = None, *,
+                     adopt_ports: bool = False) -> list[dict]:
     try:
         previous = json.loads((root / "database/runtime/service_supervisor.json").read_text())
         last_records = {item["key"]: item for item in previous.get("services", [])}
     except (OSError, ValueError, TypeError, KeyError):
         last_records = {}
     result = []
+    managed = managed_ports_required()
     for spec in (selected if selected is not None else manager.services(root).values()):
         try:
             desired, updated = desired_state(root, spec.name)
             error = None
         except RuntimeError:
             desired, updated, error = "unknown", None, "service_control_invalid"
+        port = None if managed else spec.port
         try:
             pids = manager.find_processes(spec, allow_legacy=False)
-            reason = manager.health(spec) if pids else "not_running"
+            if pids and spec.port is not None and managed:
+                if adopt_ports and desired != "stopped" and error is None:
+                    # Only supervision holds the lifecycle lock while refreshing.
+                    actual = manager.refresh_running_port(spec, root, pids)
+                else:
+                    actual = manager.resolved_service(spec, root, pids)
+                port = actual.port
+                reason = manager.health(actual) if port is not None else "listener_unverified"
+            else:
+                reason = manager.health(spec) if pids else "not_running"
         except (OSError, RuntimeError):
             pids, reason, error = [], "process_probe_failed", "process_probe_failed"
         if error == "service_control_invalid":
@@ -97,7 +110,7 @@ def service_snapshot(manager, root: Path, selected: list | None = None) -> list[
             reason = "operator_stopped"
         if not pids and desired == "running" and error is None:
             error = last_records.get(spec.name, {}).get("last_error")
-        result.append({"key": spec.name, "name": spec.label, "port": spec.port,
+        result.append({"key": spec.name, "name": spec.label, "port": port,
                        "desired_state": desired, "running": bool(pids),
                        "pid": str(pids[0]) if pids else None, "pids": pids,
                        "health_reason": reason, "last_error": error, "updated_at": updated})
@@ -122,7 +135,7 @@ def write_supervisor_log(root: Path, message: str, *, max_bytes: int = 10_485_76
 
 def supervise_once(manager, selected: list, root: Path) -> list[dict]:
     with lifecycle_lock(root):
-        records = service_snapshot(manager, root, selected)
+        records = service_snapshot(manager, root, selected, adopt_ports=True)
         database_checked = False
         database_error = False
         for spec, record in zip(selected, records):

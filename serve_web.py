@@ -19,16 +19,20 @@ import functools
 import http.client
 import http.server
 import os
-import socket
-import select
+from pathlib import Path
 import sys
 import urllib.parse
 
+ROOT = Path(__file__).resolve().parent
 UPSTREAM = ("127.0.0.1", 8890)
 PROXY_PREFIXES = ("/api/", "/auth/")
 
 NO_STORE_SUFFIX = (".html",)
 NO_STORE_PREFIX = ("_app-config",)
+
+
+def _is_proxy_path(method: str, path: str) -> bool:
+    return path.startswith(PROXY_PREFIXES) or (method == "GET" and path == "/run_progress.json")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -37,7 +41,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     timeout = 15
 
     def end_headers(self):
-        path = self.path.split("?")[0]
+        path = urllib.parse.urlsplit(self.path).path
+        if _is_proxy_path(self.command, path):
+            # 动态响应及上游不可用错误，都不能使用静态资源缓存策略。
+            self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+            return
         name = os.path.basename(path)
         no_store = (
             path.endswith("/")
@@ -62,30 +71,46 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
     def _proxy(self, method: str) -> bool:
-        """Reverse-proxy /api/* and /auth/* to auth_service (8890)."""
+        """Forward API, auth and progress requests to the current auth service."""
         parsed = urllib.parse.urlsplit(self.path)
-        if not parsed.path.startswith(PROXY_PREFIXES):
+        if not _is_proxy_path(method, parsed.path):
             return False
+        upstream = UPSTREAM
+        if os.environ.get("QUANT_MANAGED_PORTS") == "1":
+            from local_service_ports import active_port
+
+            port = active_port(ROOT, "auth")
+            if port is None:
+                self.send_error(503, "Auth service unavailable")
+                return True
+            upstream = ("127.0.0.1", port)
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in ("host", "content-length", "connection")}
-        headers["Host"] = "127.0.0.1:8890"
-        conn = http.client.HTTPConnection(*UPSTREAM, timeout=30)
+        headers["Host"] = f"{upstream[0]}:{upstream[1]}"
+        conn = http.client.HTTPConnection(*upstream, timeout=30)
         path = parsed.path + (("?" + parsed.query) if parsed.query else "")
-        conn.request(method, path, body=body, headers=headers)
-        resp = conn.getresponse()
-        data = resp.read()
-        self.send_response(resp.status)
-        for key, value in resp.getheaders():
-            if key.lower() in ("content-length", "transfer-encoding", "connection"):
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            status, response_headers = resp.status, resp.getheaders()
+        except (OSError, http.client.HTTPException):
+            # The service may have moved since resolution. Do not retry a write.
+            self.send_error(502, "Auth service connection failed")
+            return True
+        finally:
+            conn.close()
+        self.send_response(status)
+        for key, value in response_headers:
+            if key.lower() in ("content-length", "transfer-encoding", "connection", "cache-control"):
                 continue
             self.send_header(key, value)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         if method != "HEAD":
             self.wfile.write(data)
-        conn.close()
         return True
 
     def do_GET(self):
@@ -105,6 +130,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_PUT(self):
         if self._proxy("PUT"):
+            return
+        self.send_error(404)
+
+    def do_PATCH(self):
+        if self._proxy("PATCH"):
             return
         self.send_error(404)
 

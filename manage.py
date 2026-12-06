@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import argparse
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 import getpass
+import ipaddress
 import math
 import os
 from pathlib import Path
@@ -27,6 +28,7 @@ import uuid
 
 from runtime_config import load_environment
 from gate_registry import GateRegistry
+import local_service_ports
 import service_supervision
 from service_logs import start_sink
 
@@ -396,6 +398,66 @@ def port_busy(port: int) -> bool:
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+def _existing_owned_port(root: Path, pids: list[int]) -> int | None:
+    if len(pids) != 1:
+        return None
+    registered = local_service_ports.registered_ports(root)
+    bindings = local_service_ports.listeners()
+    pid = pids[0]
+    candidates = [port for port in bindings.get(pid, {}) if port in registered
+                  and local_service_ports.port_owned_by(bindings, port, pid)]
+    if len(candidates) != 1:
+        return None
+    return candidates[0]
+
+
+def resolved_service(spec: Service, root: Path, pids: list[int]) -> Service:
+    if spec.port is None or not local_service_ports.managed_ports_required():
+        return spec
+    port = None
+    try:
+        entry = local_service_ports.read_ports(root).get(spec.name)
+        if entry is None:
+            port = _existing_owned_port(root, pids)
+        elif entry.get("pid") in pids:
+            port = local_service_ports.active_port(root, spec.name)
+    except (OSError, RuntimeError):
+        pass
+    return replace(spec, port=port)
+
+
+def refresh_running_port(spec: Service, root: Path, pids: list[int]) -> Service:
+    if spec.port is None or not local_service_ports.managed_ports_required():
+        return spec
+    try:
+        active = local_service_ports.active_port(root, spec.name)
+        entry = local_service_ports.read_ports(root).get(spec.name)
+        if active is not None and entry and entry.get("pid") in pids:
+            return replace(spec, port=active)
+        port = _existing_owned_port(root, pids)
+        if port is not None:
+            local_service_ports.record_port(root, spec.name, port, pids[0])
+        return replace(spec, port=port)
+    except (OSError, RuntimeError):
+        return replace(spec, port=None)
+
+
+def _adopt_dependencies(spec: Service, root: Path) -> None:
+    names = {
+        "web": ("auth",), "auth": ("api", "webserver", "web", "market-live"),
+        "market-live": ("web",),
+    }.get(spec.name, ())
+    if not names:
+        return
+    registered = services(root)
+    commands = process_commands()
+    for name in names:
+        upstream = registered[name]
+        pids = find_processes(upstream, commands, allow_legacy=False)
+        if pids:
+            refresh_running_port(upstream, root, pids)
+
+
 def health(spec: Service) -> str:
     if spec.port is None:
         return "无 HTTP 端口"
@@ -433,7 +495,9 @@ def start_service(spec: Service, root: Path = ROOT) -> bool:
         raise RuntimeError("真实下单门禁已关闭，拒绝启动非 dry-run 交易服务")
     existing = find_processes(spec, allow_legacy=False)
     if existing:
-        print(f"{spec.label}：复用 PID {','.join(map(str, existing))}，{health(spec)}")
+        resolved = refresh_running_port(spec, root, existing)
+        state = "监听未验证" if spec.port is not None and resolved.port is None else health(resolved)
+        print(f"{spec.label}：复用 PID {','.join(map(str, existing))}，{state}")
         return True
     legacy = find_processes(spec, allow_legacy=True)
     if legacy:
@@ -466,8 +530,6 @@ def start_service(spec: Service, root: Path = ROOT) -> bool:
         ) if not value]
         if missing:
             raise RuntimeError("strategy-lab 缺少风险闸门身份：" + ", ".join(missing))
-    if spec.port and port_busy(spec.port):
-        raise RuntimeError(f"端口 {spec.port} 已被其他进程占用；请查看端口所属服务")
     if spec.script and not spec.script.is_file():
         raise RuntimeError(f"缺少入口文件：{spec.script}")
     if spec.name == "web" and not (root / "web/index.html").is_file():
@@ -476,24 +538,94 @@ def start_service(spec: Service, root: Path = ROOT) -> bool:
         config = spec.cwd / spec.command[spec.command.index("--config") + 1]
         if not config.is_file():
             raise RuntimeError(f"缺少本地交易配置：{config}，请按运维文档创建")
-    logs = root / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    _sink, output = start_sink(root, logs / f"{spec.name}.log")
-    environment = os.environ.copy()
-    environment["PYTHONPATH"] = str(root) + os.pathsep + environment.get("PYTHONPATH", "")
-    try:
-        child = subprocess.Popen(spec.command, cwd=spec.cwd, stdin=subprocess.DEVNULL,
-                                 stdout=output, stderr=subprocess.STDOUT,
-                                 start_new_session=True, env=environment)
-    finally:
-        output.close()
-    pid_file(root, spec).write_text(str(child.pid) + "\n", encoding="utf-8")
+    if spec.port is not None:
+        if local_service_ports.managed_ports_required():
+            _adopt_dependencies(spec, root)
+            return _start_listener(spec, root)
+        if port_busy(spec.port):
+            raise RuntimeError(f"端口 {spec.port} 已被其他进程占用；请查看端口所属服务")
+    child = _spawn_service(spec, root, spec.command, {})
     time.sleep(0.4)
     if child.poll() is not None:
         pid_file(root, spec).unlink(missing_ok=True)
         raise RuntimeError(f"{spec.label} 启动失败，查看 logs/{spec.name}.log")
     print(f"{spec.label}：已启动 PID {child.pid}")
     return True
+
+
+def _spawn_service(spec: Service, root: Path, command: tuple[str, ...],
+                   overrides: dict[str, str]) -> subprocess.Popen:
+    logs = root / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    _sink, output = start_sink(root, logs / f"{spec.name}.log")
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = str(root) + os.pathsep + environment.get("PYTHONPATH", "")
+    environment.update(overrides)
+    try:
+        child = subprocess.Popen(command, cwd=spec.cwd, stdin=subprocess.DEVNULL,
+                                 stdout=output, stderr=subprocess.STDOUT,
+                                 start_new_session=True, env=environment)
+    finally:
+        output.close()
+    pid_file(root, spec).write_text(str(child.pid) + "\n", encoding="utf-8")
+    return child
+
+
+def _listener_host(spec: Service) -> str:
+    host = "127.0.0.1"
+    if spec.mode:
+        for index, arg in enumerate(spec.command):
+            if arg == "--config":
+                try:
+                    config = json.loads((spec.cwd / spec.command[index + 1]).read_text(encoding="utf-8"))
+                    host = config.get("api_server", {}).get("listen_ip_address", host)
+                except (OSError, ValueError, AttributeError) as exc:
+                    raise RuntimeError(f"{spec.label}：无法确认启动配置的监听地址") from exc
+        host = os.getenv("FREQTRADE__API_SERVER__LISTEN_IP_ADDRESS", host)
+    elif spec.name == "market-live":
+        host = os.getenv("QUANT_LIVE_BIND", host)
+    try:
+        address = ipaddress.IPv4Address(host)
+    except (ipaddress.AddressValueError, TypeError) as exc:
+        raise RuntimeError(f"{spec.label}：托管服务需要 IPv4 本机监听地址") from exc
+    if str(address) not in {"127.0.0.1", "0.0.0.0"}:
+        raise RuntimeError(f"{spec.label}：托管服务需从 127.0.0.1 访问")
+    return str(address)
+
+
+def _start_listener(spec: Service, root: Path) -> bool:
+    assert spec.port is not None
+    host = _listener_host(spec)
+    attempted: set[int] = set()
+    while True:
+        occupied = {port for ports in local_service_ports.listeners().values() for port in ports}
+        port = local_service_ports.select_port(root, spec.name, spec.port, host, excluded=attempted | occupied)
+        attempted.add(port)
+        command = spec.command
+        overrides = {"QUANT_MANAGED_PORTS": "1"}
+        if spec.mode:
+            overrides["FREQTRADE__API_SERVER__LISTEN_PORT"] = str(port)
+        else:
+            index = command.index("--port") + 1
+            command = (*command[:index], str(port), *command[index + 1:])
+        local_service_ports.record_port(root, spec.name, port)
+        child = _spawn_service(spec, root, command, overrides)
+        deadline = time.monotonic() + 15.0
+        while child.poll() is None and time.monotonic() < deadline:
+            bindings = local_service_ports.listeners(port)
+            if local_service_ports.port_owned_by(bindings, port, child.pid) and child.poll() is None:
+                local_service_ports.record_port(root, spec.name, port, child.pid)
+                print(f"{spec.label}：已启动 PID {child.pid}，端口 {port}")
+                return True
+            time.sleep(0.2)
+        if child.poll() is None:
+            # A trade worker can survive failed API startup. Preserve it for
+            # diagnosis; never start a duplicate worker.
+            raise RuntimeError(f"{spec.label}：PID {child.pid} 尚未确认端口 {port}，保留进程，查看日志")
+        pid_file(root, spec).unlink(missing_ok=True)
+        if spec.mode != "trade" and local_service_ports.bind_busy(host, port):
+            continue
+        raise RuntimeError(f"{spec.label} 启动失败，查看 logs/{spec.name}.log")
 
 
 def stop_service(spec: Service, root: Path = ROOT, timeout: float = 10) -> bool:
@@ -519,40 +651,58 @@ def stop_service(spec: Service, root: Path = ROOT, timeout: float = 10) -> bool:
     pid_file(root, spec).unlink(missing_ok=True)
     if not pids:
         print(f"{spec.label}：未运行")
+    if spec.port is not None and local_service_ports.managed_ports_required():
+        entry = local_service_ports.read_ports(root).get(spec.name)
+        if entry is not None:
+            local_service_ports.record_port(root, spec.name, entry["port"])
     return True
 
 
-def status(selected: list[Service]) -> int:
+def status(selected: list[Service], root: Path = ROOT) -> int:
     commands = process_commands()
+    web_port = None
     for spec in selected:
         pids = find_processes(spec, commands)
         if pids:
-            print(f"{spec.label}：运行中 PID {','.join(map(str, pids))}，{health(spec)}")
+            resolved = resolved_service(spec, root, pids)
+            if resolved.port is not None:
+                state = f"端口 {resolved.port}，{health(resolved)}"
+            else:
+                state = "监听未验证" if spec.port is not None else health(resolved)
+            print(f"{spec.label}：运行中 PID {','.join(map(str, pids))}，{state}")
+            if spec.name == "web":
+                web_port = resolved.port
         elif spec.port and port_busy(spec.port):
             print(f"{spec.label}：端口 {spec.port} 有其他服务占用")
         else:
             print(f"{spec.label}：未运行")
-    print("前端地址：http://127.0.0.1:8888")
+    if web_port is None:
+        web_port = (local_service_ports.active_port(root, "web") if local_service_ports.managed_ports_required()
+                    else local_service_ports.PREFERRED["web"])
+    if web_port is not None:
+        print(f"前端地址：http://127.0.0.1:{web_port}")
     return 0
 
 
-def run_command(command: list[str], cwd: Path = ROOT) -> None:
-    # 子命令可能接收临时连接串，日志只显示经过脱敏的参数。
-    visible = []
-    redact_next = False
-    sensitive = {"--dsn", "--password", "--token", "--secret"}
-    for argument in command:
-        if redact_next:
-            visible.append("<已隐藏>")
-            redact_next = False
-        elif argument in sensitive:
-            visible.append(argument)
-            redact_next = True
-        elif "=" in argument and argument.split("=", 1)[0] in sensitive:
-            visible.append(argument.split("=", 1)[0] + "=<已隐藏>")
-        else:
-            visible.append(argument)
-    print("执行：" + shlex.join(visible), flush=True)
+def run_command(command: list[str], cwd: Path = ROOT, *, log_label: str | None = None) -> None:
+    if log_label is None:
+        # 子命令可能接收临时连接串，日志只显示经过脱敏的参数。
+        visible = []
+        redact_next = False
+        sensitive = {"--dsn", "--password", "--token", "--secret"}
+        for argument in command:
+            if redact_next:
+                visible.append("<已隐藏>")
+                redact_next = False
+            elif argument in sensitive:
+                visible.append(argument)
+                redact_next = True
+            elif "=" in argument and argument.split("=", 1)[0] in sensitive:
+                visible.append(argument.split("=", 1)[0] + "=<已隐藏>")
+            else:
+                visible.append(argument)
+        log_label = shlex.join(visible)
+    print("执行：" + log_label, flush=True)
     subprocess.run(command, cwd=cwd, check=True)
 
 
@@ -764,7 +914,7 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | Non
         configs = list(stage.glob("_app-config*.js"))
         if not configs:
             raise RuntimeError("前端产物缺少运行时配置 _app-config*.js")
-        target_url = api_url or os.getenv("API_URL", "http://127.0.0.1:8890/api")
+        target_url = api_url or os.getenv("API_URL", "/api")
         for config in configs:
             content = config.read_text(encoding="utf-8")
             replacement = '"VITE_GLOB_API_URL":' + json.dumps(target_url)
@@ -981,9 +1131,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "storage":
             from tools.storage_migration import main as storage_main
             return storage_main(args.storage_args)
-        if args.action in {"sync", "shot"}:
-            file = "data_sync.py" if args.action == "sync" else "shot.py"
-            run_command([sys.executable, str(ROOT / file), *extras])
+        if args.action == "sync":
+            run_command([sys.executable, str(ROOT / "data_sync.py"), *extras])
+            return 0
+        if args.action == "shot":
+            # 路由和地址参数可携带凭据，原样传给截图程序，日志只记固定动作。
+            run_command([sys.executable, str(ROOT / "shot.py"), *extras], log_label="前端截图")
             return 0
     except subprocess.CalledProcessError as exc:
         print(f"操作失败：子命令退出码 {exc.returncode}", file=sys.stderr)

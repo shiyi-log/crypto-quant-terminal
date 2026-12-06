@@ -13,7 +13,9 @@ import hashlib
 import json
 import re
 
-from demo_store import DemoStore, _scrub_text
+from demo_schema import check_demo_schema, ensure_demo_schema
+from demo_store import ENVIRONMENT
+from evidence_redaction import scrub_text
 
 KINDS = frozenset(
     {
@@ -152,7 +154,7 @@ def _sanitize(value, depth=0):
                 or len(key) > 256
                 or "://" in key
                 or any(ord(char) < 32 for char in key)
-                or _scrub_text(key) != key
+                or scrub_text(key) != key
             ):
                 raise ValueError("invalid evidence key")
             if not SECRET.search(re.sub(r"[^a-zA-Z0-9]", "", key)):
@@ -167,7 +169,7 @@ def _sanitize(value, depth=0):
     if isinstance(value, str):
         if len(value) > MAX_BYTES:
             raise ValueError("evidence string too large")
-        text = _scrub_text(value)
+        text = scrub_text(value)
         return re.sub(
             r"(?i)\b(?!https?://)[a-z][a-z0-9+.-]*://[^\s]+", "[redacted-connection]", text
         )
@@ -238,13 +240,27 @@ def _request(value):
     return _sanitize(result)
 
 
-class DemoEvidenceStore(DemoStore):
-    """Explicit schema setup is inherited; all public receipts follow commit."""
+class DemoEvidenceStore:
+    """仅持久化被动证据；不暴露订单预占、发单领取或成交写入接口。
+
+    所有公开收据在事务提交后返回。显式 schema 检查/安装通过独立方法提供。
+    """
 
     def __init__(self, data_store, account_id, stage_id, *, environment="binance_demo"):
-        super().__init__(data_store, "evidence", environment=environment)
+        if environment != ENVIRONMENT:
+            raise ValueError("DemoStore accepts only official Binance Demo Futures")
+        self.store = data_store
+        self.environment = ENVIRONMENT
         self.account_id = _id(account_id, "account_id")
         self.stage_id = _id(stage_id, "stage_id")
+
+    def ensure_schema(self):
+        """仅在显式运维操作中安装现有 Demo 迁移。"""
+        return ensure_demo_schema(self.store)
+
+    def check_schema(self):
+        """只读核对已安装迁移及校验和，缺失时禁止继续。"""
+        return check_demo_schema(self.store)
 
     def _scope(self, scope):
         if not isinstance(scope, dict) or set(scope) - set(SCOPE + OPTIONAL_SCOPE):

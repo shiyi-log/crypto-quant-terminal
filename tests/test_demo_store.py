@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 from data_store import DataStore
-from demo_store import (DemoStore, _apply_demo_migrations, binance_fill, binance_order,
+from demo_schema import apply_migrations
+from demo_store import (DemoStore, binance_fill, binance_order,
                         scrub_exchange_raw, scrub_payload)
 from runtime_config import load_environment
 
@@ -71,18 +72,18 @@ class DemoStoreUnitTests(unittest.TestCase):
 
         migration_dir = Path(__file__).resolve().parents[1] / "database" / "demo_migrations"
         connection = Connection()
-        applied = _apply_demo_migrations(connection, migration_dir=migration_dir)
+        applied = apply_migrations(connection, migration_dir=migration_dir)
         self.assertEqual(applied, sorted(path.stem for path in migration_dir.glob("*.sql")))
         self.assertEqual(applied[:3], ["0001_demo_risk_events", "0002_risk_event_integrity",
                                       "0003_native_conditional_orders"])
         first_execution_count = len(connection.executed)
-        self.assertEqual(_apply_demo_migrations(connection, migration_dir=migration_dir), [])
+        self.assertEqual(apply_migrations(connection, migration_dir=migration_dir), [])
         self.assertEqual(len(connection.executed), first_execution_count + 2)
 
         drifted = Connection([{"migration_id": "0001_demo_risk_events",
                                "checksum": "not-the-current-checksum"}])
         with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
-            _apply_demo_migrations(drifted, migration_dir=migration_dir)
+            apply_migrations(drifted, migration_dir=migration_dir)
 
     def test_missing_or_empty_migration_bundle_is_rejected(self):
         connection = Mock()
@@ -91,14 +92,14 @@ class DemoStoreUnitTests(unittest.TestCase):
             for directory in (Path(temporary), Path(temporary) / "missing"):
                 with self.subTest(directory=directory), self.assertRaisesRegex(
                         RuntimeError, "migration bundle"):
-                    _apply_demo_migrations(connection, migration_dir=directory)
+                    apply_migrations(connection, migration_dir=directory)
 
     def test_unknown_database_migration_prevents_any_schema_upgrade(self):
         connection = Mock()
         connection.execute.return_value.fetchall.return_value = [
             {"migration_id": "9999_future_change", "checksum": "future"}]
         with self.assertRaisesRegex(RuntimeError, "unknown Demo migration"):
-            _apply_demo_migrations(connection)
+            apply_migrations(connection)
 
     def test_migration_history_gap_and_duplicate_version_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -110,10 +111,10 @@ class DemoStoreUnitTests(unittest.TestCase):
                 {"migration_id": "0002_second",
                  "checksum": hashlib.sha256(b"SELECT 2;").hexdigest()}]
             with self.assertRaisesRegex(RuntimeError, "history has a gap"):
-                _apply_demo_migrations(connection, migration_dir=directory)
+                apply_migrations(connection, migration_dir=directory)
             (directory / "0002_duplicate.sql").write_text("SELECT 3;", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "duplicate Demo migration version"):
-                _apply_demo_migrations(connection, migration_dir=directory)
+                apply_migrations(connection, migration_dir=directory)
 
     def test_environment_and_host_fail_closed(self):
         for change in ({"environment": "live"}, {"endpoint_host": "fapi.binance.com"},

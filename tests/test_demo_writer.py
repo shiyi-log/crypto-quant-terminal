@@ -96,6 +96,7 @@ class Controller(DemoRunnerController):
         self.cap = SimpleNamespace(owner_id='writer-' + '1' * 32)
         self.active = False
         self.cycles = 0
+        self.pause_calls = 0
         self.pause_error = False
         self.cycle_ok = True
         self.exits = 0
@@ -121,6 +122,7 @@ class Controller(DemoRunnerController):
 
     def pause_external(self, cap):
         self.assert_external(cap)
+        self.pause_calls += 1
         if self.pause_error:
             raise RuntimeError('private-signature-cannot-log')
         return {'entries_paused': True, 'pause_persisted': True}
@@ -513,6 +515,36 @@ def test_restart_claimed_and_unknown_only_observe_never_redispatch_or_issue_tick
     assert commands.claim('command-1', owner_id=controller.cap.owner_id, claimed_ms=1002)['action_ticket'] is False
 
 
+def test_writer_recognizes_existing_recovery_observation_with_one_ledger_snapshot():
+    writer, controller, commands, archive, sql = setup()
+    commands.claim('command-1', owner_id='writer-' + '2' * 32, claimed_ms=1001)
+    writer.activate()
+    writer.cycle_once('command-1')
+    writer.cycle_once('command-1')
+    original_connect = sql._connection
+    ledger_reads = 0
+
+    @contextmanager
+    def connect():
+        nonlocal ledger_reads
+        ledger_reads += 1
+        if ledger_reads > 1:
+            raise RuntimeError('second read transaction unavailable')
+        with original_connect() as connection:
+            yield connection
+
+    with pytest.MonkeyPatch.context() as mock:
+        mock.setattr(sql, '_connection', connect)
+        result = writer.cycle_once('command-1')
+
+    assert result['reason_code'] == 'command_outcome_unknown'
+    assert result['cycle_ok'] is True and controller.cycles == 3
+    assert [event['event_type'] for event in commands.events('command-1')] == [
+        'accepted', 'claimed', 'unknown', 'observed',
+    ]
+    assert archive.records() == []
+
+
 def test_foreign_binding_not_claimed_and_protection_still_runs():
     writer, controller, commands, _, _ = setup()
     other = FrozenCommandBinding('binding-2', {**SCOPE, 'run_id': 'run-2'}, HASHES, 'demo_default')
@@ -529,11 +561,11 @@ def test_lost_capability_rejects_before_command_read_or_cycle():
     writer, controller, commands, _, _ = setup()
     writer.activate()
     controller.active = False
-    commands.get = Mock(side_effect=AssertionError('不能读取命令'))
+    commands.get_command_snapshot = Mock(side_effect=AssertionError('不能读取命令'))
     with pytest.raises(ValueError):
         writer.cycle_once('command-1')
     assert controller.cycles == 0
-    commands.get.assert_not_called()
+    commands.get_command_snapshot.assert_not_called()
 
 
 def test_unknown_command_prevents_normal_exit_even_when_controller_is_flat():
@@ -669,6 +701,42 @@ def test_uncommitted_claim_receipt_cannot_drive_a_command_action():
     assert controller.cycles == 1
 
 
+@pytest.mark.parametrize('corruption', ['missing_command', 'foreign_owner', 'foreign_intent', 'wrong_status'])
+def test_invalid_claim_receipt_only_runs_protection_and_recovers_without_redispatch(corruption):
+    writer, controller, commands, archive, _ = setup()
+    writer.activate()
+    verified_claim = commands.claim
+
+    def damaged_claim(*args, **kwargs):
+        receipt = verified_claim(*args, **kwargs)
+        if corruption == 'missing_command':
+            del receipt['command']
+        elif corruption == 'foreign_owner':
+            receipt['command']['owner_id'] = 'writer-' + '2' * 32
+        elif corruption == 'foreign_intent':
+            receipt['command']['intent_sha256'] = 'f' * 64
+        else:
+            receipt['command']['status'] = 'applied'
+        return receipt
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(commands, 'claim', damaged_claim)
+        result = writer.cycle_once('command-1')
+
+    assert result['cycle_ok'] is True
+    assert controller.cycles == 1 and controller.pause_calls == 0
+    assert commands.get('command-1')['status'] == 'claimed'
+    assert archive.records() == []
+
+    result = writer.cycle_once('command-1')
+    assert result['reason_code'] == 'command_outcome_unknown'
+    assert controller.cycles == 2 and controller.pause_calls == 0
+    assert commands.get('command-1')['submission_attempts'] == 1
+    assert [event['event_type'] for event in commands.events('command-1')] == [
+        'accepted', 'claimed', 'unknown',
+    ]
+
+
 def test_missing_archive_commit_receipt_keeps_claim_unknown():
     writer, controller, commands, archive, _ = setup()
     writer.activate()
@@ -736,12 +804,12 @@ def test_cross_store_or_identity_composition_refuses_before_any_io(damaged):
         controller.demo_store.environment = 'binance_live'
     else:
         controller.risk_account_scope = 'other-account'
-    commands.get = Mock(side_effect=AssertionError('构造不应读取命令'))
+    commands.get_command_snapshot = Mock(side_effect=AssertionError('构造不应读取命令'))
     archive.records = Mock(side_effect=AssertionError('构造不应读取归档'))
     with pytest.raises(ValueError, match='identity mismatch'):
         api().DemoWriterDriver(controller, commands, archive, writer.target)
     assert controller.activate_calls == controller.cycles == 0
-    commands.get.assert_not_called()
+    commands.get_command_snapshot.assert_not_called()
     archive.records.assert_not_called()
 
 

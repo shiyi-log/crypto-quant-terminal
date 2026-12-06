@@ -28,7 +28,6 @@ import argparse
 import base64
 import hashlib
 import hmac
-import inspect
 import json
 import math
 import os
@@ -39,6 +38,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+from functools import partial
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,8 +51,11 @@ from psycopg_pool import PoolTimeout
 from runtime_config import load_environment
 from data_store import DataStore
 from candle_archive import CandleArchiveWriter
-from orderflow_detector import METHOD_VERSION as SURGE_METHOD_VERSION
 from price_spike import PRICE_SPIKE_METHOD_VERSION
+from orderflow_queries import (
+    parse_surge_query, read_surge_detail, read_surge_list, read_surge_statistics,
+    read_warmup, validate_surge_event_id,
+)
 import trading_audit
 from gate_registry import GateRegistry, UnknownGateError
 
@@ -85,16 +88,14 @@ FT_WEB_CONFIG = os.path.join(
 # 为什么需要两个上游：Freqtrade 把回测/下载/分析类端点挂在 is_webserver_mode 依赖下，
 # 实盘 bot（runmode=trade）访问这些端点会 503 "Bot is not in the correct state."
 FT_WEB_PREFIX = "/api/web"
+QUANT_API_PREFIX = "/api/quant"
+ORDERFLOW_STATS_PATH = "/api/quant/v1/market/orderflow/surge-stats"
 
 TOKEN_TTL = 12 * 3600
 PBKDF2_ROUNDS = 200_000
-ALLOWED_ORIGINS = {
-    "http://127.0.0.1:8888",
-    "http://localhost:8888",
-    # 开发模式（pnpm dev:antd）
-    "http://127.0.0.1:5666",
-    "http://localhost:5666",
-}
+# 开发模式使用精确来源。受管模式只添加当前已核验的前端端口。
+_DEV_ORIGINS = frozenset({"http://127.0.0.1:5666", "http://localhost:5666"})
+ALLOWED_ORIGINS = _DEV_ORIGINS | {"http://127.0.0.1:8888", "http://localhost:8888"}
 LOCAL_ADDRS = {"127.0.0.1", "::1"}
 
 DEFAULT_USER = "admin"
@@ -329,8 +330,50 @@ def verify_token(token):
 
 # ══════════════════════════ Freqtrade 令牌代持 ══════════════════════════
 
-_ft_cache = {"token": None, "ts": 0}
-_ft_web_cache = {"token": None, "ts": 0}
+def managed_ports_enabled() -> bool:
+    return os.environ.get("QUANT_MANAGED_PORTS") == "1"
+
+
+def _managed_port(service: str) -> int | None:
+    from local_service_ports import active_port
+
+    return active_port(Path(ROOT), service)
+
+
+def browser_origins() -> frozenset[str]:
+    if not managed_ports_enabled():
+        return ALLOWED_ORIGINS
+    port = _managed_port("web")
+    if port is None:
+        return _DEV_ORIGINS
+    return _DEV_ORIGINS | {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
+
+def _freqtrade_base(service: str, standalone: str) -> str | None:
+    if not managed_ports_enabled():
+        return standalone
+    port = _managed_port(service)
+    return f"http://127.0.0.1:{port}" if port is not None else None
+
+
+# One bounded entry per service. Replace the tuple in one assignment so
+# concurrent requests never observe a token with a different base's key.
+_ft_cache: dict[str, tuple[str, str, float]] = {}
+_ft_web_cache: dict[str, tuple[str, str, float]] = {}
+
+
+class _RejectUpstreamRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_managed_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RejectUpstreamRedirect())
+
+
+def _open_freqtrade(request, *, timeout):
+    if managed_ports_enabled():
+        return _managed_opener.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def ft_credentials():
@@ -344,8 +387,11 @@ def ft_credentials():
 
 def _login_token(base, cache, label, force=False):
     """向某个 Freqtrade 实例用 HTTP Basic 换 JWT，并按 30 分钟缓存。"""
-    if not force and cache["token"] and time.time() - cache["ts"] < 1800:
-        return cache["token"]
+    if not base:
+        return None
+    entry = cache.get("entry")
+    if not force and entry and entry[0] == base and time.monotonic() - entry[2] < 1800:
+        return entry[1]
     user, pwd = ft_credentials()
     basic = base64.b64encode(f"{user}:{pwd}".encode()).decode()
     req = urllib.request.Request(
@@ -354,23 +400,25 @@ def _login_token(base, cache, label, force=False):
         headers={"Authorization": f"Basic {basic}"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _open_freqtrade(req, timeout=10) as resp:
             data = json.loads(resp.read().decode())
-        cache["token"] = data.get("access_token")
-        cache["ts"] = time.time()
-        return cache["token"]
+        token = data.get("access_token")
+        if token:
+            cache["entry"] = (base, token, time.monotonic())
+        return token
     except Exception as exc:
         print(f"[auth] 无法获取 Freqtrade token（{label}）: {exc}", file=sys.stderr)
-        cache["token"] = None
+        if cache.get("entry") == entry:
+            cache.pop("entry", None)
         return None
 
 
-def ft_token(force=False):
-    """实盘 bot（8889）的令牌"""
-    return _login_token(FT_BASE, _ft_cache, "实盘 8889", force)
+def ft_token(force=False, *, base=None):
+    """实盘 bot 的令牌。"""
+    return _login_token(base or _freqtrade_base("api", FT_BASE), _ft_cache, "实盘", force)
 
 
-def ft_web_token(force=False):
+def ft_web_token(force=False, *, base=None):
     """
     webserver 实例（8891）的令牌。
 
@@ -378,7 +426,7 @@ def ft_web_token(force=False):
     Freqtrade 的 is_webserver_mode 依赖下，实盘 bot 访问会 503，
     必须走这个只做研究工作、不下单的实例。
     """
-    return _login_token(FT_WEB_BASE, _ft_web_cache, "webserver 8891", force)
+    return _login_token(base or _freqtrade_base("webserver", FT_WEB_BASE), _ft_web_cache, "webserver", force)
 
 
 # ══════════════════════════ HTTP 处理 ══════════════════════════
@@ -399,13 +447,13 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 工具 ----------
     def _cors(self):
         origin = self.headers.get("Origin", "")
-        if origin in ALLOWED_ORIGINS:
+        if origin and origin in browser_origins():
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Credentials", "true")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
 
-    def _send(self, code, payload=None, raw=None, ctype="application/json; charset=utf-8"):
+    def _send(self, code, payload=None, raw=None, ctype="application/json; charset=utf-8", *, allow=None):
         body = raw if raw is not None else (
             json.dumps(payload, ensure_ascii=False).encode() if payload is not None else b""
         )
@@ -413,6 +461,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if allow is not None:
+            self.send_header("Allow", allow)
         if getattr(self, "_audit_request_id", None):
             self.send_header("X-Trading-Audit-Id", self._audit_request_id)
             self.send_header("X-Trading-Audit-Status", getattr(self, "_audit_status", "unknown"))
@@ -468,6 +518,11 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- 路由 ----------
     def do_OPTIONS(self):
+        if self._is_quant_path():
+            self.close_connection = True
+            if urllib.parse.urlsplit(self.path).path != ORDERFLOW_STATS_PATH:
+                return self._quant_route("OPTIONS")
+            return self._send(204)
         if self._is_demo_path():
             # Browser preflight has no Demo credential body. Do not consume an
             # unbounded Content-Length on this otherwise unauthenticated route.
@@ -499,6 +554,8 @@ class Handler(BaseHTTPRequestHandler):
     def _get_routes(self):
         if self._is_demo_path():
             return self._local_binance_demo("GET")
+        if self._is_quant_path():
+            return self._quant_route("GET")
         self._read_body()
         if self.path.startswith("/auth/"):
             return self._auth_get()
@@ -584,10 +641,24 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         return path == "/api/locals/binance-demo" or path.startswith("/api/locals/binance-demo/")
 
+    def _is_quant_path(self):
+        path = urllib.parse.urlsplit(self.path).path
+        return path == QUANT_API_PREFIX or path.startswith(QUANT_API_PREFIX + "/")
+
+    def _quant_route(self, method):
+        # This namespace is owned locally. Treat every unmatched path as local,
+        # including versions that have not been implemented yet.
+        self.close_connection = True
+        if urllib.parse.urlsplit(self.path).path != ORDERFLOW_STATS_PATH:
+            return self._send(404, {"detail": "Not Found"})
+        if method != "GET":
+            return self._send(405, {"detail": "Method Not Allowed"}, allow="GET, OPTIONS")
+        return self._local_orderflow_stats()
+
     def _local_binance_demo(self, method):
         from demo_api import handle_demo_request
         return handle_demo_request(self, method=method, verify_token=verify_token,
-                                   allowed_origins=ALLOWED_ORIGINS, api_provider=get_demo_api)
+                                   allowed_origins=browser_origins(), api_provider=get_demo_api)
 
     def _unsupported_demo_method(self):
         self.close_connection = True
@@ -675,386 +746,63 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"items": store.get_orderbooks(exchange, market, pair, limit=min(limit, 50))})
         return self._send(404, {"detail": "数据查询接口不存在"})
 
+    def _orderflow_parameters(self):
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+
     def _local_orderflow_surges(self):
         """Return authenticated, immutable BTC/ETH 5m volume-surge evidence."""
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
-
-        query = urllib.parse.parse_qs(
-            urllib.parse.urlsplit(self.path).query, keep_blank_values=True
-        )
-        for name in ("pair", "market", "timeframe", "status", "limit", "start", "end"):
-            if len(query.get(name, [])) > 1:
-                return self._send(400, {"detail": f"{name} 只能指定一次"})
-
-        market = (query.get("market") or ["futures"])[0].strip().lower()
-        if market != "futures":
-            return self._send(400, {"detail": "market 仅支持 futures"})
-        pair = (query.get("pair") or [None])[0]
-        if pair is not None:
-            pair = pair.strip().upper()
-            if pair not in {"BTC/USDT:USDT", "ETH/USDT:USDT"}:
-                return self._send(400, {"detail": "pair 仅支持 BTC/USDT:USDT 或 ETH/USDT:USDT"})
-
-        timeframe = (query.get("timeframe") or ["5m"])[0]
-        if timeframe != "5m":
-            return self._send(400, {"detail": "timeframe 仅支持 5m"})
-
-        status = (query.get("status") or [None])[0]
-        if status is not None and status not in {"unknown", "matured", "invalid"}:
-            return self._send(400, {"detail": "status 仅支持 unknown、matured 或 invalid"})
-
         try:
-            limit_text = (query.get("limit") or ["100"])[0]
-            if not re.fullmatch(r"[0-9]+", limit_text):
-                raise ValueError
-            limit = int(limit_text)
-        except ValueError:
-            return self._send(400, {"detail": "limit 必须是 1 到 500 之间的整数"})
-        if not 1 <= limit <= 500:
-            return self._send(400, {"detail": "limit 必须是 1 到 500 之间的整数"})
-
-        def parse_bound(name):
-            values = query.get(name)
-            if not values:
-                return None
-            value = values[0]
-            if not re.fullmatch(r"[0-9]+", value):
-                raise ValueError
-            timestamp = int(value)
-            if timestamp > 9007199254740991:
-                raise ValueError
-            return timestamp
-
-        try:
-            start = parse_bound("start")
-            end = parse_bound("end")
-        except ValueError:
-            return self._send(400, {"detail": "start 和 end 必须是有效的非负整数毫秒时间戳"})
-        if start is not None and end is not None and start > end:
-            return self._send(400, {"detail": "start 不能晚于 end"})
-
-        store = get_store()
-        read_revisions = getattr(store, "read_orderflow_surges", None)
-        if callable(read_revisions):
-            read_kwargs = {
-                "market": "futures", "pair": pair, "timeframe": "5m",
-                "status": status, "limit": limit, "include_revisions": False,
-            }
-            if self._orderflow_accepts_keywords(read_revisions, "method_version"):
-                read_kwargs["method_version"] = SURGE_METHOD_VERSION
-            else:
-                # Old readers must be filtered before applying the public page.
-                read_kwargs["limit"] = None
-            if start is not None:
-                read_kwargs["start"] = start
-            if end is not None:
-                read_kwargs["end"] = end
-            bound_names = [name for name in ("start", "end") if name in read_kwargs]
-            if not self._orderflow_accepts_keywords(read_revisions, *bound_names):
-                # Compatibility with a pre-bounds DataStore. Fetch a broad
-                # page and apply the bounds before the public response limit.
-                read_kwargs.pop("start", None)
-                read_kwargs.pop("end", None)
-                read_kwargs["limit"] = None
-            items = read_revisions(**read_kwargs)
-        elif callable(getattr(store, "list_surge_observations", None)):
-            # Old flat stores can limit before version/time filtering.
-            # Request all rows and apply those filters before the public page.
-            list_observations = store.list_surge_observations
-            read_kwargs = {"pair": pair, "timeframe": "5m", "status": status, "limit": None}
-            if start is not None and self._orderflow_accepts_keywords(list_observations, "start"):
-                read_kwargs["start"] = start
-            if end is not None and self._orderflow_accepts_keywords(list_observations, "end"):
-                read_kwargs["end"] = end
-            items = list_observations(**read_kwargs)
-        else:
+            query = parse_surge_query(
+                self._orderflow_parameters(), allow_status=True, allow_limit=True, allow_bounds=True,
+            )
+        except ValueError as exc:
+            return self._send(400, {"detail": str(exc)})
+        payload = read_surge_list(get_store(), query)
+        if payload is None:
             return self._send(503, {"detail": "订单流突增数据接口暂时不可用"})
-
-        # The canonical query applies these predicates before its SQL LIMIT;
-        # enforce them again for older stores and adapter implementations.
-        items = [item for item in items if item.get("method_version") == SURGE_METHOD_VERSION]
-        if start is not None:
-            items = [item for item in items if int(item.get("timestamp", -1)) >= start]
-        if end is not None:
-            items = [item for item in items if int(item.get("timestamp", -1)) <= end]
-        items = items[:limit]
-
-        return self._send(200, {
-            "items": items,
-            "pair": pair,
-            "timeframe": "5m",
-            "limit": limit,
-            "method_version": SURGE_METHOD_VERSION,
-            "maturity": {
-                "unknown_is_unmatured": True,
-                "unknown_excluded_from_performance_statistics": True,
-                "performance_statistics_status_scope": "horizon",
-                "overall_maturity_requires_all_horizons": True,
-            },
-        })
-
-    @staticmethod
-    def _orderflow_accepts_keywords(method, *names):
-        """Adapt older store signatures without retrying internal TypeErrors."""
-        try:
-            parameters = inspect.signature(method).parameters
-        except (TypeError, ValueError):
-            return True
-        return any(parameter.kind == inspect.Parameter.VAR_KEYWORD
-                   for parameter in parameters.values()) or all(name in parameters for name in names)
-
-    @staticmethod
-    def _orderflow_event_id(value):
-        """Accept only opaque event identifiers, never path-like values."""
-        value = urllib.parse.unquote(str(value or ""))
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,255}", value):
-            raise ValueError("event_id 非法")
-        return value
-
-    def _orderflow_query(self, *, allow_status=True, allow_limit=True):
-        """Parse the shared, deliberately narrow order-flow query contract."""
-        query = urllib.parse.parse_qs(
-            urllib.parse.urlsplit(self.path).query, keep_blank_values=True
-        )
-        names = ["pair", "market", "timeframe"]
-        if allow_status:
-            names.append("status")
-        if allow_limit:
-            names.append("limit")
-        for name in names:
-            if len(query.get(name, [])) > 1:
-                raise ValueError(f"{name} 只能指定一次")
-
-        market = (query.get("market") or ["futures"])[0].strip().lower()
-        if market != "futures":
-            raise ValueError("market 仅支持 futures")
-        pair = (query.get("pair") or [None])[0]
-        if pair is not None:
-            pair = pair.strip().upper()
-            if pair not in {"BTC/USDT:USDT", "ETH/USDT:USDT"}:
-                raise ValueError("pair 仅支持 BTC/USDT:USDT 或 ETH/USDT:USDT")
-        timeframe = (query.get("timeframe") or ["5m"])[0]
-        if timeframe != "5m":
-            raise ValueError("timeframe 仅支持 5m")
-        status = None
-        if allow_status:
-            status = (query.get("status") or [None])[0]
-            if status is not None and status not in {"unknown", "matured", "invalid"}:
-                raise ValueError("status 仅支持 unknown、matured 或 invalid")
-        limit = None
-        if allow_limit:
-            text = (query.get("limit") or ["100"])[0]
-            if not re.fullmatch(r"[0-9]+", text):
-                raise ValueError("limit 必须是 1 到 500 之间的整数")
-            limit = int(text)
-            if not 1 <= limit <= 500:
-                raise ValueError("limit 必须是 1 到 500 之间的整数")
-        return market, pair, timeframe, status, limit
+        return self._send(200, payload)
 
     def _local_orderflow_detail(self, event_id):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         try:
-            event_id = self._orderflow_event_id(event_id)
-            market, pair, timeframe, _status, _limit = self._orderflow_query(
-                allow_status=False, allow_limit=False
-            )
+            event_id = validate_surge_event_id(urllib.parse.unquote(event_id))
+            query = parse_surge_query(self._orderflow_parameters())
         except ValueError as exc:
             return self._send(400, {"detail": str(exc)})
-
-        store = get_store()
-        get_observation = getattr(store, "get_surge_observation", None)
-        if callable(get_observation):
-            item = get_observation(event_id)
-            if isinstance(item, dict):
-                # Prefer the store's current observation projection: a single
-                # mature horizon does not make the overall sample mature.
-                item = dict(item)
-                revisions = item.pop("revisions", item.pop("events", []))
-                if (item.get("market", "futures") != market
-                        or item.get("timeframe", "5m") != timeframe
-                        or (pair is not None and item.get("pair") != pair)):
-                    return self._send(404, {"detail": "未找到指定的订单流突增事件"})
-                if not isinstance(revisions, list):
-                    revisions = []
-                return self._send(200, {
-                    "observation": item, "events": revisions,
-                    "item": item, "revisions": revisions,
-                })
-        read_revisions = getattr(store, "read_orderflow_surges", None)
-        if callable(read_revisions):
-            read_kwargs = {"market": market, "pair": pair, "timeframe": timeframe,
-                           "limit": None, "include_revisions": True}
-            if self._orderflow_accepts_keywords(read_revisions, "event_id"):
-                read_kwargs["event_id"] = event_id
-            rows = read_revisions(**read_kwargs)
-            if isinstance(rows, list):
-                revisions = [row for row in rows if isinstance(row, dict)
-                             and row.get("event_id") == event_id]
-                if revisions:
-                    revisions.sort(key=lambda row: (row.get("revision_no", 0), row.get("created_at") or ""))
-                    latest = revisions[-1]
-                    # Older stores may expose revisions without the canonical
-                    # detail projection.  When maturity evidence is present,
-                    # reconstruct the same four-horizon overall status while
-                    # preserving the immutable observed row as the identity.
-                    required = ["5m", "30m", "1h", "4h"]
-                    horizon_revisions = {}
-                    for revision in revisions:
-                        result = revision.get("result")
-                        if revision.get("revision_kind") != "maturity" or not isinstance(result, dict):
-                            continue
-                        horizon = result.get("horizon")
-                        if horizon in required:
-                            horizon_revisions[horizon] = revision
-                    # Rebuild the overall observation projection even when an
-                    # older adapter omits horizon metadata.  A raw latest
-                    # maturity revision is per-horizon evidence and must not
-                    # make the detail endpoint disagree with list reads.
-                    item = dict(next(
-                        (revision for revision in revisions
-                         if revision.get("revision_kind") == "observed"),
-                        latest,
-                    ))
-                    completed = []
-                    for horizon in required:
-                        revision = horizon_revisions.get(horizon)
-                        if (revision is not None
-                                and revision.get("status") == "matured"
-                                and (revision.get("result") or {}).get(
-                                    "status", "matured") == "matured"):
-                            completed.append(horizon)
-                    item["completed_horizons"] = completed
-                    item["required_horizons"] = required
-                    latest_status = str(latest.get("status") or "unknown")
-                    item["status"] = (
-                        "matured" if len(completed) == len(required)
-                        else "invalid" if latest_status == "invalid"
-                        else "unknown"
-                    )
-                    return self._send(200, {
-                        "observation": item, "events": revisions,
-                        "item": item, "revisions": revisions,
-                    })
-        return self._send(404, {"detail": "未找到指定的订单流突增事件"})
-
-    @staticmethod
-    def _orderflow_zero_stats(pair=None):
-        """A missing online sample has a known count and unknown performance."""
-        def metrics():
-            return {"sample_count": 0, "gross_return_mean": None,
-                    "win_rate": None, "mfe_mean": None, "mae_mean": None,
-                    "required_fee_rate": None, "actual_fee_rate": None}
-
-        return {
-            **({"pair": pair} if pair is not None else {}),
-            "total": 0, "unknown": 0, "matured": 0, "invalid": 0, "known": 0,
-            **metrics(), "statistics_horizon": "1h",
-            "horizons": {horizon: metrics() for horizon in ("5m", "30m", "1h", "4h")},
-        }
+        detail = read_surge_detail(get_store(), event_id, query)
+        if detail is None:
+            return self._send(404, {"detail": "未找到指定的订单流突增事件"})
+        item, revisions = detail
+        return self._send(200, {
+            "observation": item, "events": revisions,
+            "item": item, "revisions": revisions,
+        })
 
     def _local_orderflow_stats(self):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         try:
-            market, pair, timeframe, _status, _limit = self._orderflow_query(
-                allow_status=False, allow_limit=False
-            )
+            query = parse_surge_query(self._orderflow_parameters())
         except ValueError as exc:
             return self._send(400, {"detail": str(exc)})
-
-        store = get_store()
-        raw = None
-        stats_method = getattr(store, "surge_stats", None)
-        if not callable(stats_method):
-            stats_method = getattr(store, "get_surge_stats", None)
-        if callable(stats_method) and self._orderflow_accepts_keywords(stats_method, "method_version"):
-            stats_kwargs = {"pair": pair, "timeframe": timeframe,
-                            "method_version": SURGE_METHOD_VERSION}
-            if not self._orderflow_accepts_keywords(stats_method, "timeframe"):
-                stats_kwargs.pop("timeframe")
-            raw = stats_method(**stats_kwargs)
-        if not isinstance(raw, dict):
-            read_revisions = getattr(store, "read_orderflow_surges", None)
-            if not callable(read_revisions):
-                return self._send(503, {"detail": "订单流突增统计接口暂时不可用"})
-            read_kwargs = {"market": market, "pair": pair, "timeframe": timeframe,
-                           "limit": None, "include_revisions": False}
-            if self._orderflow_accepts_keywords(read_revisions, "method_version"):
-                read_kwargs["method_version"] = SURGE_METHOD_VERSION
-            rows = [row for row in read_revisions(**read_kwargs)
-                    if row.get("method_version") == SURGE_METHOD_VERSION]
-            by_pair = {}
-            for row in rows:
-                key = row.get("pair") or "unknown"
-                bucket = by_pair.setdefault(key, {"total": 0, "unknown": 0, "matured": 0, "invalid": 0, "known": 0})
-                bucket["total"] += 1
-                status = row.get("status") or "unknown"
-                bucket[status] = bucket.get(status, 0) + 1
-                if status == "matured":
-                    bucket["known"] += 1
-            summary = {"total": sum(item["total"] for item in by_pair.values()),
-                       "unknown": sum(item["unknown"] for item in by_pair.values()),
-                       "matured": sum(item["matured"] for item in by_pair.values()),
-                       "invalid": sum(item["invalid"] for item in by_pair.values()),
-                       "known": sum(item["known"] for item in by_pair.values())}
-            raw = {**summary, "by_pair": by_pair}
-
-        raw = dict(raw)
-        by_pair = raw.get("by_pair", raw.get("pairs", {}))
-        pairs = ({str(row.get("pair")): row for row in by_pair if isinstance(row, dict)}
-                 if isinstance(by_pair, list) else dict(by_pair) if isinstance(by_pair, dict) else {})
-        selected_pairs = [pair] if pair is not None else ["BTC/USDT:USDT", "ETH/USDT:USDT"]
-        if pair is not None:
-            pairs = {key: value for key, value in pairs.items() if key == pair}
-        for pair_name in selected_pairs:
-            bucket = pairs.get(pair_name)
-            if not isinstance(bucket, dict) or not bucket.get("total"):
-                zero = self._orderflow_zero_stats(pair_name)
-                bucket = {**zero, **(bucket or {})}
-                bucket["horizons"] = {**zero["horizons"], **(bucket.get("horizons") or {})}
-                pairs[pair_name] = bucket
-        by_pair = list(pairs.values()) if isinstance(by_pair, list) else pairs
-        summary = {key: value for key, value in raw.items() if key not in {"by_pair", "pairs"}}
-        summary["method_version"] = SURGE_METHOD_VERSION
-        if not summary.get("total"):
-            zero = self._orderflow_zero_stats()
-            summary = {**zero, **summary}
-            summary["horizons"] = {**zero["horizons"], **(summary.get("horizons") or {})}
-        read_status = getattr(store, "get_document", None)
-        stream_status = (read_status("market_stream_status.json", {})
-                         if callable(read_status) else {})
-        warmup_by_pair = (stream_status.get("surge_warmup", {})
-                          if isinstance(stream_status, dict) else {})
-        if not isinstance(warmup_by_pair, dict):
-            warmup_by_pair = {}
-        warmup = ({pair: warmup_by_pair[pair]} if pair in warmup_by_pair
-                  else {} if pair else warmup_by_pair)
-        # Keep the maturity semantics explicit for callers that display
-        # performance metrics alongside the sample counts.
-        return self._send(200, {
-            **summary,
-            "summary": summary,
-            "by_pair": by_pair,
-            "pairs": pairs,
-            "warmup": warmup,
-            "market": market,
-            "timeframe": timeframe,
-            "limitations": ["各窗口 unknown 结果不计入该窗口表现；整体状态待四窗口完成，已成熟窗口即时统计"],
-        })
+        payload = read_surge_statistics(
+            get_store(), market=query.market, pair=query.pair, timeframe=query.timeframe,
+        )
+        if payload is None:
+            return self._send(503, {"detail": "订单流突增统计接口暂时不可用"})
+        return self._send(200, payload)
 
     def _local_price_spikes(self):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
+        query = self._orderflow_parameters()
         try:
-            market, pair, timeframe, _status, limit = self._orderflow_query(
-                allow_status=False, allow_limit=True
-            )
+            filters = parse_surge_query(query, allow_limit=True)
         except ValueError as exc:
             return self._send(400, {"detail": str(exc)})
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query,
-                                      keep_blank_values=True)
         if len(query.get("direction", [])) > 1:
             return self._send(400, {"detail": "direction 只能指定一次"})
         direction = (query.get("direction") or ["any"])[0]
@@ -1068,22 +816,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             # Keep not-yet-matured trials visible in the recent list; the stats
             # projection independently excludes unknown and invalid outcomes.
-            items = read(pair=pair, direction=direction, status=None, limit=limit)
-            stats = summary(pair=pair)
-            read_status = getattr(store, "get_document", None)
-            stream_status = (read_status("market_stream_status.json", {})
-                             if callable(read_status) else {})
-            warmup_by_pair = (stream_status.get("surge_warmup", {})
-                              if isinstance(stream_status, dict) else {})
-            if not isinstance(warmup_by_pair, dict):
-                warmup_by_pair = {}
-            warmup = ({pair: warmup_by_pair[pair]} if pair in warmup_by_pair
-                      else {} if pair else warmup_by_pair)
+            items = read(pair=filters.pair, direction=direction, status=None, limit=filters.limit)
+            stats = summary(pair=filters.pair)
+            warmup = read_warmup(store, filters.pair)
         except Exception:
             return self._send(503, {"detail": "价格爆发数据暂时不可用"})
         return self._send(200, {
-            "items": items, "stats": stats, "market": market,
-            "timeframe": timeframe, "direction": direction,
+            "items": items, "stats": stats, "market": filters.market,
+            "timeframe": filters.timeframe, "direction": direction,
             "warmup": warmup,
             "sample_scope": "live_online_only",
             "method_version": PRICE_SPIKE_METHOD_VERSION,
@@ -1130,14 +870,21 @@ class Handler(BaseHTTPRequestHandler):
         """
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
+        managed = managed_ports_enabled()
+        if managed:
+            port = _managed_port("api")
+            if port is None:
+                return self._send(200, {"available": False, "ws_url": ""})
+            host = "127.0.0.1"
         cfg = _load_json(FT_CONFIG, {})
         api = cfg.get("api_server", {})
         token = api.get("ws_token") or ""
-        host = api.get("listen_ip_address", "127.0.0.1")
-        try:
-            port = int(api.get("listen_port", 8889))
-        except (TypeError, ValueError):
-            port = 8889
+        if not managed:
+            host = api.get("listen_ip_address", "127.0.0.1")
+            try:
+                port = int(api.get("listen_port", 8889))
+            except (TypeError, ValueError):
+                port = 8889
         return self._send(200, {
             "available": bool(token),
             "ws_url": (
@@ -2270,9 +2017,13 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         # 外部 HTTPS 部署通过该变量提供反向代理的 wss 地址。
-        url = os.getenv("QUANT_LIVE_WS_URL") or (
-            f"ws://127.0.0.1:{os.getenv('QUANT_LIVE_PORT', '8892')}/ws/market"
-        )
+        url = os.getenv("QUANT_LIVE_WS_URL")
+        if not url:
+            port = (_managed_port("market-live") if managed_ports_enabled()
+                    else os.getenv("QUANT_LIVE_PORT", "8892"))
+            if port is None:
+                return self._send(503, {"detail": "实时行情服务未就绪"})
+            url = f"ws://127.0.0.1:{port}/ws/market"
         return self._send(200, {"url": url})
 
     def _local_klines(self):
@@ -2394,6 +2145,8 @@ class Handler(BaseHTTPRequestHandler):
     def _post_routes(self):
         if self._is_demo_path():
             return self._local_binance_demo("POST")
+        if self._is_quant_path():
+            return self._quant_route("POST")
         self._read_body()
         if self.path.startswith("/auth/"):
             return self._auth_post()
@@ -2408,6 +2161,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if self._is_demo_path():
             return self._unsupported_demo_method()
+        if self._is_quant_path():
+            return self._quant_route("PUT")
         self._read_body()
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/locals/gates" or path.startswith("/api/locals/gates/"):
@@ -2428,6 +2183,8 @@ class Handler(BaseHTTPRequestHandler):
         """
         if self._is_demo_path():
             return self._unsupported_demo_method()
+        if self._is_quant_path():
+            return self._quant_route("PATCH")
         self._read_body()
         if self.path.startswith(FT_WEB_PREFIX + "/"):
             return self._proxy_web()
@@ -2438,6 +2195,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if self._is_demo_path():
             return self._unsupported_demo_method()
+        if self._is_quant_path():
+            return self._quant_route("DELETE")
         self._read_body()
         if self.path.startswith(FT_WEB_PREFIX + "/"):
             return self._proxy_web()
@@ -2608,7 +2367,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 代理 ----------
     def _proxy(self):
         """实盘 bot（8889）：/api/v1/* 原样转发"""
-        return self._proxy_upstream(FT_BASE, ft_token, "Freqtrade（8889）")
+        return self._proxy_upstream(FT_BASE, ft_token, "Freqtrade", service="api")
 
     def _proxy_web(self):
         """
@@ -2618,10 +2377,10 @@ class Handler(BaseHTTPRequestHandler):
         令牌由本服务代持，和实盘那条链路完全一致。
         """
         return self._proxy_upstream(
-            FT_WEB_BASE, ft_web_token, "Freqtrade webserver（8891）", FT_WEB_PREFIX
+            FT_WEB_BASE, ft_web_token, "Freqtrade webserver", FT_WEB_PREFIX, service="webserver"
         )
 
-    def _proxy_upstream(self, base, token_fn, label, strip_prefix=""):
+    def _proxy_upstream(self, base, token_fn, label, strip_prefix="", *, service=None):
         user = verify_token(self._bearer())
         if not user:
             return self._send(401, {"detail": "未登录或登录已过期"})
@@ -2631,9 +2390,15 @@ class Handler(BaseHTTPRequestHandler):
         # The auth proxy is the last controlled boundary before the managed
         # trade bot.  A direct Freqtrade API write must remain impossible while
         # the visible real-order gate is closed.
-        if base == FT_BASE and trading_audit.classify_action(self.command, path):
+        trade_api = service == "api" or (service is None and base == FT_BASE)
+        if trade_api and trading_audit.classify_action(self.command, path):
             if not get_gate_registry().is_enabled("execution.real_orders"):
                 return self._send(403, {"detail": "execution.real_orders is disabled"})
+        if service is not None and managed_ports_enabled():
+            base = _freqtrade_base(service, base)
+            if base is None:
+                return self._send(503, {"detail": f"{label} 未就绪，请求未发送"})
+            token_fn = partial(token_fn, base=base)
         audit_request = None
         audit_store = None
         if trading_audit.classify_action(self.command, path):
@@ -2678,7 +2443,7 @@ class Handler(BaseHTTPRequestHandler):
             if ct:
                 headers["Content-Type"] = ct
             req = urllib.request.Request(url, data=payload, method=self.command, headers=headers)
-            return urllib.request.urlopen(req, timeout=30)
+            return _open_freqtrade(req, timeout=30)
 
         try:
             try:

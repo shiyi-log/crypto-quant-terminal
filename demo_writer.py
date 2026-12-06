@@ -62,6 +62,19 @@ def _command_ids(values):
     return checked
 
 
+@dataclass(frozen=True)
+class _ClaimedCommand:
+    state: dict
+    observed_ms: int
+
+
+@dataclass(frozen=True)
+class _CommandPreparation:
+    reason_code: str
+    status: str | None = None
+    claim: _ClaimedCommand | None = None
+
+
 class DemoWriterDriver:
     """持内部能力同步运行；处理票据与普通保护分别记录，不重复派发未知动作。"""
     def __setattr__(self, name, value):
@@ -247,11 +260,14 @@ class DemoWriterDriver:
             raise ValueError('external writer not activated')
         self.controller.assert_external(self._capability)
 
-    def _event(self, state, kind, reason, now, refs=()):
+    def _event_id(self, state, kind):
         owner = self._capability.owner_id
-        event_id = kind + '-' + _hash({'intent': state['intent_sha256'], 'owner': owner})
-        return self.commands.append_event(state['command_id'], event_id=event_id, event_type=kind,
-            owner_id=owner, observed_ms=now, reason_code=reason, evidence_refs=list(refs))
+        return kind + '-' + _hash({'intent': state['intent_sha256'], 'owner': owner})
+
+    def _event(self, state, kind, reason, now, refs=()):
+        return self.commands.append_event(state['command_id'], event_id=self._event_id(state, kind),
+            event_type=kind, owner_id=self._capability.owner_id, observed_ms=now,
+            reason_code=reason, evidence_refs=list(refs))
 
     def _unknown(self, state, now, reason='outcome_unknown'):
         try:
@@ -267,6 +283,47 @@ class DemoWriterDriver:
         return (isinstance(state, dict) and state.get('binding') == body
                 and state.get('intent', {}).get('binding_sha256') == self.target.binding.sha256
                 and state.get('intent', {}).get('kind') in {'pause_entries', 'reconcile_owned'})
+
+    def _prepare_command(self, command_id, now):
+        """Resolve ledger state before returning anything that can drive an account action."""
+        snapshot = self.commands.get_command_snapshot(command_id)
+        state = snapshot['command']
+        if state is None:
+            return _CommandPreparation('command_unavailable')
+        if not self._matches(state) or state.get('command_id') != command_id:
+            return _CommandPreparation('command_binding_mismatch')
+
+        observed_ms = max(now, state['last_observed_ms'])
+        status = state['status']
+        if status == 'claimed':
+            self._unknown(state, observed_ms, 'owner_restarted')
+            return _CommandPreparation('command_outcome_unknown', status)
+        if status == 'unknown':
+            # Reusing the same observation ID also requires preserving its original time.
+            event_id = self._event_id(state, 'observed')
+            if not any(row['event_id'] == event_id for row in snapshot['events']):
+                self._event(state, 'observed', 'recovery_observed', observed_ms)
+            self._observed_unresolved.add(command_id)
+            return _CommandPreparation('command_outcome_unknown', status)
+        if status != 'accepted':
+            return _CommandPreparation('command_terminal', status)
+
+        owner_id = self._capability.owner_id
+        receipt = self.commands.claim(command_id, owner_id=owner_id, claimed_ms=observed_ms)
+        if receipt.get('committed') is not True or receipt.get('action_ticket') is not True:
+            return _CommandPreparation('command_already_claimed', status)
+
+        claimed = receipt.get('command')
+        if (not self._matches(claimed) or claimed.get('command_id') != command_id
+                or claimed.get('intent') != state['intent']
+                or claimed.get('intent_sha256') != state['intent_sha256']
+                or claimed.get('status') != 'claimed' or claimed.get('owner_id') != owner_id
+                or type(claimed.get('submission_attempts')) is not int
+                or claimed['submission_attempts'] != 1
+                or type(claimed.get('last_observed_ms')) is not int
+                or claimed['last_observed_ms'] != observed_ms):
+            raise ValueError('writer command claim receipt mismatch')
+        return _CommandPreparation('command_claimed', 'claimed', _ClaimedCommand(claimed, observed_ms))
 
     def cycle_once(self, command_id=None):
         self._require_active()
@@ -317,45 +374,24 @@ class DemoWriterDriver:
         except Exception:
             # 命令时间不可用时不读写票据，仍执行本轮普通暂停保护。
             now = None
-        state, dispatch, paused = None, False, False
-        reason = ('command_read_or_claim_unavailable' if discovery_failed else
-                  'command_discovered' if discovered else 'protection_observed')
+        preparation = _CommandPreparation(
+            'command_read_or_claim_unavailable' if discovery_failed else 'protection_observed'
+        )
         if now is None:
-            reason = 'command_clock_unavailable'
+            preparation = _CommandPreparation('command_clock_unavailable')
         elif command_id is not None:
             try:
-                state = self.commands.get(command_id)
-                if state is None:
-                    reason = 'command_unavailable'
-                elif not self._matches(state):
-                    reason = 'command_binding_mismatch'
-                else:
-                    now = max(now, state['last_observed_ms'])
-                    if state['status'] == 'accepted':
-                        receipt = self.commands.claim(command_id, owner_id=self._capability.owner_id, claimed_ms=now)
-                        dispatch = receipt.get('committed') is True and receipt.get('action_ticket') is True
-                        state = receipt['command']
-                        reason = 'command_claimed' if dispatch else 'command_already_claimed'
-                    elif state['status'] == 'claimed':
-                        self._unknown(state, now, 'owner_restarted')
-                        reason = 'command_outcome_unknown'
-                    elif state['status'] == 'unknown':
-                        # 每实例固定事件只记录首次恢复观察，精确重试不改时间。
-                        event_key = 'observed-' + _hash({'intent': state['intent_sha256'], 'owner': self._capability.owner_id})
-                        if not any(row['event_id'] == event_key for row in self.commands.events(command_id)):
-                            self._event(state, 'observed', 'recovery_observed', now)
-                        self._observed_unresolved.add(command_id)
-                        reason = 'command_outcome_unknown'
-                    else:
-                        reason = 'command_terminal'
+                preparation = self._prepare_command(command_id, now)
             except Exception:
-                reason = 'command_read_or_claim_unavailable'
+                preparation = _CommandPreparation('command_read_or_claim_unavailable')
                 LOGGER.warning('Demo 命令读取或处理权不可用 命令读取及领取耗时毫秒=%d；本轮继续暂停保护，不重派动作',
                                int((time.monotonic() - stage_started) * 1000))
+        reason, claim = preparation.reason_code, preparation.claim
+        paused = False
         LOGGER.info('Demo 命令处理结束 状态=%s 首次派发票据=%s 原因码=%s 阶段耗时毫秒=%d',
-                    state.get('status') if isinstance(state, dict) else 'unavailable',
-                    dispatch, reason, int((time.monotonic() - stage_started) * 1000))
-        if dispatch:
+                    preparation.status or 'unavailable', claim is not None,
+                    reason, int((time.monotonic() - stage_started) * 1000))
+        if claim is not None:
             stage_started = time.monotonic()
             LOGGER.info('Demo 暂停入口检查开始；先持久关闭新增开仓')
             pause = {}
@@ -383,19 +419,19 @@ class DemoWriterDriver:
                     cycle_ok, isinstance(observation, dict) and observation.get('entries_paused') is True,
                     observation.get('reason_code', 'unknown') if isinstance(observation, dict) else 'unknown',
                     int((time.monotonic() - stage_started) * 1000))
-        if dispatch:
+        if claim is not None:
             if not paused or not cycle_ok:
-                self._unknown(state, now)
+                self._unknown(claim.state, claim.observed_ms)
                 reason = 'command_outcome_unknown'
             else:
                 stage_started = time.monotonic()
                 try:
-                    self._archive_applied(state, now)
+                    self._archive_applied(claim.state, claim.observed_ms)
                     reason = 'command_applied'
                     LOGGER.info('Demo 命令证据归档完成 观察状态=applied 阶段耗时毫秒=%d；不表示交易或验收完成',
                                 int((time.monotonic() - stage_started) * 1000))
                 except Exception as exc:
-                    self._unknown(state, now)
+                    self._unknown(claim.state, claim.observed_ms)
                     reason = 'command_outcome_unknown'
                     LOGGER.warning('Demo 命令证据归档失败 原因码=command_observation_unavailable 异常类型=%s 阶段耗时毫秒=%d；结果标记未知且不重派',
                                    type(exc).__name__, int((time.monotonic() - stage_started) * 1000))

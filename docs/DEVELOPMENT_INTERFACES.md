@@ -1,6 +1,6 @@
 # 量化开发接口规范
 
-本文约定前端、HTTP、WebSocket、运维 CLI、领域用例及存储之间的接口。第一节描述现有入口。后续带“目标”标记的版本化路径、消息字段和状态码属于重构合同。目标示例须在对应接线 PR 验收后才视为可用。调度顺序见[工程重构计划](REFACTOR_PLAN.md)，代码和交付标准见[项目规范](PROJECT_STANDARDS.md)。
+本文约定前端、HTTP、WebSocket、运维 CLI、领域用例及存储之间的接口。第一节描述当前代码已接线的入口，发布和运行状态另以对应环境的回执为准。后续带“目标”标记的版本化路径、消息字段和状态码属于重构合同。目标示例须在对应接线 PR 验收后才视为可用。调度顺序见[工程重构计划](REFACTOR_PLAN.md)，代码和交付标准见[项目规范](PROJECT_STANDARDS.md)。
 
 ## 1. 现有入口与兼容范围
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `serve_web.py` | 供应前端静态文件，按路径转发 `/auth/*` 和 `/api/*` 到 `auth_service.py`。当前静态代理处理 GET、HEAD、POST、PUT、DELETE 和 OPTIONS。 | 保留同源浏览器入口。新接口沿既有代理链验证，新增 HTTP 方法时同时核对代理和后端。WebSocket 使用独立入口。见[静态服务](../serve_web.py)。 |
 | `auth_service.py` 的 `/auth/*` 和 `/api/locals/*` | 认证以及本地业务路由共用 `Handler`。部分入口按路径前缀分派。现有迭代查询使用 Bearer，返回裸 JSON。Demo 路由先于通用代理分派，并经专用 guard。 | 用精确方法和路径匹配切出领域路由。把原认证、方法、参数、响应及错误状态保留在兼容层。陌生的新量化路由在自己的命名空间结束分派。见[认证和本地路由](../auth_service.py)、[迭代投影](../iterations_api.py)及[Demo 路由](../demo_api.py)。 |
-| 订单流读取 | 认证后的统计入口包括 `GET /api/locals/orderflow/surge-stats` 与旧别名 `GET /api/locals/database/orderflow-surges/stats`。 | 迁移时对照筛选、响应和错误合同。在调用方完成迁移前保留旧入口。见[订单流 HTTP 测试](../tests/test_orderflow_api.py)。 |
+| 订单流读取 | 登录后的 `/market/orderflow-stats` 页面经[订单流客户端](../vben/apps/web-antd/src/api/orderflow/index.ts)读取 `GET /api/quant/v1/market/orderflow/surge-stats`。统计归行情数据域，由认证入口验会话，读取 PostgreSQL 的订单流观测与成熟结果。 | 两个旧统计 URL 复用同一校验和投影；列表和详情保留原路由。见下方合同及[订单流 HTTP 测试](../tests/test_orderflow_api.py)。 |
 | Freqtrade `/api/v1/*`、`/api/web/v1/*` | 分别供交易引擎和研究实例访问。第二条路径转发前去除 `/web`。Freqtrade 使用裸 JSON，`ftClient` 也承担部分已有 `/locals/*` 请求。认证代理代持上游凭据，受控交易写入按门禁和审计处理。 | 保留在上游适配器，维护两类实例的请求范围。新增量化用例通过领域客户端访问。见[代理实现](../auth_service.py)、[Freqtrade 客户端](../vben/apps/web-antd/src/api/freqtrade/client.ts)及[现有 API 调用](../vben/apps/web-antd/src/api/freqtrade/index.ts)。 |
 | 前端通用 `requestClient` | `request.ts` 按 Vben 的 `{code,data}` 信封和成功码 `0` 解包。应用会话的失效处理会核对请求发出时的令牌。 | 量化 API 客户端单独声明裸 JSON 的请求和响应类型，复用认证与传输机制。Vben 和 Freqtrade 的解包规则在各自的适配器处理。见[Vben 请求层](../vben/apps/web-antd/src/api/request.ts)。 |
 | `market_live.py` | `/ws/market` 提供图表行情，`/health` 提供进程内部状态；图表用历史快照加增量更新。`market_stream.py` 负责独立的市场采集与持久化。 | 图表推送、历史读和入库只能通过约定的事件或查询数据交接。保持已有订阅、首帧鉴权及恢复行为。见[实时行情实现](../market_live.py)与[行情采集说明](MARKET_STREAM.md)。 |
@@ -16,6 +16,10 @@
 | Demo 命令账本及 writer | `DemoCommandStore` 已实现被动命令入账、读取和单次领取。仓库有 writer 实现与组合入口。当前 Demo HTTP 的控制路径沿用原控制器，账本提交与查询的 HTTP 合同尚未接线。 | 接线前明确账户所有权、冻结绑定和旧入口的迁移顺序。见[命令账本](DEMO_WRITER_COMMANDS.md)、[writer 组成](../demo_writer_composition.py)和[旧 HTTP 控制器](../demo_api.py)。 |
 
 现有读取示例是 `GET /api/locals/iterations?limit=20`。认证成功返回 `200`，裸 JSON 对象包含 `generated_at`、`total` 和 `items`。`limit` 接受 1 到 100，省略为 50。详细查询使用 `/api/locals/iterations/{run_id}`，身份不存在时返回 `404`，无会话返回 `401`。接口通过已同步的迭代事实生成受限视图，请求给出的 `run_id` 只用于受校验的身份查询。此例用于迁移前后兼容对照。见[迭代路由测试](../tests/test_iterations_api.py)。
+
+**订单流统计合同。** 统计 GET 使用 Bearer 会话和裸 JSON，`market` 与 `timeframe` 分别默认且仅支持 `futures`、`5m`；可选 `pair` 支持 `BTC/USDT:USDT`、`ETH/USDT:USDT`，省略时汇总两者。成功返回 `200`，包含 `summary`、`pairs`、`warmup` 等字段。空样本保留零计数，未知指标以 `null` 表示，可用的真实零值仍为数字 `0`。无有效会话返回 `401`，已识别的筛选参数无效或重复返回 `400`，没有兼容读取接口或捕获到数据库访问错误时返回 `503`；这些错误响应仍使用 `detail` 字段。[订单流查询](../orderflow_queries.py)负责筛选和投影，`DataStore.surge_stats()` 委托[订单流仓储](../orderflow_storage.py)查询 PostgreSQL。
+
+版本化入口与两个旧统计 URL（`GET /api/locals/orderflow/surge-stats`、`GET /api/locals/database/orderflow-surges/stats`）共用同一用例。列表仍通过 `GET /api/locals/orderflow/surges` 与 `GET /api/locals/database/orderflow-surges` 读取，详情继续在这两个路径下追加 `/{event_id}`。当前代码保留这些兼容入口；待核实发布、切流及外部调用方迁移证据后，再按[重构计划](REFACTOR_PLAN.md)的 R6 退役条件处理。
 
 ## 2. 接口归属与依赖
 
@@ -36,7 +40,7 @@
 | 路由与参数 | 方法和路由精确匹配。资源 ID 有明确长度和字符范围。区分缺失、空字符串与 `null`。控制命令使用严格 JSON 对象，拒绝重复键、未知字段和超出限额的请求。列表声明默认值、最大页长、排序与稳定分页键；账户、环境或过滤条件变化后重新分页。 |
 | 身份与授权 | 先确认有效会话，再核对目标环境、账户、动作和资源访问权限。对象 ID 只用于定位，actor、权限及冻结哈希由可信服务端身份和绑定解析。写入口保留当前守卫，浏览器控制动作沿用 Demo 的本机访问、Bearer、允许的 Origin 及 JSON 要求，任何后续授权扩展须在其迁移任务中明确。 |
 | 成功响应 | 新量化接口使用明确类型的裸 JSON。风险和验收投影包含 `environment`、`account_id`、`strategy_version_id`、`run_id`、`as_of`、`data_quality`、`cost_completeness`、`status` 和 `reason`。适用的空值和枚举在单接口合同中定义。列表中 `items: []` 表示成功读取的空集合。 |
-| 失败响应 | 新接口统一返回稳定的 `code`、可展示的 `message`，可带 `request_id` 关联日志。`400` 表示参数或请求格式无效，`401` 表示会话缺失或无效，`403` 表示当前身份没有权限，`404` 表示资源或路径不可用，`409` 表示状态或幂等冲突，`503` 表示所需服务暂不可用。方法、内容类型、体积限制分别按路由约定返回 `405`、`415`、`413`。旧入口原样保留其 `detail` 等字段。 |
+| 失败响应 | 新接口统一返回稳定的 `code`、可展示的 `message`，可带 `request_id` 关联日志。`400` 表示参数或请求格式无效，`401` 表示会话缺失或无效，`403` 表示当前身份没有权限，`404` 表示资源或路径不可用，`409` 表示状态或幂等冲突，`503` 表示所需服务暂不可用。方法、内容类型、体积限制分别按路由约定返回 `405`、`415`、`413`。第一节列明的现有入口沿用其 `detail` 等字段。 |
 | 时间和数值 | 每个字段声明观测时间、可用时间或处理时间及单位。目标 API 的交易时间使用 UTC ISO 8601 或明确命名的 *_ms 字段；时间窗口指定边界，研究默认遵循冻结协议的左闭右开区间。自然日验收明确时区和边界。新增精确金额、数量和费率使用有效十进制字符串，服务内部使用 `Decimal`、`NUMERIC` 或等价精确运算。页面格式化只用于显示。已有数字字段转换类型要走版本迁移。 |
 | 质量与未知 | 成功返回的快照仍可处于 `stale`、`unknown` 或其他已约定的质量状态。数据缺失用 `null` 配原因，显式零值来自已核对事实。读取失败由错误合同承载，页面同时显示快照的时间和适用环境。 |
 

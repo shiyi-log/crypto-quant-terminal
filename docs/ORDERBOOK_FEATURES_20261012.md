@@ -4,7 +4,7 @@
 它不创建交易账户、不生成订单、不回放历史交易。前向账户把特征用作 K 线入场过滤器，
 与无过滤器账户比较；特征的存在、方向一致率或质量合格均不代表策略已盈利。
 
-实现文件：`orderbook_features.py`、`orderbook_feature_service.py`。
+实现文件：`core/market/features/orderbook_features.py`、`orderbook_feature_service.py`。
 冻结方法版本为 `orderbook-hourly-v1`。方法和质量阈值都随证据落盘。
 
 ## 数学定义
@@ -88,7 +88,7 @@ orderbook_features/orderbook-hourly-v1/binance/futures/BTC_USDT/1h/{candle_ms}/a
 读取接口为：
 
 ```python
-from orderbook_features import load_published_feature
+from core.market.features.orderbook_features import load_published_feature
 
 record = load_published_feature(store, "BTC/USDT:USDT", candle_ms)
 # record is None when the immutable selector is absent or metadata inconsistent.

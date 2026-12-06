@@ -11,8 +11,8 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 from data_store import DataStore, _json_text
-from orderflow_detector import VolumeSurgeDetector
-from orderflow_maturity import DEFAULT_HORIZONS, mature_surge_observations
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_maturity import DEFAULT_HORIZONS, mature_surge_observations
 from runtime_config import load_environment
 
 

@@ -20,10 +20,10 @@ import time
 from typing import Any
 import uuid
 
-from orderflow_detector import VolumeSurgeDetector
-from orderflow_maturity import OrderflowMaturityWorker
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_maturity import OrderflowMaturityWorker
 from gate_registry import GateRegistry
-from baseline_recovery import fetch_closed_baseline, BASELINE_SOURCE
+from core.market.collection.baseline_recovery import fetch_closed_baseline, BASELINE_SOURCE
 
 LOG = logging.getLogger("market_stream")
 ROOT = Path(__file__).resolve().parent

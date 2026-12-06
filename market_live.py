@@ -25,7 +25,7 @@ from typing import Any, Callable
 import aiohttp
 from aiohttp import web
 
-from orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
 
 LOG = logging.getLogger("market_live")
 DEFAULT_INTERVALS = frozenset({
@@ -756,7 +756,7 @@ def main() -> None:
         parser.error("port must be between 1 and 65535")
     # These imports intentionally happen here, never during unit-test imports.
     import auth_service
-    from candle_archive import CandleArchiveWriter
+    from core.market.storage.candle_archive import CandleArchiveWriter
     archive = CandleArchiveWriter(auth_service.get_store)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = create_app(

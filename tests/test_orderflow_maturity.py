@@ -5,7 +5,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from orderflow_maturity import (
+from core.market.orderflow.orderflow_maturity import (
     DEFAULT_HORIZONS,
     FUTURE_INTERVAL_MS,
     HORIZON_CANDLES,
@@ -186,9 +186,9 @@ class MaturityCalculationTests(unittest.TestCase):
                 if not marked:
                     candidate.pop("extras")
                 close_at = candidate["timestamp"] + FUTURE_INTERVAL_MS
-                with patch("orderflow_maturity.time.time", return_value=(close_at - 1) / 1000):
+                with patch("core.market.orderflow.orderflow_maturity.time.time", return_value=(close_at - 1) / 1000):
                     self.assertIsNone(calculate_maturity(observation(), [candidate], "5m"))
-                with patch("orderflow_maturity.time.time", return_value=close_at / 1000):
+                with patch("core.market.orderflow.orderflow_maturity.time.time", return_value=close_at / 1000):
                     self.assertIsNotNone(calculate_maturity(observation(), [candidate], "5m"))
 
 
@@ -343,7 +343,7 @@ class MaturityWorkerTests(unittest.TestCase):
             return [{}]
 
         worker = OrderflowMaturityWorker(factory, interval=60)
-        with patch("orderflow_maturity.mature_surge_observations", side_effect=scan):
+        with patch("core.market.orderflow.orderflow_maturity.mature_surge_observations", side_effect=scan):
             try:
                 worker.start()
                 worker.start()
@@ -378,7 +378,7 @@ class MaturityWorkerTests(unittest.TestCase):
             return []
 
         worker = OrderflowMaturityWorker(lambda: store, interval=0.01)
-        with patch("orderflow_maturity.mature_surge_observations", side_effect=scan), \
+        with patch("core.market.orderflow.orderflow_maturity.mature_surge_observations", side_effect=scan), \
                 self.assertLogs("orderflow_maturity", level="WARNING") as logs:
             try:
                 worker.start()
@@ -402,7 +402,7 @@ class MaturityWorkerTests(unittest.TestCase):
             return []
 
         worker = OrderflowMaturityWorker(lambda: store, interval=60)
-        with patch("orderflow_maturity.mature_surge_observations", side_effect=scan):
+        with patch("core.market.orderflow.orderflow_maturity.mature_surge_observations", side_effect=scan):
             try:
                 worker.start()
                 self.assertTrue(started.wait(2))

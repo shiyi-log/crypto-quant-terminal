@@ -7,8 +7,8 @@
 | 业务域 | 职责与权威事实 | 当前实现入口 | 跨域出口与边界 |
 | --- | --- | --- | --- |
 | 入口与身份 | 会话认证、当前用户及权限、HTTP 路由、上游代理。身份配置和用户存储提供认证事实。 | `auth_service.py`、`runtime_config.py`、前端请求层 | 认证后调用用例，适配已有响应。代理、页面和请求参数都不能赋予账户或策略准入资格。 |
-| 行情与数据质量 | 市场订阅、逐笔、盘口、K 线、资金费、归档、缺口与数据可用性。交易所归档及其清单提供原始证据，PostgreSQL 提供已入库查询。 | `market_stream.py`、`market_live.py`、`candle_archive.py`、`data_sync.py` | 输出带交易所、市场、合约、周期、来源及时间的行情和质量状态。实时展示、归档完成和冻结输入是三个可分别核对的状态。 |
-| 因子与信号 | 从可用行情计算因子、特征和策略信号。冻结策略或因子版本定义计算规则。 | `orderbook_features.py`、`strategy_signals.py`、`strategy_*_signals.py` | 输出带输入指纹和决策时点的特征或信号。固定输入可复算。信号不直接生成交易所副作用，标签计算与信号可见输入隔离。 |
+| 行情与数据质量 | 市场订阅、逐笔、盘口、K 线、资金费、归档、缺口与数据可用性。交易所归档及其清单提供原始证据，PostgreSQL 提供已入库查询。 | `market_stream.py`、`market_live.py`、`core/market/storage/candle_archive.py`、`data_sync.py` | 输出带交易所、市场、合约、周期、来源及时间的行情和质量状态。实时展示、归档完成和冻结输入是三个可分别核对的状态。 |
+| 因子与信号 | 从可用行情计算因子、特征和策略信号。冻结策略或因子版本定义计算规则。 | `core/market/features/orderbook_features.py`、`strategy_signals.py`、`strategy_*_signals.py` | 输出带输入指纹和决策时点的特征或信号。固定输入可复算。信号不直接生成交易所副作用，标签计算与信号可见输入隔离。 |
 | 研究与回测 | 预注册、切窗、运行、统计、候选选择和证据归档。冻结研究协议、尝试记录及已校验产物定义研究结论。 | `strategy_simulation.py`、`bot/run_backtest_task.py`、`research_protocol.py`、`research_statistics.py`、`research_registry_store.py` | 输出运行状态、统计证据和候选身份。留出领取由持久事务管理。研究候选可提交下一阶段预检，交易许可由相应验收和批准域判断。 |
 | 风险与执行模型 | 价格和数量精度、滑点、费用、资金费、保证金档位、强平和风险判定。冻结风险政策及已核验的账户、合约和模型输入定义计算口径。 | `core/execution/`、`demo_risk.py`、`demo_entry_decision.py`、`demo_safety_runtime.py` | 输出风险结论、拒绝原因、预算和保护要求。纯计算与持久预占、交易所访问分别测试。发现未知或证据不足时由应用用例调用现有风控门槛。 |
 | 交易执行与账户对账 | 幂等命令、订单及条件单生命周期、保护、持仓、成交和资金流对账。交易所事实及其可追溯归档是外部执行证据，交易账本记录本地状态与处理历史。 | `demo_writer.py`、`demo_runner_controller.py`、`demo_execution_service.py`、`binance_demo_adapter.py`、`demo_account_reconciliation.py` | 写权限只在经批准的执行入口，由账户范围唯一 writer 持有。Demo 与实盘各自绑定环境、账户和账本。提交回执、实际成交、原生保护确认和账本对账分别记录。 |

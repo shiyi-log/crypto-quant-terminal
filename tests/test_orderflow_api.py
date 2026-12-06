@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from orderflow_detector import METHOD_VERSION as SURGE_METHOD_VERSION
+from core.market.orderflow.orderflow_detector import METHOD_VERSION as SURGE_METHOD_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]

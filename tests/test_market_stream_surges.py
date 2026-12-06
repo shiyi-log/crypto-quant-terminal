@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from market_stream import FileSpool, MarketCollector, StreamConfig, normalize_message
-from orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
 from tests.test_market_stream import MemoryStore, book, trade
 
 

@@ -19,7 +19,7 @@ import time
 from typing import Any, Iterable, Mapping, Sequence
 
 from core.market.orderflow.orderflow_projection import DEFAULT_HORIZONS
-from price_spike import mature_price_spike_observations
+from core.market.orderflow.price_spike import mature_price_spike_observations
 
 
 FUTURE_TIMEFRAME = "5m"

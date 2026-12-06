@@ -15,7 +15,7 @@ import math
 import re
 from typing import Any
 
-from orderbook_features import ALLOWED_PAIRS, snapshot_features
+from core.market.features.orderbook_features import ALLOWED_PAIRS, snapshot_features
 
 METHOD_VERSION = "demo-second-level-obi-v1"
 _POLICY = {

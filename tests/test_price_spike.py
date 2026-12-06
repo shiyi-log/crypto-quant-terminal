@@ -8,7 +8,7 @@ import json
 import math
 import unittest
 
-from price_spike import (
+from core.market.orderflow.price_spike import (
     BAR_INTERVAL_MS,
     PRICE_SPIKE_METHOD_VERSION,
     PROFILE_RADIUS,

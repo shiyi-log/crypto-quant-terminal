@@ -17,7 +17,7 @@ from market_live import (
     Client, DEFAULT_INTERVALS, SERVICE_KEY, Subscription, create_app, normalize_kline,
     parse_subscriptions, timeframe_milliseconds, upstream_url,
 )
-from orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
 
 
 FUTURE = {"pair": "BTC/USDT:USDT", "timeframe": "1m"}

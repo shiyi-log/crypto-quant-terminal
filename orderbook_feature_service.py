@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any
 
-from orderbook_features import (ALLOWED_PAIRS, HOUR_MS, METHOD_SPEC, METHOD_VERSION,
+from core.market.features.orderbook_features import (ALLOWED_PAIRS, HOUR_MS, METHOD_SPEC, METHOD_VERSION,
                                compute_hour_features, selector_document_key, valid_record_identity)
 
 ROOT = Path(__file__).resolve().parent

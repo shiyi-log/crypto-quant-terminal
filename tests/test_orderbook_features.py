@@ -8,7 +8,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from orderbook_features import (HOUR_MS, compute_hour_features,
+from core.market.features.orderbook_features import (HOUR_MS, compute_hour_features,
                                load_published_feature, snapshot_features)
 from orderbook_feature_service import (FeatureInstanceLock, OrderbookFeatureService,
                                       fetch_hour_rows, publish_feature)

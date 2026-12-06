@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
 
 
 def candle(timestamp, volume, *, closed=True):

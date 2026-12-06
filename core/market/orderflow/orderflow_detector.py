@@ -16,7 +16,7 @@ import math
 from statistics import median
 from typing import Any, Callable, Deque
 
-from price_spike import PRICE_SPIKE_METHOD_VERSION
+from core.market.orderflow.price_spike import PRICE_SPIKE_METHOD_VERSION
 
 
 PAIR_BASES = frozenset({"BTC", "ETH"})

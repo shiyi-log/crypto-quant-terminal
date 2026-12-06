@@ -38,6 +38,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+from functools import partial
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -92,13 +93,9 @@ ORDERFLOW_STATS_PATH = "/api/quant/v1/market/orderflow/surge-stats"
 
 TOKEN_TTL = 12 * 3600
 PBKDF2_ROUNDS = 200_000
-ALLOWED_ORIGINS = {
-    "http://127.0.0.1:8888",
-    "http://localhost:8888",
-    # 开发模式（pnpm dev:antd）
-    "http://127.0.0.1:5666",
-    "http://localhost:5666",
-}
+# 开发模式使用精确来源。受管模式只添加当前已核验的前端端口。
+_DEV_ORIGINS = frozenset({"http://127.0.0.1:5666", "http://localhost:5666"})
+ALLOWED_ORIGINS = _DEV_ORIGINS | {"http://127.0.0.1:8888", "http://localhost:8888"}
 LOCAL_ADDRS = {"127.0.0.1", "::1"}
 
 DEFAULT_USER = "admin"
@@ -333,8 +330,50 @@ def verify_token(token):
 
 # ══════════════════════════ Freqtrade 令牌代持 ══════════════════════════
 
-_ft_cache = {"token": None, "ts": 0}
-_ft_web_cache = {"token": None, "ts": 0}
+def managed_ports_enabled() -> bool:
+    return os.environ.get("QUANT_MANAGED_PORTS") == "1"
+
+
+def _managed_port(service: str) -> int | None:
+    from local_service_ports import active_port
+
+    return active_port(Path(ROOT), service)
+
+
+def browser_origins() -> frozenset[str]:
+    if not managed_ports_enabled():
+        return ALLOWED_ORIGINS
+    port = _managed_port("web")
+    if port is None:
+        return _DEV_ORIGINS
+    return _DEV_ORIGINS | {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+
+
+def _freqtrade_base(service: str, standalone: str) -> str | None:
+    if not managed_ports_enabled():
+        return standalone
+    port = _managed_port(service)
+    return f"http://127.0.0.1:{port}" if port is not None else None
+
+
+# One bounded entry per service. Replace the tuple in one assignment so
+# concurrent requests never observe a token with a different base's key.
+_ft_cache: dict[str, tuple[str, str, float]] = {}
+_ft_web_cache: dict[str, tuple[str, str, float]] = {}
+
+
+class _RejectUpstreamRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_managed_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RejectUpstreamRedirect())
+
+
+def _open_freqtrade(request, *, timeout):
+    if managed_ports_enabled():
+        return _managed_opener.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
 
 
 def ft_credentials():
@@ -348,8 +387,11 @@ def ft_credentials():
 
 def _login_token(base, cache, label, force=False):
     """向某个 Freqtrade 实例用 HTTP Basic 换 JWT，并按 30 分钟缓存。"""
-    if not force and cache["token"] and time.time() - cache["ts"] < 1800:
-        return cache["token"]
+    if not base:
+        return None
+    entry = cache.get("entry")
+    if not force and entry and entry[0] == base and time.monotonic() - entry[2] < 1800:
+        return entry[1]
     user, pwd = ft_credentials()
     basic = base64.b64encode(f"{user}:{pwd}".encode()).decode()
     req = urllib.request.Request(
@@ -358,23 +400,25 @@ def _login_token(base, cache, label, force=False):
         headers={"Authorization": f"Basic {basic}"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _open_freqtrade(req, timeout=10) as resp:
             data = json.loads(resp.read().decode())
-        cache["token"] = data.get("access_token")
-        cache["ts"] = time.time()
-        return cache["token"]
+        token = data.get("access_token")
+        if token:
+            cache["entry"] = (base, token, time.monotonic())
+        return token
     except Exception as exc:
         print(f"[auth] 无法获取 Freqtrade token（{label}）: {exc}", file=sys.stderr)
-        cache["token"] = None
+        if cache.get("entry") == entry:
+            cache.pop("entry", None)
         return None
 
 
-def ft_token(force=False):
-    """实盘 bot（8889）的令牌"""
-    return _login_token(FT_BASE, _ft_cache, "实盘 8889", force)
+def ft_token(force=False, *, base=None):
+    """实盘 bot 的令牌。"""
+    return _login_token(base or _freqtrade_base("api", FT_BASE), _ft_cache, "实盘", force)
 
 
-def ft_web_token(force=False):
+def ft_web_token(force=False, *, base=None):
     """
     webserver 实例（8891）的令牌。
 
@@ -382,7 +426,7 @@ def ft_web_token(force=False):
     Freqtrade 的 is_webserver_mode 依赖下，实盘 bot 访问会 503，
     必须走这个只做研究工作、不下单的实例。
     """
-    return _login_token(FT_WEB_BASE, _ft_web_cache, "webserver 8891", force)
+    return _login_token(base or _freqtrade_base("webserver", FT_WEB_BASE), _ft_web_cache, "webserver", force)
 
 
 # ══════════════════════════ HTTP 处理 ══════════════════════════
@@ -403,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 工具 ----------
     def _cors(self):
         origin = self.headers.get("Origin", "")
-        if origin in ALLOWED_ORIGINS:
+        if origin and origin in browser_origins():
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Credentials", "true")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
@@ -614,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
     def _local_binance_demo(self, method):
         from demo_api import handle_demo_request
         return handle_demo_request(self, method=method, verify_token=verify_token,
-                                   allowed_origins=ALLOWED_ORIGINS, api_provider=get_demo_api)
+                                   allowed_origins=browser_origins(), api_provider=get_demo_api)
 
     def _unsupported_demo_method(self):
         self.close_connection = True
@@ -826,14 +870,21 @@ class Handler(BaseHTTPRequestHandler):
         """
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
+        managed = managed_ports_enabled()
+        if managed:
+            port = _managed_port("api")
+            if port is None:
+                return self._send(200, {"available": False, "ws_url": ""})
+            host = "127.0.0.1"
         cfg = _load_json(FT_CONFIG, {})
         api = cfg.get("api_server", {})
         token = api.get("ws_token") or ""
-        host = api.get("listen_ip_address", "127.0.0.1")
-        try:
-            port = int(api.get("listen_port", 8889))
-        except (TypeError, ValueError):
-            port = 8889
+        if not managed:
+            host = api.get("listen_ip_address", "127.0.0.1")
+            try:
+                port = int(api.get("listen_port", 8889))
+            except (TypeError, ValueError):
+                port = 8889
         return self._send(200, {
             "available": bool(token),
             "ws_url": (
@@ -1966,9 +2017,13 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         # 外部 HTTPS 部署通过该变量提供反向代理的 wss 地址。
-        url = os.getenv("QUANT_LIVE_WS_URL") or (
-            f"ws://127.0.0.1:{os.getenv('QUANT_LIVE_PORT', '8892')}/ws/market"
-        )
+        url = os.getenv("QUANT_LIVE_WS_URL")
+        if not url:
+            port = (_managed_port("market-live") if managed_ports_enabled()
+                    else os.getenv("QUANT_LIVE_PORT", "8892"))
+            if port is None:
+                return self._send(503, {"detail": "实时行情服务未就绪"})
+            url = f"ws://127.0.0.1:{port}/ws/market"
         return self._send(200, {"url": url})
 
     def _local_klines(self):
@@ -2312,7 +2367,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 代理 ----------
     def _proxy(self):
         """实盘 bot（8889）：/api/v1/* 原样转发"""
-        return self._proxy_upstream(FT_BASE, ft_token, "Freqtrade（8889）")
+        return self._proxy_upstream(FT_BASE, ft_token, "Freqtrade", service="api")
 
     def _proxy_web(self):
         """
@@ -2322,10 +2377,10 @@ class Handler(BaseHTTPRequestHandler):
         令牌由本服务代持，和实盘那条链路完全一致。
         """
         return self._proxy_upstream(
-            FT_WEB_BASE, ft_web_token, "Freqtrade webserver（8891）", FT_WEB_PREFIX
+            FT_WEB_BASE, ft_web_token, "Freqtrade webserver", FT_WEB_PREFIX, service="webserver"
         )
 
-    def _proxy_upstream(self, base, token_fn, label, strip_prefix=""):
+    def _proxy_upstream(self, base, token_fn, label, strip_prefix="", *, service=None):
         user = verify_token(self._bearer())
         if not user:
             return self._send(401, {"detail": "未登录或登录已过期"})
@@ -2335,9 +2390,15 @@ class Handler(BaseHTTPRequestHandler):
         # The auth proxy is the last controlled boundary before the managed
         # trade bot.  A direct Freqtrade API write must remain impossible while
         # the visible real-order gate is closed.
-        if base == FT_BASE and trading_audit.classify_action(self.command, path):
+        trade_api = service == "api" or (service is None and base == FT_BASE)
+        if trade_api and trading_audit.classify_action(self.command, path):
             if not get_gate_registry().is_enabled("execution.real_orders"):
                 return self._send(403, {"detail": "execution.real_orders is disabled"})
+        if service is not None and managed_ports_enabled():
+            base = _freqtrade_base(service, base)
+            if base is None:
+                return self._send(503, {"detail": f"{label} 未就绪，请求未发送"})
+            token_fn = partial(token_fn, base=base)
         audit_request = None
         audit_store = None
         if trading_audit.classify_action(self.command, path):
@@ -2382,7 +2443,7 @@ class Handler(BaseHTTPRequestHandler):
             if ct:
                 headers["Content-Type"] = ct
             req = urllib.request.Request(url, data=payload, method=self.command, headers=headers)
-            return urllib.request.urlopen(req, timeout=30)
+            return _open_freqtrade(req, timeout=30)
 
         try:
             try:

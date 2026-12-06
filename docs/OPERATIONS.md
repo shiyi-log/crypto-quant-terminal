@@ -41,17 +41,22 @@ uv run python manage.py restart auth
 uv run python manage.py status auth web api webserver sync market market-live
 ```
 
-| 服务名 | 作用 | 地址或配置 |
+| 服务名 | 作用 | 首选端口或配置 |
 |---|---|---|
-| `web` | 已构建前端 | `http://127.0.0.1:8888` |
-| `auth` | 登录、代理及数据库查询 | `http://127.0.0.1:8890` |
-| `api` | Freqtrade 交易 API | `127.0.0.1:8889`，`bot/user_data/config_trend_live.json` |
-| `webserver` | Freqtrade 回测与下载 API | `127.0.0.1:8891`，`bot/user_data/config_trend_webserver.json` |
+| `web` | 已构建前端 | `8888` |
+| `auth` | 登录、代理及数据库查询 | `8890` |
+| `api` | Freqtrade 交易 API | `8889`，`bot/user_data/config_trend_live.json` |
+| `webserver` | Freqtrade 回测与下载 API | `8891`，`bot/user_data/config_trend_webserver.json` |
 | `sync` | 文件与旧数据库增量接入 PostgreSQL | `data_sync.py --daemon` |
 | `market` | 逐笔成交与盘口持续采集 | `market_stream.py` |
-| `market-live` | 按页面选币及周期推送实时 K 线 | `127.0.0.1:8892`，`market_live.py` |
+| `market-live` | 按页面选币及周期推送实时 K 线 | `8892`，`market_live.py` |
 
-`start` 复用已运行的本项目服务。`stop` 在发信号前核验进程入口和实际工作目录，使用 `SIGTERM` 等待正常退出；如果进程超时，命令报告失败并保留进程。端口属于其他进程时，命令会中止，不会按端口强制终止服务。管理 PID 保存在 `logs/manage-*.pid`，日志为 `logs/{服务名}.log`。
+`start` 复用已运行的本项目服务。需要新建监听时，服务先尝试复用上次分配的端口，再尝试表中的首选端口，最后按从小到大的顺序寻找空位。可用端口必须在 `8888–9000` 内，并由本地端口管理器登记给当前项目目录。已被占用、未登记或保留给其他托管服务的端口会跳过；没有可用端口时，该服务启动失败，不会终止占用进程。已运行的服务不会主动换端口。PostgreSQL 端口（默认 `5433`）和截图浏览器的临时调试端口不受此范围限制。
+
+用 `uv run python manage.py status web auth` 查看当前前端 URL 和认证代理端口，不要把表中的首选端口当作实际地址。仍直连固定端口的旧监控和诊断脚本需要单独确认连接配置。
+本地托管模式需要 `lsof` 核验监听进程。未配置本地端口登记的 Linux 部署沿用固定端口；设置 `QUANT_LOCAL_PORT_REGISTRY` 可指定登记文件。已配置但无法核验的登记会阻止启动，而不是退回固定端口。
+
+`stop` 在发信号前核验进程入口和实际工作目录，使用 `SIGTERM` 等待正常退出；如果进程超时，命令报告失败并保留进程。管理 PID 保存在 `logs/manage-*.pid`，日志为 `logs/{服务名}.log`。
 
 前端的一键登录入口继续保留。`QUANT_STREAM_ENABLED=false` 会使启动命令跳过逐笔与盘口采集。采集交易对通过 `QUANT_STREAM_PAIRS` 指定，默认 BTC 与 ETH；通过 `QUANT_STREAM_MARKET` 选择 `futures` 或 `spot`。
 
@@ -65,7 +70,7 @@ QUANT_BREADTH_STREAM_ENABLED=true uv run python manage.py start market-breadth
 它不会替代现有 BTC/ETH/TRX 采集器，也不会自动回补历史缺口；完整性服务会按交易对和周期
 报告 `stale_tail`/`timestamp_gaps`，读取端则对无法取得新鲜 5m 源的策略 fail-closed。
 
-行情图表实时连接独立于逐笔/盘口归档。`market-live` 根据所有打开图表的交易对及周期共享订阅交易所 K 线，不受 `QUANT_STREAM_PAIRS` 的 BTC/ETH 范围限制；没有页面订阅时关闭上游连接。`QUANT_LIVE_PORT` 可更改服务端口。`/api/locals/market-stream-info` 需登录，返回浏览器连接地址；本机默认 `ws://127.0.0.1:8892/ws/market`。外部 HTTPS 部署时配置 `QUANT_LIVE_WS_URL=wss://你的域名/行情路径`，由反向代理将该路径转发到本机 8892，并支持 WebSocket Upgrade。登录令牌在连接后的首条认证消息中发送，不放入 URL。
+行情图表实时连接独立于逐笔/盘口归档。`market-live` 根据所有打开图表的交易对及周期共享订阅交易所 K 线，不受 `QUANT_STREAM_PAIRS` 的 BTC/ETH 范围限制；没有页面订阅时关闭上游连接。`QUANT_LIVE_PORT` 可指定范围内的首选端口。`/api/locals/market-stream-info` 需登录，默认按已核实的实际监听端口返回本机 WebSocket 地址。外部 HTTPS 部署时可用 `QUANT_LIVE_WS_URL=wss://你的域名/行情路径` 覆盖浏览器地址；反向代理须支持 WebSocket Upgrade，并在服务换端口后更新上游。登录令牌在连接后的首条认证消息中发送，不放入 URL。
 
 ## 构建与发布前端
 
@@ -73,7 +78,16 @@ QUANT_BREADTH_STREAM_ENABLED=true uv run python manage.py start market-breadth
 uv run python manage.py build
 ```
 
-该命令先执行 `pnpm typecheck`，再执行 `pnpm build:antd`。完整构建产物通过临时目录准备好后替换 `web/`，旧产物保存在 `logs/web-backups/`。目录替换失败时会恢复旧版本。运行时 API 默认写入 `http://127.0.0.1:8890/api`，可以通过 `API_URL` 覆盖。
+该命令先执行 `pnpm typecheck`，再执行 `pnpm build:antd`。完整构建产物通过临时目录准备好后替换 `web/`，旧产物保存在 `logs/web-backups/`。目录替换失败时会恢复旧版本。运行时 API 默认使用前端同源的 `/api`，由托管前端转发至当前认证代理；外部部署仍可通过 `API_URL` 覆盖。
+从旧版切换前，如果现有 `web/` 仍写死认证端口 `8890`，先在新版本下重新构建前端，并在计划维护时让托管进程加载新代码。仅扩充登记范围不会改写旧产物或迁移已运行的进程。
+
+手动运行 Vite 的开发服务器独立于上述托管端口。先用 `uv run python manage.py status auth` 查到实际认证端口，再启动 Vite，例如：
+
+```text
+QUANT_DEV_AUTH_PORT=8890 pnpm --dir vben dev:antd
+```
+
+示例中的 `8890` 应换成实际端口。未设置 `QUANT_DEV_AUTH_PORT` 时，Vite 不启用 `/ftapi` 代理；认证代理换端口后，重新确认端口并重启 Vite。
 
 ## 入库、状态与测试
 
@@ -89,7 +103,7 @@ uv run python manage.py shot market --wait 8
 
 `sync` 默认单次执行，增量同步源文件、旧 SQLite 交易库与用户记录。`--fast` 只处理经常变化的业务快照；`--force` 强制重扫。服务模式 `start sync` 使用后台常驻同步。数据库状态命令调用 `DataStore.stats()`，不打印数据库密码；PostgreSQL 原生服务的安装及启动配置见数据库文档。
 
-`audit` 只解析前后端运维与数据层 Python 入口、执行 `tests/` 下的 unittest，并检查前端类型。不会调用研究审计、模型训练或迭代程序。GitHub Actions 的后端测试使用 PostgreSQL 服务容器与 Python 3.12；前端任务独立安装、检查并构建 Vben。截图使用现有 Python `shot.py`，无需 shell 包装。
+`audit` 只解析前后端运维与数据层 Python 入口、执行 `tests/` 下的 unittest，并检查前端类型。不会调用研究审计、模型训练或迭代程序。GitHub Actions 的后端测试使用 PostgreSQL 服务容器与 Python 3.12；前端任务独立安装、检查并构建 Vben。截图使用 Python `shot.py`，默认打开已核实的托管前端。也可用 `--fe` 或 `FE` 指定截图地址；自动登录仅用于当前托管前端，并通过已核实的认证代理获取令牌。
 
 ## 新机器初始化 PostgreSQL
 

@@ -29,17 +29,17 @@ async function readQuantProjectVersion() {
   return version;
 }
 
-/**
- * 开发环境（前端 dev server 5666）把 /ftapi 代理到本地认证服务（8890）。
- *
- *   /ftapi/auth/login  →  http://127.0.0.1:8890/auth/login
- *   /ftapi/v1/ping     →  http://127.0.0.1:8890/api/v1/ping   （认证服务再代理到 Freqtrade 8889）
- *
- * 生产环境前端由 8888 静态托管，通过运行时配置 dist/_app-config-*.js
- * 指定 http://127.0.0.1:8890/api 。
- */
-export default defineConfig(async () => {
+export default defineConfig(async ({ command }) => {
   const quantVersion = await readQuantProjectVersion();
+  // 手动启动 Vite 时，从 manage.py status auth 确认端口后显式传入。
+  const authPort =
+    command === 'serve' ? process.env.QUANT_DEV_AUTH_PORT : undefined;
+  if (
+    authPort !== undefined &&
+    (!/^\d{4}$/.test(authPort) || +authPort < 8888 || +authPort > 9000)
+  ) {
+    throw new Error('QUANT_DEV_AUTH_PORT 必须是 8888–9000 内的认证服务端口');
+  }
 
   return {
     application: {},
@@ -49,14 +49,17 @@ export default defineConfig(async () => {
         'import.meta.env.VITE_QUANT_VERSION': JSON.stringify(quantVersion),
       },
       server: {
-        proxy: {
-          '/ftapi': {
-            changeOrigin: true,
-            rewrite: (path) => path.replace(/^\/ftapi/, ''),
-            target: 'http://127.0.0.1:8890',
-            ws: true,
-          },
-        },
+        host: '127.0.0.1',
+        proxy: authPort
+          ? {
+              '/ftapi': {
+                changeOrigin: true,
+                rewrite: (path) => path.replace(/^\/ftapi/, ''),
+                target: 'http://127.0.0.1:' + authPort,
+                ws: true,
+              },
+            }
+          : undefined,
       },
     },
   };

@@ -133,13 +133,20 @@ class ProcessIdentityTests(unittest.TestCase):
             self.assertTrue(manage.start_service(self.specs["auth"], self.root))
             spawn.assert_not_called()
 
-    def test_start_refuses_port_owned_by_other_service(self):
-        with patch("manage.find_processes", return_value=[]), \
-             patch("manage.port_busy", return_value=True), \
-             patch("manage.subprocess.Popen") as spawn:
-            with self.assertRaisesRegex(RuntimeError, "其他进程"):
-                manage.start_service(self.specs["auth"], self.root)
-            spawn.assert_not_called()
+    def test_start_refuses_when_no_registered_port_is_free(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            spec = manage.services(root)["auth"]
+            spec.script.touch()
+            with patch("manage.find_processes", return_value=[]), \
+                 patch("local_service_ports.managed_ports_required", return_value=True), \
+                 patch("local_service_ports.registered_ports", return_value={8890, 8891}), \
+                 patch("local_service_ports.listeners", return_value={}), \
+                 patch("local_service_ports.bind_busy", return_value=True), \
+                 patch("manage._spawn_service") as spawn:
+                with self.assertRaisesRegex(RuntimeError, "其他进程"):
+                    manage.start_service(spec, root)
+                spawn.assert_not_called()
 
     def test_stop_rechecks_identity_before_signal(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -176,6 +183,17 @@ class FrontendDeploymentTests(unittest.TestCase):
             self.assertIn('"VITE_GLOB_API_URL":"http://127.0.0.1:8890/api"',
                           (live / "_app-config-test.js").read_text())
             self.assertIn('"other":"kept"', (live / "_app-config-test.js").read_text())
+
+    def test_deployment_defaults_to_same_origin_for_an_old_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dist, live = self.prepare(root)
+            filename = "_app-config-test.js"
+            (dist / filename).write_text(
+                'window.config={"VITE_GLOB_API_URL":"http://127.0.0.1:8890/api"}', encoding="utf-8")
+            with patch.dict("os.environ", {}, clear=True):
+                manage.deploy_frontend(root)
+            self.assertIn('"VITE_GLOB_API_URL":"/api"', (live / filename).read_text())
 
     def test_invalid_artifact_never_replaces_live(self):
         with tempfile.TemporaryDirectory() as temporary:

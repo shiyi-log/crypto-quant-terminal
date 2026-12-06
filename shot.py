@@ -19,6 +19,7 @@ import asyncio
 import base64
 import json
 import os
+from pathlib import Path
 import shutil
 import signal
 import socket
@@ -29,6 +30,18 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def service_origin(name):
+    from local_service_ports import active_port
+
+    port = active_port(Path(ROOT), name)
+    return f"http://127.0.0.1:{port}" if port is not None else None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 CHROME_CANDIDATES = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -86,7 +99,7 @@ def page_ws_url(port):
     return pages[0]["webSocketDebuggerUrl"] if pages else None
 
 
-async def capture(ws_url, url, out_path, width, height, wait_s, token=None):
+async def capture(ws_url, url, out_path, width, height, wait_s, token=None, token_origin=None):
     import websockets
 
     async with websockets.connect(ws_url, max_size=200 * 1024 * 1024) as ws:
@@ -100,13 +113,17 @@ async def capture(ws_url, url, out_path, width, height, wait_s, token=None):
         await cmd(1, "Page.enable")
         await cmd(2, "Page.navigate", {"url": url})
 
-        if token:
+        if token and token_origin:
             # localStorage 按 origin 隔离 —— 必须先导航到目标 origin 才能注入
             await asyncio.sleep(3)
-            await cmd(10, "Runtime.evaluate", {
-                "expression": "localStorage.setItem('ft_access_token', %s); 'ok'"
-                              % json.dumps(token)})
-            await cmd(11, "Page.reload", {})
+            if token_origin == service_origin("web"):
+                result = await cmd(10, "Runtime.evaluate", {
+                    "expression": "location.origin === %s && !localStorage.setItem('ft_access_token', %s)"
+                                  % (json.dumps(token_origin), json.dumps(token)),
+                    "returnByValue": True,
+                })
+                if result.get("result", {}).get("result", {}).get("value") is True:
+                    await cmd(11, "Page.reload", {})
             await asyncio.sleep(wait_s)
         else:
             # 真实等待：让自动登录、接口请求、图表渲染都完成
@@ -153,7 +170,7 @@ async def run(pages, args):
     )
 
     rc = 0
-    token = fetch_token()
+    token = fetch_token(args.fe) if args.auto_login else None
     if token:
         print("  🔑 已取得自动登录令牌")
     else:
@@ -178,7 +195,7 @@ async def run(pages, args):
                 continue
             try:
                 size = await capture(ws_url, url, out, args.width, args.height,
-                                     args.wait, token=token)
+                                     args.wait, token=token, token_origin=args.fe)
                 print(f"  ✅ {key:<10} ({name})  {size // 1024} KB")
             except Exception as exc:
                 print(f"  ❌ {key:<10} ({name})  {exc}")
@@ -195,14 +212,19 @@ async def run(pages, args):
     return rc
 
 
-def fetch_token(auth="http://127.0.0.1:8890"):
-    """取自动登录令牌（前端把 token 存在 localStorage 的 ft_access_token）"""
-    import urllib.request
+def fetch_token(frontend="http://127.0.0.1:8888"):
+    """仅为已核实的前端向当前认证代理请求自动登录令牌。"""
     try:
+        if frontend != service_origin("web"):
+            return None
+        auth = service_origin("auth")
+        if auth is None:
+            return None
         req = urllib.request.Request(
             f"{auth}/auth/auto-login", data=b"{}",
             headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=10) as r:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        with opener.open(req, timeout=10) as r:
             return json.load(r).get("access_token")
     except Exception:
         return None
@@ -222,12 +244,18 @@ async def inject_token(ws_url, token):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("pages", nargs="*", help="页面 key，留空则截全部")
-    ap.add_argument("--fe", default=os.environ.get("FE", "http://127.0.0.1:8888"))
+    ap.add_argument("--fe", default=os.environ.get("FE"), help="截图地址，默认使用当前托管前端")
     ap.add_argument("--out", default=os.path.join(ROOT, "shots"))
     ap.add_argument("--width", type=int, default=1600)
     ap.add_argument("--height", type=int, default=1000)
     ap.add_argument("--wait", type=float, default=8.0, help="每页等待秒数")
     args = ap.parse_args()
+
+    current_frontend = service_origin("web")
+    args.fe = args.fe.rstrip("/") if args.fe else current_frontend
+    if not args.fe:
+        ap.error("未找到已核实的托管前端；请查看 manage.py status，或用 --fe 指定截图地址")
+    args.auto_login = args.fe == current_frontend
 
     valid = {k: n for k, n in PAGES}
     if args.pages:

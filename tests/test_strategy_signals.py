@@ -17,7 +17,7 @@ from strategy_signals import (
     normalize_spec,
     strategy_rule_hash,
 )
-from strategy_fee_schedule import DEMO_FEE_MODEL_VERSION, LEGACY_FEE_MODEL_VERSION
+from core.research.strategies.strategy_fee_schedule import DEMO_FEE_MODEL_VERSION, LEGACY_FEE_MODEL_VERSION
 
 START = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
 

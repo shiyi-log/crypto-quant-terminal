@@ -17,7 +17,7 @@ from decimal import Decimal
 from statistics import mean, median, stdev
 from typing import Any
 
-from strategy_fee_schedule import (
+from core.research.strategies.strategy_fee_schedule import (
     DEMO_FEE_MODEL_VERSION,
     LEGACY_FEE_MODEL_VERSION,
     MAKER_FEE_PER_SIDE,

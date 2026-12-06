@@ -13,7 +13,7 @@ from strategy_fnew import (
     STOP_WIDTHS, build_fnew_specs, fnew_rule_hash, load_fnew_specs,
     normalize_fnew_spec, parse_fnew_identity,
 )
-from strategy_fee_schedule import DEMO_FEE_MODEL_VERSION
+from core.research.strategies.strategy_fee_schedule import DEMO_FEE_MODEL_VERSION
 
 
 class FnewDefinitionTests(unittest.TestCase):

@@ -12,6 +12,7 @@ import tempfile
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from core.research.strategies import strategy_fnew_data
 from strategy_fnew import fnew_rule_hash, load_fnew_specs, normalize_fnew_spec
 from strategy_lab_service import (StrategyLabService, blocked_evaluation,
                                   evaluate_account, feed_series, is_fnew_spec,
@@ -154,7 +155,7 @@ class FnewInputLoadingTests(TestCase):
         spec = fnew_spec("s35_cascade_continuation_15m")
         service = self.service_for(spec)
         loaded = {"BTC/USDT:USDT": [candle(0)]}
-        with patch("strategy_fnew_data.load_fnew_candles", return_value=loaded) as loader:
+        with patch.object(strategy_fnew_data, "load_fnew_candles", return_value=loaded) as loader:
             self.assertEqual(service.load_strategy_inputs(spec, now_ms=4 * BAR_1H), loaded)
             self.assertEqual(loader.call_count, 1)
             # A second request for the same feed contract is cached.
@@ -164,7 +165,7 @@ class FnewInputLoadingTests(TestCase):
     def test_blocked_paired_account_loads_no_input_at_all(self):
         spec = fnew_spec("s32_cointegration_spread_1h")
         service = self.service_for(spec)
-        with patch("strategy_fnew_data.load_fnew_candles") as loader:
+        with patch.object(strategy_fnew_data, "load_fnew_candles") as loader:
             self.assertEqual(service.load_strategy_inputs(spec, now_ms=4 * BAR_1H), {})
         self.assertEqual(loader.call_count, 0)
 
@@ -174,7 +175,7 @@ class FnewInputLoadingTests(TestCase):
         service = self.service_for(basis)
         perpetual_only = fnew_spec("s35_cascade_continuation_15m")
         loaded = {"BTC/USDT:USDT": [candle(0)], "spot": {"BTC/USDT": [candle(0)]}}
-        with patch("strategy_fnew_data.load_fnew_candles", return_value=loaded) as loader:
+        with patch.object(strategy_fnew_data, "load_fnew_candles", return_value=loaded) as loader:
             service.load_strategy_inputs(basis, now_ms=4 * BAR_1H)
             service.load_strategy_inputs(perpetual_only, now_ms=4 * BAR_1H)
         self.assertEqual(loader.call_count, 2)

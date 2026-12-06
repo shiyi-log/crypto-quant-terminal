@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock
 
-from strategy_data import (
+from core.research.strategies.strategy_data import (
     BREADTH_PAIRS,
     closed_candles,
     load_spec_candles,

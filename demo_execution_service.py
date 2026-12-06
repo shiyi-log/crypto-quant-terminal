@@ -132,7 +132,7 @@ def signal_reference_evidence(candle, timeframe):
     if not isinstance(candle, dict) or candle.get("extras", {}).get("closed") is not True:
         return evidence
     try:
-        from strategy_data import TIMEFRAME_MS
+        from core.research.strategies.strategy_data import TIMEFRAME_MS
         price = str(_decimal(candle["close"], positive=True))
         closed_ms = _stamp(candle["timestamp"]) + TIMEFRAME_MS[timeframe]
     except (KeyError, TypeError, ValueError):

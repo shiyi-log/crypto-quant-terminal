@@ -22,7 +22,7 @@ strategy_signals.py 由备用3号独占。新ID、哈希校验及跨资产ATR止
 ```python
 from data_store import DataStore
 from runtime_config import load_environment
-from strategy_data import load_spec_candles, timeframe_milliseconds
+from core.research.strategies.strategy_data import load_spec_candles, timeframe_milliseconds
 from strategy_factorial import load_factorial_specs
 from strategy_factorial_signals import normalize_factorial_spec, evaluate_factorial
 

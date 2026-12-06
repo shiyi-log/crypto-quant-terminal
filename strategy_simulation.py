@@ -15,7 +15,7 @@ import math
 import time
 from typing import Any, Mapping
 
-from strategy_fee_schedule import (
+from core.research.strategies.strategy_fee_schedule import (
     DEMO_FEE_MODEL_VERSION,
     FEE_BASIS,
     LEGACY_FEE_MODEL_VERSION,

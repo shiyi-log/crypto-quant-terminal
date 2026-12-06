@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from strategy_data import closed_candles, load_spec_candles, resample_closed_candles
-from strategy_data import timeframe_milliseconds
+from .strategy_data import closed_candles, load_spec_candles, resample_closed_candles
+from .strategy_data import timeframe_milliseconds
 
 PERPETUAL_PAIRS = tuple(f"{coin}/USDT:USDT" for coin in ("BTC", "ETH", "TRX"))
 SPOT_PAIRS = tuple(f"{coin}/USDT" for coin in ("BTC", "ETH", "TRX"))

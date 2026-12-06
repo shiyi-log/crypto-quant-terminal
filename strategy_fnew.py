@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from strategy_fee_schedule import (
+from core.research.strategies.strategy_fee_schedule import (
     DEMO_FEE_MODEL_VERSION,
     LEGACY_TAKER_FEE_PER_SIDE,
     MAKER_FEE_PER_SIDE,

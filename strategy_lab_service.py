@@ -75,7 +75,7 @@ def normalize_account_spec(spec):
 
 
 def research_pause_reason(spec):
-    from strategy_data import strategy_pairs
+    from core.research.strategies.strategy_data import strategy_pairs
     allowed = {"BTC/USDT:USDT", "ETH/USDT:USDT", "TRX/USDT:USDT"}
     if is_fnew_spec(spec):
         pairs = spec.get("data_universe") or spec.get("universe") or []
@@ -198,7 +198,7 @@ def load_cost_adjusted_specs(path=None):
     versioned Demo commission contract so they can run in parallel with the
     original accounts.
     """
-    from strategy_fee_schedule import (
+    from core.research.strategies.strategy_fee_schedule import (
         DEMO_FEE_MODEL_VERSION, MAKER_FEE_PER_SIDE, TAKER_FEE_PER_SIDE,
     )
     from strategy_signals import normalize_spec
@@ -428,7 +428,7 @@ class StrategyLabService:
         # until the following session.
         self.boundaries = {"5m": self.boundary}
         try:
-            from strategy_data import strategy_timeframe, timeframe_milliseconds
+            from core.research.strategies.strategy_data import strategy_timeframe, timeframe_milliseconds
             for spec in specs:
                 timeframe = strategy_timeframe(spec)
                 interval = timeframe_milliseconds(timeframe)
@@ -488,8 +488,8 @@ class StrategyLabService:
         path so 15m/1h/1d and cross-sectional inputs cannot be silently coerced
         into that legacy window.
         """
-        from strategy_data import load_spec_candles
-        from strategy_data import strategy_pairs
+        from core.research.strategies.strategy_data import load_spec_candles
+        from core.research.strategies.strategy_data import strategy_pairs
 
         observed_at = int(time.time() * 1000) if now_ms is None else int(now_ms)
         if spec.get("execution_enabled") is False or research_pause_reason(spec):
@@ -501,7 +501,7 @@ class StrategyLabService:
             # genuine spot market; the cache key must therefore include the feed
             # contract so a basis account can never be served a perpetual-only
             # window that a sibling mechanism already loaded.
-            from strategy_fnew_data import load_fnew_candles
+            from core.research.strategies.strategy_fnew_data import load_fnew_candles
 
             feeds = spec.get("data_feeds") or {}
             key = ("fnew", self._timeframe(spec), tuple(spec.get("data_universe") or ()),
@@ -656,7 +656,7 @@ class StrategyLabService:
             by_timeframe.setdefault(timeframe, []).append(spec)
 
         for timeframe, specs in by_timeframe.items():
-            from strategy_data import timeframe_milliseconds
+            from core.research.strategies.strategy_data import timeframe_milliseconds
             interval = timeframe_milliseconds(timeframe)
             loaded_by_id = {}
             latest_by_id = {}

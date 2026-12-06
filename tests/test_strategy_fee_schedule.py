@@ -4,7 +4,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from strategy_fee_schedule import (
+from core.research.strategies.strategy_fee_schedule import (
     DEMO_FEE_MODEL_VERSION,
     FEE_BASIS,
     LEGACY_FEE_MODEL_VERSION,

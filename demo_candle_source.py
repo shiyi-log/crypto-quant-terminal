@@ -12,7 +12,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 
-from strategy_data import TIMEFRAME_MS
+from core.research.strategies.strategy_data import TIMEFRAME_MS
 
 
 DEMO_PAIRS = frozenset(("BTC/USDT:USDT", "ETH/USDT:USDT", "TRX/USDT:USDT"))

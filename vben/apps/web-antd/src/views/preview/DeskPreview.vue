@@ -1,10 +1,11 @@
 <script lang="ts" setup>
-import { computed, ref } from 'vue';
-
-import { DEMO_DESK_SCENARIOS } from './deskScenarioData';
+import type { DeskMarketSample } from './desk-market-samples';
 import type { DeskScenario } from './deskScenarioData';
 
-type SymbolKey = 'BTCUSDT' | 'ETHUSDT' | 'TRXUSDT';
+import { computed, ref, shallowRef } from 'vue';
+
+import { deskMarketSamples } from './desk-market-samples';
+import { DEMO_DESK_SCENARIOS } from './deskScenarioData';
 
 const props = withDefaults(defineProps<{ scenario?: DeskScenario }>(), {
   scenario: 'normal',
@@ -22,56 +23,27 @@ const scenarioOptions: [DeskScenario, string][] = [
   ['hard-failure', '硬失败'],
 ];
 
-// 固定本地样本只供设计预览，所有交互都留在当前组件状态内。
-const markets: Record<
-  SymbolKey,
-  { label: string; price: string; change: string; high: string; low: string }
-> = {
-  BTCUSDT: {
-    label: 'BTC / USDT',
-    price: '67,842.10',
-    change: '+1.82%',
-    high: '68,210.00',
-    low: '66,624.30',
-  },
-  ETHUSDT: {
-    label: 'ETH / USDT',
-    price: '3,142.80',
-    change: '+0.94%',
-    high: '3,188.50',
-    low: '3,097.20',
-  },
-  TRXUSDT: {
-    label: 'TRX / USDT',
-    price: '0.16482',
-    change: '-0.36%',
-    high: '0.16704',
-    low: '0.16310',
-  },
-};
-const symbols = Object.keys(markets) as SymbolKey[];
-const selectedSymbol = ref<SymbolKey>('BTCUSDT');
+const selectedMarket = shallowRef<DeskMarketSample>(deskMarketSamples[0]);
 const selectedTimeframe = ref('15m');
 const strategyState = ref('运行中');
 const showPauseDialog = ref(false);
-const price = computed(() => markets[selectedSymbol.value]);
 const isStale = computed(() =>
   ['stale', 'unknown', 'read-failure'].includes(scenario.value),
 );
 const scenarioView = computed(() => DEMO_DESK_SCENARIOS[scenario.value]);
 const showPosition = computed(() => scenario.value !== 'flat');
+const chartLine = computed(() =>
+  selectedMarket.value.chart.map(([x, y]) => x + ',' + y).join(' '),
+);
+const chartEndpoint = computed(() => {
+  const { chart } = selectedMarket.value;
+  return chart.at(-1) ?? chart[0];
+});
 
 function changeScenario(next: DeskScenario) {
   scenario.value = next;
   emit('scenario-change', next);
 }
-const chartLine = computed(() =>
-  selectedSymbol.value === 'ETHUSDT'
-    ? '0,44 22,37 44,41 66,26 88,31 110,17 132,25 154,12 176,18 198,7 220,14 242,4'
-    : selectedSymbol.value === 'TRXUSDT'
-      ? '0,20 22,25 44,18 66,32 88,28 110,39 132,33 154,42 176,35 198,46 220,39 242,48'
-      : '0,42 22,35 44,39 66,22 88,29 110,13 132,20 154,8 176,16 198,5 220,12 242,3',
-);
 
 function confirmPause() {
   strategyState.value = '已暂停';
@@ -109,20 +81,20 @@ function confirmPause() {
     <div class="desk-market-bar">
       <div class="symbol-switch" aria-label="演示交易对">
         <button
-          v-for="symbol in symbols"
-          :key="symbol"
+          v-for="market in deskMarketSamples"
+          :key="market.symbol"
           type="button"
-          :data-symbol="symbol"
-          :aria-pressed="selectedSymbol === symbol"
-          @click="selectedSymbol = symbol"
+          :data-symbol="market.symbol"
+          :aria-pressed="selectedMarket.symbol === market.symbol"
+          @click="selectedMarket = market"
         >
-          {{ markets[symbol].label }}
+          {{ market.label }}
         </button>
       </div>
       <div class="price-summary">
-        <strong data-testid="selected-price">{{ price.price }}</strong>
-        <span :class="price.change.startsWith('+') ? 'positive' : 'negative'">{{
-          price.change
+        <strong data-testid="selected-price">{{ selectedMarket.price }}</strong>
+        <span :class="selectedMarket.change.startsWith('+') ? 'positive' : 'negative'">{{
+          selectedMarket.change
         }}</span>
       </div>
     </div>
@@ -175,9 +147,9 @@ function confirmPause() {
       <section class="market-panel" aria-labelledby="market-title">
         <div class="panel-heading">
           <div>
-            <h3 id="market-title">{{ markets[selectedSymbol].label }}</h3>
+            <h3 id="market-title">{{ selectedMarket.label }}</h3>
             <span data-testid="chart-symbol"
-              >{{ selectedSymbol.slice(0, -4) }} · 价格走势</span
+              >{{ selectedMarket.symbol.slice(0, -4) }} · 价格走势</span
             >
           </div>
           <div class="timeframes" aria-label="图表周期">
@@ -195,16 +167,16 @@ function confirmPause() {
         </div>
         <div class="chart-wrap">
           <div class="chart-y-labels">
-            <span>{{ price.high }}</span
-            ><span>{{ price.price }}</span
-            ><span>{{ price.low }}</span>
+            <span>{{ selectedMarket.high }}</span
+            ><span>{{ selectedMarket.price }}</span
+            ><span>{{ selectedMarket.low }}</span>
           </div>
           <svg
             class="price-chart"
             viewBox="0 0 244 56"
             preserveAspectRatio="none"
             role="img"
-            :aria-label="`${markets[selectedSymbol].label} 本地样本价格走势`"
+            :aria-label="`${selectedMarket.label} 本地样本价格走势`"
           >
             <line
               v-for="y in [5, 28, 51]"
@@ -216,7 +188,12 @@ function confirmPause() {
               class="chart-grid"
             />
             <polyline :points="chartLine" class="chart-line" />
-            <circle cx="242" cy="4" r="3" class="chart-point" />
+            <circle
+              :cx="chartEndpoint[0]"
+              :cy="chartEndpoint[1]"
+              r="3"
+              class="chart-point"
+            />
           </svg>
         </div>
         <div class="chart-times">

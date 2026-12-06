@@ -46,6 +46,26 @@ describe('演示交易台本地交互', () => {
     );
   });
 
+  it.each([
+    ['BTCUSDT', 'BTC', '3'],
+    ['ETHUSDT', 'ETH', '4'],
+    ['TRXUSDT', 'TRX', '48'],
+  ])('切换至 %s 时图表标记跟随价格走势末端', async (symbol, base, y) => {
+    const view = open();
+    view.get('[data-symbol="' + symbol + '"]').click();
+    await nextTick();
+
+    const chart = view.get(
+      '[role="img"][aria-label="' + base + ' / USDT 本地样本价格走势"]',
+    );
+    const point = chart.querySelector('circle');
+    expect(
+      chart.querySelector('polyline')?.getAttribute('points')?.split(' ').at(-1),
+    ).toBe('242,' + y);
+    expect(point?.getAttribute('cx')).toBe('242');
+    expect(point?.getAttribute('cy')).toBe(y);
+  });
+
   it('暂停操作只在确认后改变本地演练状态，取消不改变', async () => {
     const view = open();
     view.get('[data-action="pause"]').click();

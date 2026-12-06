@@ -15,7 +15,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 from typing import Optional
+
+from .symbols import normalize_symbol
+from .tier_math import (
+    find_tier,
+    fraction_to_decimal,
+    maintenance_margin,
+    require_decimal,
+    solve_isolated_liquidation,
+)
 
 
 # Binance USDT-M 维持保证金档位表
@@ -72,58 +82,54 @@ class MaintenanceMarginTier:
     mm_rate: Decimal         # 维持保证金率（小数）
     max_leverage: int        # 最大杠杆倍数
 
+    # Binance cum: subtract this accumulated amount from notional * mm_rate.
+    maintenance_amount: Decimal = Decimal('0')
+
+    @classmethod
+    def get_tiers(cls, symbol: str) -> tuple[MaintenanceMarginTier, ...]:
+        """Build the dated research schedule, with continuous maintenance amounts.
+
+        These static bands are not current account API evidence. Execution users
+        must supply a verified schedule; the legacy unknown-symbol fallback is
+        retained only as a conservative research assumption.
+        """
+        # Reuse the project normalizer so compact and CCXT names select one market.
+        try:
+            normalized = normalize_symbol(symbol).replace('/USDT:USDT', 'USDT')
+        except ValueError:
+            # Preserve legacy bare unknown symbols without accepting malformed market paths.
+            if not isinstance(symbol, str) or not symbol.isascii() or not symbol.isalnum():
+                raise
+            normalized = symbol.upper()
+        # Unknown valid USDT markets retain the existing 5 percent research fallback.
+        rows = BINANCE_USDT_M_TIERS.get(normalized)
+        if rows is None:
+            return (cls(Decimal('0'), Decimal('Infinity'), Decimal('0.05'), 10),)
+        # cum_i = cum_(i-1) + floor_i * (rate_i - rate_(i-1)).
+        cumulative = Fraction(0)
+        previous_rate = Fraction(0)
+        result = []
+        for index, (lower, upper, rate, max_leverage) in enumerate(rows):
+            # Use rational intermediates so global Decimal precision cannot break continuity.
+            cumulative += Fraction(lower) * (Fraction(rate) - previous_rate)
+            # Preserve the existing research behavior above the last published cap.
+            cap = Decimal('Infinity') if index == len(rows) - 1 else upper
+            result.append(cls(lower, cap, rate, max_leverage, fraction_to_decimal(cumulative)))
+            previous_rate = Fraction(rate)
+        return tuple(result)
+
     @classmethod
     def get_tier(cls, symbol: str, notional: Decimal) -> MaintenanceMarginTier:
-        """
-        查询档位
+        """Look up current notional in half-open bands; an exact floor starts a band."""
+        # Invalid negative, float or non-finite notional must not select the last band.
+        require_decimal(notional, 'notional')
+        # Binary search shares the same boundary convention as liquidation calculations.
+        return find_tier(cls.get_tiers(symbol), notional)
 
-        参数：
-            symbol: 交易对，例如 'BTCUSDT'
-            notional: 名义价值（USDT）
-
-        返回：
-            对应档位
-
-        示例：
-            >>> tier = MaintenanceMarginTier.get_tier('BTCUSDT', Decimal('100000'))
-            >>> tier.mm_rate
-            Decimal('0.005')  # 0.5%
-            >>> tier.max_leverage
-            100
-        """
-        # 标准化symbol（去除交易对后缀）
-        symbol_normalized = symbol.replace('/USDT:USDT', 'USDT').replace(':USDT', '')
-
-        # 查询档位表
-        tiers = BINANCE_USDT_M_TIERS.get(symbol_normalized)
-
-        if not tiers:
-            # 未知交易对，使用保守默认档位
-            return cls(
-                notional_lower=Decimal('0'),
-                notional_upper=Decimal('inf'),
-                mm_rate=Decimal('0.05'),  # 5.0% 保守
-                max_leverage=10,
-            )
-
-        # 二分查找档位
-        for lower, upper, rate, max_lev in tiers:
-            if lower <= notional < upper:
-                return cls(
-                    notional_lower=lower,
-                    notional_upper=upper,
-                    mm_rate=rate,
-                    max_leverage=max_lev,
-                )
-
-        # 超出最高档位，使用最后一档
-        last_tier = tiers[-1]
-        return cls(
-            notional_lower=last_tier[0],
-            notional_upper=Decimal('inf'),
-            mm_rate=last_tier[2],
-            max_leverage=last_tier[3],
-        )
+    def calculate_maintenance_margin(self, notional: Decimal) -> Decimal:
+        """Return notional * mm_rate - cum for this band's linear segment."""
+        # Callers selecting a band explicitly can also evaluate its boundary value.
+        return maintenance_margin(notional, self.mm_rate, self.maintenance_amount)
 
 
 @dataclass
@@ -189,159 +195,187 @@ class LiquidationCheckpoint:
     # 损失
     realized_loss: Optional[Decimal] = None  # 已实现损失（USDT）
 
+    # Audit fields describe the assumptions used for this particular checkpoint.
+    bankruptcy_price: Optional[Decimal] = None
+    maintenance_margin_rate: Optional[Decimal] = None
+    maintenance_amount: Optional[Decimal] = None
+    initial_margin: Optional[Decimal] = None
+    slippage_scenario: str = 'base'
+    tick_size: Optional[Decimal] = None
+
     def __bool__(self) -> bool:
         """是否触发强平"""
         return self.is_liquidated_by_mark or self.is_liquidated_by_trade
 
 
 class LiquidationModel:
-    """
-    强平模型主类
+    """Isolated linear USDT-M research model with independent OHLC trigger paths.
 
-    使用方式：
-        model = LiquidationModel()
-
-        for bar in candles:
-            if position:
-                check = model.check_position(position, bar, mm_rate=Decimal('0.004'))
-                if check:
-                    # 处理强平
-                    account.apply_liquidation(check)
-                    position = None
+    Mark price is the exchange liquidation trigger. Trade price is a separate
+    stress counterfactual; both flags remain available in the checkpoint. Fees,
+    funding and cross-margin collateral are outside this isolated-margin model.
     """
+
+    # Dated research defaults; pass exchange PRICE_FILTER.tickSize when available.
+    TICK_SIZES = {
+        'BTCUSDT': Decimal('0.1'),
+        'ETHUSDT': Decimal('0.01'),
+        'TRXUSDT': Decimal('0.00001'),
+    }
 
     def check_position(
         self,
         position: Position,
         bar: Candle,
-        maintenance_margin_rate: Decimal,
+        maintenance_margin_rate: Decimal | None = None,
+        *,
+        scenario: str = 'base',
+        tick_size: Decimal | None = None,
+        tiers: tuple[MaintenanceMarginTier, ...] | None = None,
     ) -> LiquidationCheckpoint:
+        """Return trigger flags, bankruptcy-based fill, loss and calculation inputs.
+
+        Omit maintenance_margin_rate to use tiered maintenance at liquidation
+        notional. Supplying a rate explicitly requests a flat-rate model with
+        cum=0 (legacy stress inputs); it does not substitute for a tier snapshot.
+        An explicit tiers tuple supplies an account-specific schedule instead.
         """
-        检查单根K线的强平触发
-
-        逻辑：
-        1. 计算理论强平价
-        2. 检查标记价是否穿越（浮盈触发）
-        3. 检查交易价是否穿越（实际成交）
-        4. 应用滑点计算最终成交价
-
-        参数：
-            position: 当前持仓
-            bar: K线数据（需包含mark和trade OHLC）
-            maintenance_margin_rate: 维持保证金率
-
-        返回：
-            LiquidationCheckpoint: 强平检查结果
-
-        TODO: 实现完整强平检查逻辑
-        """
-        # 计算强平价
-        #
-        # ⚠️ 必须包含杠杆项。Binance 逐仓强平价（名义为 entry×qty）满足
-        #     (liq - entry)×qty×direction + margin - liq×qty×mmr = 0
-        # 其中 margin = entry×qty/leverage，解得：
-        #     long : liq = entry × (1 - 1/leverage + mmr)
-        #     short: liq = entry × (1 + 1/leverage - mmr)
-        # 旧实现漏掉 1/leverage，在 100× 下把强平线放在 entry×(1-0.4%)≈0.996，
-        # 而真实应在 entry×0.994；漏项会让强平提前约 0.6% 触发，系统性高估强平损失。
-        leverage = position.leverage if position.leverage and position.leverage > 0 else Decimal('1')
-        inverse_leverage = Decimal('1') / leverage
-        if position.side == 'long':
-            liq_price = position.entry_price * (
-                Decimal('1') - inverse_leverage + maintenance_margin_rate)
-        else:  # short
-            liq_price = position.entry_price * (
-                Decimal('1') + inverse_leverage - maintenance_margin_rate)
-
-        # 检查标记价触发
-        is_liquidated_by_mark = False
-        if position.side == 'long' and bar.mark_low <= liq_price:
-            is_liquidated_by_mark = True
-        elif position.side == 'short' and bar.mark_high >= liq_price:
-            is_liquidated_by_mark = True
-
-        # 检查交易价触发
-        is_liquidated_by_trade = False
-        liquidation_fill_price = None
-
-        if position.side == 'long' and bar.trade_low <= liq_price:
-            is_liquidated_by_trade = True
-            # 应用不利滑点（基准：1 tick）
-            liquidation_fill_price = self.apply_stress_slippage(
-                liq_price,
-                position.side,
-                scenario='base'
-            )
-        elif position.side == 'short' and bar.trade_high >= liq_price:
-            is_liquidated_by_trade = True
-            liquidation_fill_price = self.apply_stress_slippage(
-                liq_price,
-                position.side,
-                scenario='base'
-            )
-
-        # 计算损失
-        realized_loss = None
-        if is_liquidated_by_mark or is_liquidated_by_trade:
-            # TODO: 更精确的损失计算（考虑杠杆、保证金、浮盈）
-            # 简化实现：假设全部保证金损失
-            realized_loss = position.entry_notional / position.leverage
-
-        return LiquidationCheckpoint(
-            timestamp=bar.timestamp,
-            symbol=position.symbol,
-            side=position.side,
-            entry_price=position.entry_price,
-            entry_notional=position.entry_notional,
-            qty=position.qty,
-            mark_price=bar.mark_close,
-            trade_price_high=bar.trade_high,
-            trade_price_low=bar.trade_low,
-            is_liquidated_by_mark=is_liquidated_by_mark,
-            is_liquidated_by_trade=is_liquidated_by_trade,
-            liquidation_price=liq_price,
-            liquidation_fill_price=liquidation_fill_price,
-            realized_loss=realized_loss,
+        # Only the two supported directions can determine adverse price movement.
+        if position.side not in ('long', 'short'):
+            raise ValueError('side must be long or short')
+        # All monetary inputs must already be Decimal; never ingest a binary float.
+        require_decimal(position.entry_price, 'entry_price', positive=True)
+        require_decimal(position.entry_notional, 'entry_notional', positive=True)
+        require_decimal(position.leverage, 'leverage', positive=True)
+        if not isinstance(position.qty, Decimal) or not position.qty.is_finite() or not position.qty:
+            raise ValueError('qty must be a finite non-zero Decimal')
+        # Side is authoritative; both signed and unsigned quantity conventions work.
+        quantity = abs(Fraction(position.qty))
+        entry = Fraction(position.entry_price)
+        # Reject inconsistent collateral assumptions rather than inventing leverage.
+        if entry * quantity != Fraction(position.entry_notional):
+            raise ValueError('entry_notional must equal entry_price * abs(qty)')
+        # OHLC extremes represent positive linear-contract prices on each path.
+        for field in ('mark_open', 'mark_high', 'mark_low', 'mark_close',
+                      'trade_open', 'trade_high', 'trade_low', 'trade_close'):
+            require_decimal(getattr(bar, field), field, positive=True)
+        for prefix in ('mark', 'trade'):
+            # A malformed candle must not silently hide a crossing in either path.
+            if not (getattr(bar, prefix + '_low') <= getattr(bar, prefix + '_open')
+                    <= getattr(bar, prefix + '_high')
+                    and getattr(bar, prefix + '_low') <= getattr(bar, prefix + '_close')
+                    <= getattr(bar, prefix + '_high')):
+                raise ValueError(f'{prefix} OHLC bounds are inconsistent')
+        # Resolve and validate simulation assumptions even on a non-liquidating bar.
+        resolved_tick = self._tick_size(position.symbol, tick_size)
+        if scenario not in ('base', 'stress'):
+            raise ValueError('scenario must be base or stress')
+        # An explicit rate and a schedule have incompatible cum semantics.
+        if maintenance_margin_rate is not None and tiers is not None:
+            raise ValueError('supply maintenance_margin_rate or tiers, not both')
+        if maintenance_margin_rate is not None:
+            # The explicit legacy rate is a flat schedule, independent of symbol bands.
+            require_decimal(maintenance_margin_rate, 'maintenance_margin_rate')
+            if maintenance_margin_rate >= 1:
+                raise ValueError('maintenance_margin_rate must be less than one')
+            schedule = (MaintenanceMarginTier(Decimal('0'), Decimal('Infinity'),
+                                              maintenance_margin_rate, 1),)
+        else:
+            # Verified callers may inject account bands; otherwise use research defaults.
+            schedule = tiers if tiers is not None else MaintenanceMarginTier.get_tiers(position.symbol)
+        is_long = position.side == 'long'
+        direction = 1 if is_long else -1
+        # Isolated initial collateral is entry notional / actual leverage.
+        margin = Fraction(position.entry_notional) / Fraction(position.leverage)
+        # Bankruptcy is zero equity: margin + direction * qty * (price - entry) = 0.
+        bankruptcy = entry - direction * margin / quantity
+        liquidation, selected = solve_isolated_liquidation(
+            schedule, signed_quantity=direction * quantity, bankruptcy_price=bankruptcy,
         )
+        # Compare exact rational values: a repeating displayed price is never rounded first.
+        mark_extreme = bar.mark_low if is_long else bar.mark_high
+        trade_extreme = bar.trade_low if is_long else bar.trade_high
+        adverse_threshold = direction * liquidation
+        by_mark = direction * Fraction(mark_extreme) <= adverse_threshold
+        by_trade = direction * Fraction(trade_extreme) <= adverse_threshold
+        fill = loss = None
+        if by_mark or by_trade:
+            # Both trigger paths must produce a complete, identically defined fill event.
+            fill = self._slipped_price(bankruptcy, position.side, scenario, resolved_tick)
+            # Realized loss includes adverse slippage beyond posted margin; do not cap it.
+            loss = fraction_to_decimal(direction * quantity * (entry - Fraction(fill)))
+        # Checkpoints retain source prices and all assumptions for deterministic replay.
+        return LiquidationCheckpoint(
+            timestamp=bar.timestamp, symbol=position.symbol, side=position.side,
+            entry_price=position.entry_price, entry_notional=position.entry_notional,
+            qty=position.qty, mark_price=bar.mark_close,
+            trade_price_high=bar.trade_high, trade_price_low=bar.trade_low,
+            is_liquidated_by_mark=by_mark, is_liquidated_by_trade=by_trade,
+            liquidation_price=fraction_to_decimal(liquidation),
+            liquidation_fill_price=fill, realized_loss=loss,
+            bankruptcy_price=fraction_to_decimal(bankruptcy),
+            maintenance_margin_rate=selected.mm_rate,
+            maintenance_amount=selected.maintenance_amount,
+            initial_margin=fraction_to_decimal(margin), slippage_scenario=scenario,
+            tick_size=resolved_tick,
+        )
+
+    @classmethod
+    def _tick_size(cls, symbol: str | None, tick_size: Decimal | None) -> Decimal:
+        """Prefer explicit exchange tick metadata; keep the legacy standalone default."""
+        # A caller-supplied PRICE_FILTER tick always supersedes the dated defaults.
+        if tick_size is not None:
+            require_decimal(tick_size, 'tick_size', positive=True)
+            return tick_size
+        # Old standalone stress calls had no symbol and used one cent.
+        if symbol is None:
+            return Decimal('0.01')
+        # Different markets must not inherit BTC/ETH's price increment silently.
+        normalized = normalize_symbol(symbol).replace('/USDT:USDT', 'USDT')
+        if normalized not in cls.TICK_SIZES:
+            raise ValueError('unknown tick size; supply exchange tick_size explicitly')
+        return cls.TICK_SIZES[normalized]
 
     def apply_stress_slippage(
         self,
         base_price: Decimal,
         side: str,
         scenario: str = 'base',
+        *,
+        tick_size: Decimal | None = None,
+        symbol: str | None = None,
     ) -> Decimal:
+        """Apply one/five adverse ticks to bankruptcy price, then round adversely.
+
+        Long liquidation sells: round down. Short liquidation buys: round up.
+        A sell fill has a zero price floor in this bounded stress simulation.
         """
-        添加不利滑点
+        # A bankrupt long can reach zero but a contract price cannot be negative.
+        require_decimal(base_price, 'base_price')
+        if side not in ('long', 'short'):
+            raise ValueError('side must be long or short')
+        # Reject misspelled stress modes instead of silently using the base scenario.
+        if scenario not in ('base', 'stress'):
+            raise ValueError('scenario must be base or stress')
+        # Keep the standalone public interface Decimal-only.
+        resolved_tick = self._tick_size(symbol, tick_size)
+        return self._slipped_price(Fraction(base_price), side, scenario, resolved_tick)
 
-        参数：
-            base_price: 理论强平价
-            side: 'long' 或 'short'
-            scenario: 'base' (1 tick) 或 'stress' (5 tick)
-
-        返回：
-            实际成交价
-
-        TODO: 实现精确的tick大小（不同币种不同）
-        """
-        # BTC/ETH 假设 tick = 0.01 USDT
-        tick_size = Decimal('0.01')
-
-        if scenario == 'base':
-            ticks = Decimal('1')
-        elif scenario == 'stress':
-            ticks = Decimal('5')
-        else:
-            ticks = Decimal('1')
-
-        # 不利方向滑点
+    @staticmethod
+    def _slipped_price(
+        base_price: Fraction, side: str, scenario: str, tick_size: Decimal,
+    ) -> Decimal:
+        """Round the exact bankruptcy ratio only after applying adverse ticks."""
+        # Liquidation calculations may have repeating ratios smaller than any display precision.
+        tick = Fraction(tick_size)
+        ticks = 1 if scenario == 'base' else 5
+        # Perform adverse shifting and price-grid rounding with exact integer arithmetic.
+        shifted = base_price / tick + (-ticks if side == 'long' else ticks)
         if side == 'long':
-            # 多头强平=卖出，滑点向下
-            return base_price - tick_size * ticks
+            # A linear contract cannot sell for a negative price.
+            units = max(0, shifted.numerator // shifted.denominator)
         else:
-            # 空头强平=买入，滑点向上
-            return base_price + tick_size * ticks
-
-
-# TODO: 实现与strategy_simulation.py的集成
-# TODO: 实现与demo_execution_service.py的集成
-# TODO: 添加日志记录（每次强平事件）
+            # Ceiling to the next grid point preserves adverse short buyback slippage.
+            units = -(-shifted.numerator // shifted.denominator)
+        # Tick-aligned Decimal fills allow exact loss accounting without float conversion.
+        return fraction_to_decimal(units * tick)

@@ -19,7 +19,7 @@ SYMBOLS = frozenset({'BTC/USDT:USDT', 'ETH/USDT:USDT', 'TRX/USDT:USDT'})
 HASH = re.compile(r'[a-f0-9]{64}\Z')
 SAFE_ID = re.compile(r'[A-Za-z0-9_.:/@-]{1,200}\Z')
 IDENTITIES = ('code_hash', 'data_hash', 'cost_hash', 'risk_hash', 'strategy_hash')
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("research_protocol")
 
 
 def _json(value):

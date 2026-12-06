@@ -12,7 +12,7 @@ import re
 import stat
 import sys
 
-from research_protocol import (
+from core.research.research_protocol import (
     FrozenResearchEvidence,
     SYMBOLS,
     TIMEFRAMES,

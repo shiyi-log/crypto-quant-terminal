@@ -10,7 +10,7 @@ import pytest
 def api():
     # 缺少模块时也以明确断言显示 RED，而不是收集阶段异常。
     try:
-        return importlib.import_module('research_protocol')
+        return importlib.import_module('core.research.research_protocol')
     except ModuleNotFoundError:
         pytest.fail('research_protocol implementation is missing')
 

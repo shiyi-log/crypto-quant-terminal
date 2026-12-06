@@ -429,7 +429,7 @@ def test_cli_snapshot_summary_includes_actual_gap_reasons(verifier, tmp_path):
 
 
 def test_writer_rejects_noncanonical_json_even_when_claimed_hash_matches(verifier, tmp_path):
-    from research_protocol import FrozenResearchEvidence
+    from core.research.research_protocol import FrozenResearchEvidence
 
     raw = '{ "schema_version": "research-candle-snapshot-v1" }'
     forged = FrozenResearchEvidence(raw, hashlib.sha256(raw.encode()).hexdigest())

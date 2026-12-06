@@ -9,12 +9,12 @@ import re
 import struct
 from fractions import Fraction
 
-from research_protocol import DAY_MS, FrozenResearchEvidence, _family
+from core.research.research_protocol import DAY_MS, FrozenResearchEvidence, _family
 
 VERSION = "validation-block-bootstrap-v1"
 FULL_VERSION = "validation-block-bootstrap-v2"
 FULL_ENGINE = "exact-signed54-counts-v1"
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("research_statistics")
 REPLICATES = 99999
 MAX_FAMILY_FOLDS = 128
 MAX_DATASET_DAYS = 3660

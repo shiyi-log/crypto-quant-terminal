@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from demo_schema import check_demo_schema, ensure_demo_schema
 from evidence_redaction import scrub_text
-from research_protocol import FrozenResearchEvidence, freeze_experiment_family, evaluate_candidate
+from core.research.research_protocol import FrozenResearchEvidence, freeze_experiment_family, evaluate_candidate
 
 ID = re.compile(r"[A-Za-z0-9_.:/-]{1,200}\Z")
 SHA = re.compile(r"[a-f0-9]{64}\Z")

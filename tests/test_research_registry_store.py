@@ -134,7 +134,7 @@ def test_family_uses_real_pure_freeze_and_resolves_all_registered_versions(regis
     assert stored["dataset_version_id"] == "dataset-v1"
     assert stored["strategy_version_id"] == "strategy-v1"
     assert stored["source_authenticity_verified"] is False
-    from research_protocol import freeze_experiment_family
+    from core.research.research_protocol import freeze_experiment_family
 
     assert stored["family_sha256"] == freeze_experiment_family(family_spec()).sha256
     again = registry.register_family(
@@ -413,7 +413,7 @@ def add_artifacts(registry):
 def test_final_candidate_requires_claimed_base_stress_artifacts_and_returns_verdict_only(registry):
     receipt = claim(registry)
     add_artifacts(registry)
-    from research_protocol import freeze_experiment_family
+    from core.research.research_protocol import freeze_experiment_family
 
     facts = candidate(freeze_experiment_family(family_spec()))
     result = registry.record_candidate_result(
@@ -455,7 +455,7 @@ def test_final_candidate_requires_claimed_base_stress_artifacts_and_returns_verd
 def test_final_result_cannot_borrow_other_experiment_or_unstored_artifact(registry, mutation):
     claim(registry)
     add_artifacts(registry)
-    from research_protocol import freeze_experiment_family
+    from core.research.research_protocol import freeze_experiment_family
 
     facts = candidate(freeze_experiment_family(family_spec()))
     base_artifact = "base-artifact"
@@ -543,7 +543,7 @@ def test_candidate_result_cannot_follow_unknown_or_failed_holdout(registry):
         observed_ms=365 * DAY + 2,
         error_code="WorkerDisconnected",
     )
-    from research_protocol import freeze_experiment_family
+    from core.research.research_protocol import freeze_experiment_family
 
     facts = candidate(freeze_experiment_family(family_spec()))
     with pytest.raises(ValueError, match="terminal"):
@@ -559,7 +559,7 @@ def test_candidate_result_cannot_follow_unknown_or_failed_holdout(registry):
 def test_candidate_result_requires_completed_claim_attempts(registry):
     claim(registry)
     add_artifacts(registry)
-    from research_protocol import freeze_experiment_family
+    from core.research.research_protocol import freeze_experiment_family
     facts = candidate(freeze_experiment_family(family_spec()))
     result=registry.record_candidate_result('claim-1',facts,base_artifact_id='base-artifact',
         stress_artifact_id='stress-artifact',observed_ms=365*DAY+5)
@@ -577,7 +577,7 @@ def test_failed_holdout_result_cannot_be_replaced_after_attempt_completion(regis
         observed_ms=365 * DAY + 3,
         error_code="WorkerFailed",
     )
-    from research_protocol import freeze_experiment_family
+    from core.research.research_protocol import freeze_experiment_family
 
     with pytest.raises(ValueError, match="terminal"):
         registry.record_candidate_result(

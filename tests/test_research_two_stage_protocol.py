@@ -2,8 +2,8 @@ from fractions import Fraction
 
 import pytest
 
-from research_protocol import freeze_experiment_family
-from research_two_stage import (
+from core.research.research_protocol import freeze_experiment_family
+from core.research.research_two_stage import (
     claim_holdout_v2,
     freeze_validation_plan,
     select_validation_pair,

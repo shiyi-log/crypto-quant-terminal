@@ -9,12 +9,12 @@ from fractions import Fraction
 
 import pytest
 
-from research_protocol import DAY_MS, FrozenResearchEvidence, freeze_experiment_family
+from core.research.research_protocol import DAY_MS, FrozenResearchEvidence, freeze_experiment_family
 
 
 def api():
     try:
-        return importlib.import_module("research_statistics")
+        return importlib.import_module("core.research.research_statistics")
     except ModuleNotFoundError:
         pytest.fail("research_statistics implementation is missing")
 

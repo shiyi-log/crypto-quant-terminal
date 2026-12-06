@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from research_protocol import FrozenResearchEvidence
+from core.research.research_protocol import FrozenResearchEvidence
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("research_two_stage")
 SHA256 = re.compile(r"[a-f0-9]{64}\Z")
 SAFE_ID = re.compile(r"[A-Za-z0-9_.:/@-]{1,200}\Z")
 IDENTITY_KEYS = {"code_hash", "data_hash", "cost_hash", "risk_hash", "strategy_hash"}

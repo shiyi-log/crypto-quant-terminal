@@ -131,3 +131,33 @@ def test_strict_trade_identity_refuses_current_reuse_when_mode_is_unknown(trade_
     assert not manage.matches_process(trade_spec, command, trade_spec.cwd, allow_legacy=False)
     assert manage.matches_process(trade_spec, command, trade_spec.cwd, allow_legacy=True)
     assert not manage.matches_process(trade_spec, command, trade_spec.cwd.parent, allow_legacy=True)
+
+
+@pytest.mark.parametrize('existing', ['same_trade', 'other_workspace', 'other_trade', 'webserver'])
+def test_spawn_rejects_same_checkout_trade_with_same_primary_config_and_other_overlay(
+        trade_spec, monkeypatch, existing):
+    _write(trade_spec, 'user_data/config_trend_live.json', {'dry_run': True})
+    _write(trade_spec, 'config_api_access_log.json', {})
+    primary = ('user_data/other_trader.json' if existing == 'other_trade'
+               else 'user_data/config_trend_live.json')
+    command = _trade_command(primary, 'config_other_port.json', dry_run=True)
+    if existing == 'webserver':
+        command = command.replace('freqtrade trade', 'freqtrade webserver')
+    pid = 73
+    cwd = trade_spec.cwd.parent / 'other/bot' if existing == 'other_workspace' else trade_spec.cwd
+    monkeypatch.setattr(manage, 'process_commands', lambda: {pid: command})
+    monkeypatch.setattr(manage, 'process_cwd', lambda _pid: cwd)
+    monkeypatch.setattr(manage.local_service_ports, 'managed_ports_required', lambda: True)
+    monkeypatch.setattr(manage, '_adopt_dependencies', lambda *_: None)
+    started = []
+    monkeypatch.setattr(manage, '_start_listener', lambda *args: started.append(args) or True)
+
+    # 冲突只阻止启动，其他命令不介入该进程。
+    assert manage.find_processes(trade_spec) == []
+    if existing == 'same_trade':
+        with pytest.raises(RuntimeError, match='同一主配置.*73'):
+            manage.start_service(trade_spec, trade_spec.cwd.parent)
+        assert not started
+    else:
+        assert manage.start_service(trade_spec, trade_spec.cwd.parent)
+        assert len(started) == 1

@@ -296,17 +296,23 @@ def matches_process(spec: Service, command: str, cwd: Path | None, *, allow_lega
             if arguments != expected_args:
                 return allow_legacy
         return True
-    # 兼容 python -m freqtrade 和旧 venv 的 freqtrade console script。
+    args = _freqtrade_arguments(tokens, spec.mode)
+    return args is not None and _matches_freqtrade_identity(spec, args, cwd, allow_legacy=allow_legacy)
+
+
+def _freqtrade_arguments(tokens: list[str], mode: str | None) -> list[str] | None:
+    """识别直接执行的 Freqtrade 命令及其模式，兼容 Python 模块和旧 console script。"""
+    if not tokens:
+        return None
+    executable = Path(tokens[0]).name.lower()
     entry = tokens[1:]
-    if entry[:2] == ["-m", "freqtrade"]:
+    if executable.startswith("python") and entry[:2] == ["-m", "freqtrade"]:
         entry = entry[2:]
-    elif entry and Path(entry[0]).name == "freqtrade":
+    elif executable.startswith("python") and entry and Path(entry[0]).name == "freqtrade":
         entry = entry[1:]
     elif executable != "freqtrade":
-        return False
-    if not entry or entry[0] != spec.mode:
-        return False
-    return _matches_freqtrade_identity(spec, entry[1:], cwd, allow_legacy=allow_legacy)
+        return None
+    return entry[1:] if entry and entry[0] == mode else None
 
 
 def _freqtrade_identity(args: list[str], cwd: Path) -> tuple[list[Path], str | None, bool]:
@@ -551,6 +557,26 @@ def _trade_config_paths(command: tuple[str, ...]) -> list[str]:
     return paths
 
 
+def _find_trade_config_conflicts(spec: Service) -> list[int]:
+    """同一工作区和主配置已有交易进程时，阻止另启实例，不认领其生命周期。"""
+    expected = (spec.cwd / _trade_config_paths(spec.command)[0]).resolve()
+    conflicts = []
+    for pid, command in process_commands().items():
+        if pid == os.getpid() or "freqtrade" not in command:
+            continue
+        try:
+            arguments = _freqtrade_arguments(shlex.split(command), "trade")
+            if arguments is None or (spec.cwd / _trade_config_paths(tuple(arguments))[0]).resolve() != expected:
+                continue
+            cwd = process_cwd(pid)
+            if cwd is not None and cwd.resolve() == spec.cwd.resolve():
+                conflicts.append(pid)
+        except (OSError, RuntimeError, ValueError):
+            # 只拦截能够确认配置路径和工作区的进程，避免误管其他实例。
+            continue
+    return sorted(conflicts)
+
+
 def _trade_config_mode(paths: list[str], base: Path, *, depth: int, budget: list[int]) -> bool | None:
     """仅解析交易配置中会影响 dry_run 的值，遵循 Freqtrade 2026.9 覆盖顺序。"""
     if depth > 5:
@@ -628,6 +654,10 @@ def start_service(spec: Service, root: Path = ROOT) -> bool:
     legacy = find_processes(spec, allow_legacy=True)
     if legacy:
         raise RuntimeError(f"{spec.label}：发现旧配置进程 PID {','.join(map(str, legacy))}，请先执行 restart 以加载当前服务配置")
+    if spec.name == "api":
+        conflicts = _find_trade_config_conflicts(spec)
+        if conflicts:
+            raise RuntimeError(f"{spec.label}：同一主配置已有交易进程 PID {','.join(map(str, conflicts))}，请先核对该进程，避免重复启动")
     if spec.stream_spool_dir is not None and not gate_enabled(root, "market_stream.enabled"):
         print(f"{spec.label}：行情采集门禁已关闭，跳过启动")
         return True

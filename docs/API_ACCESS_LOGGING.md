@@ -1,6 +1,6 @@
 # Freqtrade 直接 API 访问日志
 
-`manage.py` 的交易 API 启动命令保留原来的主配置和策略，并在主配置之后增加：
+`run.py` 的交易 API 启动命令保留原来的主配置和策略，并在主配置之后增加：
 
 ```text
 --config config_api_access_log.json
@@ -16,7 +16,7 @@ Freqtrade 2026.9 的 `setup_logging()` 支持 `log_config`，按 Python `dictCon
 本次修改没有重启现有机器人，也没有向交易 API 发写请求。
 因此**现有机器人进程尚未加载此配置，直连访问日志尚未生效**；
 已经发生的 ADA `force_exit` 不能由新日志追溯调用者。
-以后正常启动 `manage.py` 的 `api` 服务时自动加载。
+以后正常启动 `run.py` 的 `api` 服务时自动加载。
 直接运行 Freqtrade 时也需按相同顺序带上两个配置：
 
 ```sh
@@ -28,7 +28,7 @@ cd bot
 ```
 
 上述命令是下一次正常启动的加载入口，不是本次执行记录。
-`manage.py start api` 会复用仍在运行的进程，不会让旧进程热加载日志配置。
+`run.py start api` 会复用仍在运行的进程，不会让旧进程热加载日志配置。
 如果后续额外配置或环境变量再次覆盖 `api_server.verbosity` 或 `log_config`，
 应重新检查最终合并配置；不要为日志修改原有交易配置优先级。
 

@@ -17,7 +17,7 @@
 连接和锁：
 
 ```bash
-uv run python manage.py stop auth
+uv run python run.py stop auth
 ```
 
 不要在前置检查未完成时停 auth，也不要并行启动默认 runner、冒烟测试或另一轮费率
@@ -120,7 +120,7 @@ identity 只保存环境、固定 Demo endpoint、会话配置和非密凭据 fi
 恢复认证服务：
 
 ```bash
-uv run python manage.py start auth
+uv run python run.py start auth
 ```
 
 认证服务恢复后，默认 Demo runner 仍保持入口暂停，不会自动开始新的策略开仓。需要

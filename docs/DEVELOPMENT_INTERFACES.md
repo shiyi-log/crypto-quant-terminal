@@ -12,7 +12,7 @@
 | Freqtrade `/api/v1/*`、`/api/web/v1/*` | 分别供交易引擎和研究实例访问。第二条路径转发前去除 `/web`。Freqtrade 使用裸 JSON，`ftClient` 也承担部分已有 `/locals/*` 请求。认证代理代持上游凭据，受控交易写入按门禁和审计处理。 | 保留在上游适配器，维护两类实例的请求范围。新增量化用例通过领域客户端访问。见[代理实现](../core/api/auth_service.py)、[Freqtrade 客户端](../vben/apps/web-antd/src/api/freqtrade/client.ts)及[现有 API 调用](../vben/apps/web-antd/src/api/freqtrade/index.ts)。 |
 | 前端通用 `requestClient` | `request.ts` 按 Vben 的 `{code,data}` 信封和成功码 `0` 解包。应用会话的失效处理会核对请求发出时的令牌。 | 量化 API 客户端单独声明裸 JSON 的请求和响应类型，复用认证与传输机制。Vben 和 Freqtrade 的解包规则在各自的适配器处理。见[Vben 请求层](../vben/apps/web-antd/src/api/request.ts)。 |
 | `core/market/market_live.py` | `/ws/market` 提供图表行情，`/health` 提供进程内部状态；图表用历史快照加增量更新。`core/market/collection/market_stream.py` 负责独立的市场采集与持久化。 | 图表推送、历史读和入库只能通过约定的事件或查询数据交接。保持已有订阅、首帧鉴权及恢复行为。见[实时行情实现](../core/market/market_live.py)与[行情采集说明](MARKET_STREAM.md)。 |
-| `manage.py`、回测包装器 | `manage.py` 管理服务生命周期和数据库操作。`bot/run_backtest_task.py` 启动隔离回测并产出运行证据。 | 保留命令名、参数、退出码和机器可读结果。调度完成后通过已有证据入口报告验收。见[本机运维](OPERATIONS.md)与[回测证据](BACKTEST_RUN_EVIDENCE.md)。 |
+| `run.py`、回测包装器 | `run.py` 管理服务生命周期和数据库操作。`bot/run_backtest_task.py` 启动隔离回测并产出运行证据。 | 保留子命令、参数、退出码和机器可读结果。调度完成后通过已有证据入口报告验收。见[本机运维](OPERATIONS.md)与[回测证据](BACKTEST_RUN_EVIDENCE.md)。 |
 | Demo 命令账本及 writer | `DemoCommandStore` 已实现被动命令入账、读取和单次领取。仓库有 writer 实现与组合入口。当前 Demo HTTP 的控制路径沿用原控制器，账本提交与查询的 HTTP 合同尚未接线。 | 接线前明确账户所有权、冻结绑定和旧入口的迁移顺序。见[命令账本](DEMO_WRITER_COMMANDS.md)、[writer 组成](../core/demo/runtime/demo_writer_composition.py)和[旧 HTTP 控制器](../core/demo/demo_api.py)。 |
 
 现有读取示例是 `GET /api/locals/iterations?limit=20`。认证成功返回 `200`，裸 JSON 对象包含 `generated_at`、`total` 和 `items`。`limit` 接受 1 到 100，省略为 50。详细查询使用 `/api/locals/iterations/{run_id}`，身份不存在时返回 `404`，无会话返回 `401`。接口通过已同步的迭代事实生成受限视图，请求给出的 `run_id` 只用于受校验的身份查询。此例用于迁移前后兼容对照。见[迭代路由测试](../tests/test_iterations_api.py)。
@@ -86,7 +86,7 @@
 ## 5. WebSocket、CLI 与日志
 
 - **WebSocket。** 现有 `/ws/market` 拒绝带 query 的连接，并用首条 `{"type":"auth","token":"<会话令牌>"}` 鉴权。收到 `{"type":"ready"}` 后发送 `{"type":"subscribe","subscriptions":[{"pair":"BTC/USDT:USDT","timeframe":"1m"}]}`。服务端由交易对推导市场，订阅消息表示完整集合。以已定义的行情身份合并 K 线，重连后用 REST 历史核对缺口，收盘事实和旧版本按合并规则处理。现有 Freqtrade 消息流使用独立地址和认证，返回的地址含令牌，日志先脱敏。新增消息应声明版本、身份、观测时间、顺序、重复与断线恢复语义。缓冲和并发设上限。见[图表行情](MARKET_STREAM.md)、[旧消息流](../core/api/auth_service.py)和[WebSocket 测试](../tests/test_market_live.py)。
-- **CLI。** 人工和自动化使用公开命令及明确子命令。查询与变更各有命令，`manage.py status` 与 `manage.py db check` 用于检查，`manage.py db migrate` 明确执行迁移。兼容现有返回码和结构化输出。实现有机器调用方时，将 JSON 协议写在 stdout，诊断走 stderr 或既有日志入口。运行、发布与阶段验收的完成依据分别记录。
+- **CLI。** 人工和自动化从仓库根目录使用 `uv run python run.py <子命令>`。查询与变更各有命令，`run.py status` 与 `run.py db check` 用于检查，`run.py db migrate` 明确执行迁移。兼容现有返回码和结构化输出。实现有机器调用方时，将 JSON 协议写在 stdout，诊断走 stderr 或既有日志入口。运行、发布与阶段验收的完成依据分别记录。
 - **日志。** 访问日志主要记录方法、脱敏路径、状态和耗时。业务写入保留授权主体、操作身份和证据引用，按对应审计存储要求保存。令牌、凭据、连接串、完整请求和未经脱敏的上游正文留在各自的可信边界。日志和错误响应使用稳定原因码，必要时用请求标识关联。见[API 访问日志](API_ACCESS_LOGGING.md)。
 
 ## 6. 接口演进与交付

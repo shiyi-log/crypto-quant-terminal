@@ -7,9 +7,9 @@
 `market_live.py` 为行情图表提供独立 WebSocket。浏览器首次取历史 K 线，之后只合并交易所推送的同根更新或追加新根，保留最近 200 根。成交量、OHLC 和收盘状态直接使用官方 K 线字段，不通过聚合成交估算。官方 K 线推送频率与逐笔/盘口不同，本地 25 毫秒合并窗口不是交易所端到端延迟保证。
 
 ```text
-uv run python manage.py start market-live
-uv run python manage.py status market-live
-uv run python manage.py restart auth
+uv run python run.py start market-live
+uv run python run.py status market-live
+uv run python run.py restart auth
 ```
 
 所有图表共享一条浏览器连接；后端按现货/合约共享上游，根据页面实际币种和周期增减订阅，同一订阅不会因多个浏览器重复采集。后台逐笔/盘口的默认 BTC、ETH 范围保持独立。图表策略信号另外刷新，行情不等待信号请求。
@@ -55,17 +55,17 @@ K 线保存采用版本检查，较旧的 WS 更新和 REST 快照不会覆盖�
 由 Python 运维入口管理生命周期：
 
 ```text
-uv run python manage.py start market
-uv run python manage.py status
-uv run python manage.py stop market
+uv run python run.py start market
+uv run python run.py status
+uv run python run.py stop market
 ```
 
 TRX 合约使用独立采集侧车，加入第三币时可以保留现有 BTC/ETH 采集进程与内存基线：
 
 ```text
-uv run python manage.py start market-trx
-uv run python manage.py status market market-trx
-uv run python manage.py stop market-trx
+uv run python run.py start market-trx
+uv run python run.py status market market-trx
+uv run python run.py stop market-trx
 ```
 
 `market-trx` 固定订阅 `TRX/USDT:USDT`，使用
@@ -79,9 +79,9 @@ uv run python manage.py stop market-trx
 现货实时采集使用独立 `market-spot` 服务：
 
 ```text
-.venv/bin/python3 manage.py start market-spot
-.venv/bin/python3 manage.py status market-spot
-.venv/bin/python3 manage.py stop market-spot
+uv run python run.py start market-spot
+uv run python run.py status market-spot
+uv run python run.py stop market-spot
 ```
 
 固定订阅 BTC/USDT、ETH/USDT、TRX/USDT 的原始成交、前 20 档盘口和已收盘
@@ -100,8 +100,8 @@ BTC/ETH/TRX 继续由现有专用采集器负责，避免重复订阅和重复�
 上线前需要确认 WebSocket 带宽、数据库写入量和历史缺口补采计划后显式开启：
 
 ```text
-QUANT_BREADTH_STREAM_ENABLED=true uv run python manage.py start market-breadth
-uv run python manage.py status market-breadth
+QUANT_BREADTH_STREAM_ENABLED=true uv run python run.py start market-breadth
+uv run python run.py status market-breadth
 ```
 
 侧车只需持续提供 `1m,5m`；`15m/30m/1h/4h` 应由连续、已收盘的 5m 数据重采样，

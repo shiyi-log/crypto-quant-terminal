@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """量化终端运维实现模块
 
-完整业务逻辑；根目录 manage.py 是薄启动器，仅导入 main 并调用。
-直接调用：
-  python3 -m core.runtime.manage <command>
+根目录 run.py 是统一运维入口，命令解析和调度由本模块实现。
+用法：
+  uv run python run.py <子命令>
 """
 
 from __future__ import annotations
@@ -538,7 +538,7 @@ def start_service(spec: Service, root: Path = ROOT) -> bool:
     if spec.script and not spec.script.is_file():
         raise RuntimeError(f"缺少入口文件：{spec.script}")
     if spec.name == "web" and not (root / "web/index.html").is_file():
-        raise RuntimeError("缺少前端产物，请先执行 uv run python manage.py build")
+        raise RuntimeError("缺少前端产物，请先执行 uv run python run.py build")
     if spec.mode:
         config = spec.cwd / spec.command[spec.command.index("--config") + 1]
         if not config.is_file():
@@ -801,7 +801,7 @@ def postgres_running(root: Path = ROOT) -> bool:
 def postgres_start(root: Path = ROOT) -> int:
     cluster = postgres_cluster(root)
     if not (cluster / "PG_VERSION").is_file():
-        raise RuntimeError("数据库尚未初始化，请执行 uv run python manage.py db init")
+        raise RuntimeError("数据库尚未初始化，请执行 uv run python run.py db init")
     if postgres_running(root):
         print("本项目 PostgreSQL：已在运行，复用现有实例")
         return 0
@@ -950,7 +950,7 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | Non
 
 def audit(root: Path = ROOT, skip_frontend: bool = False) -> int:
     # 只检查运维与业务数据层，避免审计命令调用模型研究或训练入口。
-    names = ("manage.py", "core/runtime/manage.py", "core/runtime/runtime_config.py", "auth_service.py", "core/api/auth_service.py", "serve_web.py",
+    names = ("run.py", "core/runtime/manage.py", "core/runtime/runtime_config.py", "auth_service.py", "core/api/auth_service.py", "serve_web.py",
              "core/runtime/serve_web.py", "tools/shot.py",
              "strategy_lab_service.py", "core/research/strategy_lab_service.py",
              "core/storage/data_store.py", "data_sync.py", "core/storage/data_sync.py", "market_stream.py", "core/market/collection/market_stream.py", "market_live.py", "core/market/market_live.py", "core/market/storage/candle_archive.py")

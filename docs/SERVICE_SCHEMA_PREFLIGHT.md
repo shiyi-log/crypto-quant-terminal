@@ -1,6 +1,6 @@
 # 服务启动前的只读结构检查
 
-普通服务启动只核对已安装的 PostgreSQL 全局迁移，结构安装、升级和无版本旧库接管使用独立的 `manage.py db migrate` 运维命令。`core/runtime/service_supervision.py` 不调用 `migrate_schema`、业务 `initialize` 或任何 DDL 修复入口。
+普通服务启动只核对已安装的 PostgreSQL 全局迁移，结构安装、升级和无版本旧库接管使用独立的 `run.py db migrate` 运维命令。`core/runtime/service_supervision.py` 不调用 `migrate_schema`、业务 `initialize` 或任何 DDL 修复入口。
 
 ## 依赖范围
 
@@ -20,11 +20,11 @@ api、webserver 使用各自的旧 Freqtrade 存储；web 提供静态文件并�
 
 新增管理服务必须明确加入依赖或独立服务集合，缺少分类时以 `service_dependency_unclassified` 拒绝启动。不要把新服务默认当作不需要数据库。
 
-数据库进程的 `manage.py db start` 是独立分支，不经过应用服务生命周期；启动数据库本身不要求应用迁移已经安装。应用预检先调用 `ensure_local_postgres(root)`，只保证既有规则允许管理的本项目数据库进程可用，再调用 `DataStore(root=root).check_schema()`。它不初始化集群，不安装结构，不更改数据库地址，也不管理其它项目数据库。
+数据库进程的 `run.py db start` 是独立分支，不经过应用服务生命周期；启动数据库本身不要求应用迁移已经安装。应用预检先调用 `ensure_local_postgres(root)`，只保证既有规则允许管理的本项目数据库进程可用，再调用 `DataStore(root=root).check_schema()`。它不初始化集群，不安装结构，不更改数据库地址，也不管理其它项目数据库。
 
 ## 生命周期与失败行为
 
-start/restart 在生命周期文件锁内先验证所选服务的依赖分类。需要数据库时，先确保既有 PostgreSQL 进程，再执行只读结构检查，严格要求返回 `status=compatible`。检查失败、缺少结果、未迁移、漂移或数据库不可达均以固定公共错误码 `service_schema_preflight_failed` 结束。可用 `manage.py db check` 独立获得迁移模块提供的安全诊断，再按运维流程显式迁移。
+start/restart 在生命周期文件锁内先验证所选服务的依赖分类。需要数据库时，先确保既有 PostgreSQL 进程，再执行只读结构检查，严格要求返回 `status=compatible`。检查失败、缺少结果、未迁移、漂移或数据库不可达均以固定公共错误码 `service_schema_preflight_failed` 结束。可用 `run.py db check` 独立获得迁移模块提供的安全诊断，再按运维流程显式迁移。
 
 预检在写入 running 意图之前执行，因此一个失败的 start 不会把之前明确暂停的服务变成未来自动补启目标。restart 也在停止现有子进程之前检查，失败时现有服务与其意图文件保持原状。预检成功后的 restart 继续使用原有逆序停止、正序启动规则；停止失败仍保留 stopped 意图并拒绝替换。stop 完全不依赖数据库可达性。
 

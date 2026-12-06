@@ -2,9 +2,9 @@
 """Capture actual maker/taker fees on BTC/ETH/TRX in Binance Demo only.
 
 Before execution, pause the default Demo runner, confirm its account is flat,
-and stop auth_service.py: ``uv run python manage.py stop auth``. This command
+and stop auth_service.py: ``uv run python run.py stop auth``. This command
 holds the same account-level flock; it never stops or restarts any service.
-Restore auth with ``uv run python manage.py start auth`` after all orders and
+Restore auth with ``uv run python run.py start auth`` after all orders and
 positions are reconciled. Its strategy entry gate remains paused.
 
 Credentials are loaded only through the encrypted provider. An interrupted

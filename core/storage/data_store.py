@@ -120,7 +120,7 @@ class DataStore:
                 except Exception:
                     pass
                 raise RuntimeError(
-                    "数据库连接或结构检查失败；请运行 manage.py db check，按诊断显式迁移"
+                    "数据库连接或结构检查失败；请运行 run.py db check，按诊断显式迁移"
                 ) from None
         return self
 

@@ -290,7 +290,7 @@ def main():
     current_frontend = service_origin("web")
     args.fe = args.fe.rstrip("/") if args.fe else current_frontend
     if not args.fe:
-        ap.error("未找到已核实的托管前端；请查看 manage.py status，或用 --fe 指定截图地址")
+        ap.error("未找到已核实的托管前端；请查看 run.py status，或用 --fe 指定截图地址")
     args.auto_login = args.fe == current_frontend
 
     sys.exit(asyncio.run(run(tuple(picked) or PAGES, args)))

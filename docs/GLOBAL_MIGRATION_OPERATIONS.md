@@ -4,9 +4,9 @@
 
 连接配置来自私有环境中的 QUANT_DATABASE_URL。不要把 DSN 放入命令行或报告。以下命令均从项目目录运行：
 
-    .venv/bin/python manage.py db check
-    .venv/bin/python manage.py db migrate
-    .venv/bin/python manage.py db check
+    uv run python run.py db check
+    uv run python run.py db migrate
+    uv run python run.py db check
 
 db check 使用独立数据库连接与只读事务，输出兼容版本和结构摘要。它可以在业务连接池尚未初始化时诊断，且不会安装缺失结构。db migrate 使用独立连接和事务，显式取得迁移锁。新 schema 安装冻结基线；失败回滚本次事务，成功提交后才返回回执。它不会启动、重启或恢复应用服务，也不会启动 PostgreSQL。
 
@@ -16,8 +16,8 @@ db init 保留创建本地 PostgreSQL 集群、角色和数据库的原有用途
 
 存在业务表而缺少全局迁移历史时，普通迁移拒绝执行。先完成归档验证与独立隔离恢复的业务验收，再将可信的本地 JSON 回执交给命令：
 
-    .venv/bin/python manage.py db migrate --adopt --backup-receipt /absolute/path/verified-restore.json
-    .venv/bin/python manage.py db check
+    uv run python run.py db migrate --adopt --backup-receipt /absolute/path/verified-restore.json
+    uv run python run.py db check
 
 CLI 在连接数据库前读取回执，要求：
 

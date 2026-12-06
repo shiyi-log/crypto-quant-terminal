@@ -27,7 +27,7 @@
 | `research_multi_strategy/`、`research_orderflow/` | 对应研究的协议、模板和需要保留的可追溯材料 |
 | `artifacts/` | 研究证据与本地产物，按用途分别管理 |
 | `tests/`、`docs/` | 测试、设计和运维文档 |
-| `tools/` | 维护与验证工具；`manage.py shot` 调用 `tools/shot.py` |
+| `tools/` | 维护与验证工具；`run.py shot` 调用 `tools/shot.py` |
 | [`tools/codex_bridge/`](../tools/codex_bridge/README.md) | 本地智能体协作桥接与操作说明 |
 | `.github/` | CI、发布工作流和 PR 模板 |
 
@@ -39,7 +39,7 @@
 | --- | --- |
 | `vben/apps/web-antd/` | 唯一量化前端源码，Vue 3 + AntD |
 | `vben/apps/web-antd/dist/` | 前端构建输出，由 `pnpm --dir vben build:antd` 生成 |
-| `web/` | 本机静态部署目录，由 `manage.py build` 从构建输出部署并写入运行时 API 配置 |
+| `web/` | 本机静态部署目录，由 `run.py build` 从构建输出部署并写入运行时 API 配置 |
 | `web-dist/` | CD 在发布归档内附带的前端构建输出 |
 
 后三项都是生成目录。`vben/apps/` 只保留量化前端和开发用的 `backend-mock`；四套闲置 Web 模板已移除。`vben/playground/`、`vben/packages/` 和 `vben/internal/` 保留，用于组件演示和共享构建、运行依赖。
@@ -52,17 +52,18 @@ Git 在根目录跟踪以下 16 个文件。一级目录按上表分类，业务
 | --- | --- |
 | 项目框架与主说明 | `LICENSE`、`README.md`、`THIRD_PARTY_NOTICES.md`。第三方声明随发布归档保留；核实上游授权条款和发布消费方对声明位置的要求后，才可在单独变更中调整位置。Vben 许可证保留在 `vben/LICENSE`。 |
 | 项目配置 | `.env.example`、`.gitattributes`、`.gitignore`、`.python-version`、`pyproject.toml`、`uv.lock`。真实 `.env` 及本机配置留在本机。 |
-| 正式启动入口 | `manage.py`、`auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py`。这七个脚本只转发给业务包中的 `main()`，参数、退出码和受管进程身份沿用原命令合同。 |
+| 统一运维入口 | `run.py`。公开启动命令为 `uv run python run.py start`；入口将子命令、参数和退出码交给 `core/runtime/manage.py` 中的 `main()`。 |
+| 受管服务入口 | `auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py`。这六个内部脚本只转发给对应的业务包，并保留原名以识别受管进程。 |
 
 旧根入口 `risk_preflight` 调用的目标文件不在源码树中，已退役。账户风险预检仍使用[证据包导出命令](ACCOUNT_RISK_PREFLIGHT_BUNDLE.md)，参数按该命令的文档填写。
 
-参数解析和依赖组装由包内实现完成。业务调用、测试替身及工具直接引用实现模块。`manage.py` 按实际启动脚本、参数和工作目录识别受管进程，因此保留原启动脚本名。配置、迁移资源、日志、状态和锁仍按原合同定位；非托管命令改用包路径时同步工具、文档和调用方。
+参数解析和依赖组装由包内实现完成。业务调用、测试替身及工具直接引用实现模块。运行管理模块按实际启动脚本、参数和工作目录识别受管进程。所有日常服务管理统一调用 `run.py`。配置、迁移资源、日志、状态和锁仍按原合同定位；非托管命令改用包路径时同步工具、文档和调用方。
 
 ## 目录变更怎样交付
 
 按[项目规范的 PR 流程](PROJECT_STANDARDS.md#5-pull-request-流程)走主题分支、Draft PR、独立审查和 CI。目录迁移的 PR 应写明原路径、新路径、是否保留兼容入口、验证方式和回退办法。
 
-1. CI 和 CD 在实际检出的提交上执行 `uv run --no-project --python 3.15 python tools/check_repository_layout.py`。检查根层白名单、薄入口及源码归档；多余根文件、缺少必需文件或启动入口不符均使任务失败。评审还需复查静态导入、动态导入、测试替身、`manage.py audit` 和 CI/CD 的编译及 Ruff 源码清单。
+1. CI 和 CD 在实际检出的提交上执行 `uv run --no-project --python 3.15 python tools/check_repository_layout.py`。检查根层白名单、薄入口及源码归档；多余根文件、缺少必需文件或启动入口不符均使任务失败。评审还需复查静态导入、动态导入、测试替身、`run.py audit` 和 CI/CD 的编译及 Ruff 源码清单。
 2. 在隔离环境验证受影响的入口、测试及冻结策略身份。移动托管服务实现时，核对原脚本名、真实路径、参数和工作目录识别；使用隔离进程或已有契约用例。数据库路径检查、迁移和恢复测试使用隔离库。
 3. 目录检查器用 `git archive` 核对入口、实现、包标记、SQL、许可证和第三方声明，确认必需文件与候选 Git 内容一致。迁移评审可传 `--baseline <提交>` 对照原始 SQL 和许可证。正式 CD 归档还要核对 `web-dist/index.html` 与[发布身份](RELEASE_PROCESS.md)。PR 更新后重新核对 head、base、合并候选和对应 CI。
 4. 核对文档中的链接、命令和配置是否与候选实现一致，尤其是端口归属、前端构建命令和本机部署路径。

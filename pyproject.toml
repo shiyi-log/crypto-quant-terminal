@@ -37,7 +37,7 @@ testpaths = ["tests"]
 [tool.ruff]
 target-version = "py315"
 line-length = 100
-include = ["manage.py", "core/runtime/manage.py", "core/runtime/runtime_config.py", "core/runtime/local_service_ports.py", "core/storage/data_store.py", "data_sync.py", "market_stream.py", "core/storage/data_sync.py", "core/market/collection/market_stream.py", "core/market/market_live.py", "core/api/auth_service.py", "tests/test_*.py"]
+include = ["run.py", "core/runtime/manage.py", "core/runtime/runtime_config.py", "core/runtime/local_service_ports.py", "core/storage/data_store.py", "data_sync.py", "market_stream.py", "core/storage/data_sync.py", "core/market/collection/market_stream.py", "core/market/market_live.py", "core/api/auth_service.py", "tests/test_*.py"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

@@ -49,7 +49,7 @@ def test_screenshot_without_an_owned_frontend_does_not_open_an_assumed_port(monk
     with pytest.raises(SystemExit) as done:
         shot.main()
     assert done.value.code == 2
-    assert 'manage.py status' in capsys.readouterr().err
+    assert 'run.py status' in capsys.readouterr().err
 
 
 def test_auto_login_uses_owned_auth_only_for_the_current_frontend(monkeypatch):

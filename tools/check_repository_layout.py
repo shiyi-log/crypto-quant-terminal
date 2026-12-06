@@ -25,7 +25,7 @@ class Launcher:
 LAUNCHERS = {
     'auth_service.py': Launcher('core.api.auth_service'),
     'data_sync.py': Launcher('core.storage.data_sync', True),
-    'manage.py': Launcher('core.runtime.manage', True),
+    'run.py': Launcher('core.runtime.manage', True),
     'market_live.py': Launcher('core.market.market_live'),
     'market_stream.py': Launcher('core.market.collection.market_stream', True),
     'serve_web.py': Launcher('core.runtime.serve_web', allow_launch_file=True),

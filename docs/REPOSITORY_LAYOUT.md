@@ -31,7 +31,7 @@
 | `core/runtime/` | 运行配置、服务监督、端口选择、健康检查和日志 |
 | `core/demo/` | 在已归位的政策模块外，按职责归入 Demo 仓储、证据、命令和交易适配 |
 | `core/research/` | 研究账本及尚未迁移的策略和模拟实现 |
-| `tools/` | 截图等独立操作工具，例如根目录的 `shot.py` |
+| `tools/` | 截图等独立操作工具，例如 `tools/shot.py`，由 `manage.py shot` 调用 |
 
 新增业务代码放在所属域，测试跟随被测模块组织。跨域调用通过明确接口；业务规则和写入由各自所属域负责，迁移期间只保留一份实现。
 
@@ -56,7 +56,7 @@
 | 项目配置 | `.env.example`、`.gitattributes`、`.gitignore`、`.python-version`、`pyproject.toml`、`uv.lock`。真实 `.env` 及本机配置留在本机。 |
 | 正式启动入口 | `manage.py`、`auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py`。这些脚本收口为薄入口，参数、退出码和受管进程身份沿用现有合同。 |
 
-旧操作入口 `risk_preflight` 仍由 Git 跟踪，但它调用的 `tools/risk_preflight.py` 不在源码树中，暂不列入根文件白名单。收口前核实调用方：如需保留，须先修复并验证命令，再更新白名单；否则迁移现有调用方后退役。
+旧根入口 `risk_preflight` 调用的目标文件不在源码树中，已退役。账户风险预检仍使用[证据包导出命令](ACCOUNT_RISK_PREFLIGHT_BUNDLE.md)，参数按该命令的文档填写。
 
 薄入口负责参数、退出状态和组装；HTTP 业务路由、仓储、风控或计算逻辑归入相应业务包。内部模块移动后调用方直接使用新路径。`manage.py` 按实际启动脚本、参数和工作目录识别受管进程；移动实现时先保留原脚本路径，避免旧进程无法识别。同样保留指向仓库根的配置、迁移资源、日志、状态和锁路径。非托管命令改用包路径时同步工具、文档和调用方。
 

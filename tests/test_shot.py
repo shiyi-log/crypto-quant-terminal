@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import shot
+from tools import shot
 
 
 @pytest.mark.parametrize(

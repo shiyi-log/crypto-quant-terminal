@@ -105,7 +105,7 @@ uv run python manage.py shot '/quant/demo-preview?preview=research&workspace=ord
 
 `sync` 默认单次执行，增量同步源文件、旧 SQLite 交易库与用户记录。`--fast` 只处理经常变化的业务快照；`--force` 强制重扫。服务模式 `start sync` 使用后台常驻同步。数据库状态命令调用 `DataStore.stats()`，不打印数据库密码；PostgreSQL 原生服务的安装及启动配置见数据库文档。
 
-`audit` 只解析前后端运维与数据层 Python 入口、执行 `tests/` 下的 unittest，并检查前端类型。不会调用研究审计、模型训练或迭代程序。GitHub Actions 的后端测试使用 PostgreSQL 服务容器与 Python 3.15；前端任务独立安装、检查并构建 Vben。截图使用 Python `shot.py`，默认打开已核实的托管前端。也可用 `--fe` 或 `FE` 指定截图地址；自动登录仅用于当前托管前端，并通过已核实的认证代理获取令牌。
+`audit` 只解析前后端运维与数据层 Python 入口、执行 `tests/` 下的 unittest，并检查前端类型。不会调用研究审计、模型训练或迭代程序。GitHub Actions 的后端测试使用 PostgreSQL 服务容器与 Python 3.15；前端任务独立安装、检查并构建 Vben。`manage.py shot` 从仓库根调用 `tools.shot`，默认打开已核实的托管前端。也可用 `--fe` 或 `FE` 指定截图地址；自动登录仅用于当前托管前端，并通过已核实的认证代理获取令牌。
 
 不传页面参数时，依次截取 `desk-preview`、`research-preview`、`governance-preview` 和 `orderflow-stats`。前三项展示公开固定样本，不尝试自动登录；订单流统计读取真实业务数据，需要登录。`market`、`positions` 等旧业务截图预设已退役，传入这些名称会在启动浏览器前报错。仍可传入以 `/` 开头的前端路由；含查询参数时用引号包起来。
 

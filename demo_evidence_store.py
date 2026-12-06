@@ -15,7 +15,7 @@ import re
 
 from demo_schema import check_demo_schema, ensure_demo_schema
 from demo_store import ENVIRONMENT
-from evidence_redaction import scrub_text
+from core.shared.evidence_redaction import scrub_text
 
 KINDS = frozenset(
     {

@@ -2,7 +2,7 @@
 """前端健康检查：逐页打开，收集 JS 报错 + 页面文本长度 + 关键内容"""
 import asyncio, json, os, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import shot
+from tools import shot
 
 PAGES = [("overview","总览"),("positions","持仓与成交"),("market","行情图表"),
          ("backtest","回测与任务"),("detail","回测明细"),("research","策略研究"),

@@ -7,7 +7,7 @@ import uuid
 from contextlib import contextmanager
 from unittest.mock import patch
 
-import trading_audit as audit
+from core.execution.audit import trading_audit as audit
 
 
 class Result:

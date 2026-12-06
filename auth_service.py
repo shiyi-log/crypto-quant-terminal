@@ -56,7 +56,7 @@ from core.market.orderflow.orderflow_queries import (
     parse_surge_query, read_surge_detail, read_surge_list, read_surge_statistics,
     read_warmup, validate_surge_event_id,
 )
-import trading_audit
+from core.execution.audit import trading_audit
 from core.runtime.gate_registry import GateRegistry, UnknownGateError
 
 load_environment()
@@ -1637,7 +1637,7 @@ class Handler(BaseHTTPRequestHandler):
         """新迭代运行视图，保留旧 iteration_summary 接口。"""
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
-        from iterations_api import iterations_payload
+        from core.api.iterations_api import iterations_payload
 
         parsed = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)

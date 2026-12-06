@@ -14,7 +14,7 @@ import time
 
 from core.storage.data_store import _decimal, _serializable, _timestamp
 from demo_schema import check_demo_schema, ensure_demo_schema
-from evidence_redaction import scrub_text
+from core.shared.evidence_redaction import scrub_text
 
 ENVIRONMENT = "binance_demo"
 ENDPOINT_HOST = "demo-fapi.binance.com"

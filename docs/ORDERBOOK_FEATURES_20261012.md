@@ -4,7 +4,7 @@
 它不创建交易账户、不生成订单、不回放历史交易。前向账户把特征用作 K 线入场过滤器，
 与无过滤器账户比较；特征的存在、方向一致率或质量合格均不代表策略已盈利。
 
-实现文件：`core/market/features/orderbook_features.py`、`orderbook_feature_service.py`。
+实现文件：`core/market/features/orderbook_features.py`、`core/market/features/orderbook_feature_service.py`。
 冻结方法版本为 `orderbook-hourly-v1`。方法和质量阈值都随证据落盘。
 
 ## 数学定义
@@ -105,13 +105,13 @@ record = load_published_feature(store, "BTC/USDT:USDT", candle_ms)
 
 ```bash
 # 默认只读：PostgreSQL 强制 read-only 事务，不执行 DataStore 初始化 DDL。
-uv run python orderbook_feature_service.py --once
+uv run python -m core.market.features.orderbook_feature_service --once
 
 # 仅研究一个已闭合小时，同样只读。
-uv run python orderbook_feature_service.py --once --bar-open-ms 1791734400000
+uv run python -m core.market.features.orderbook_feature_service --once --bar-open-ms 1791734400000
 
 # 持续前向发表，独立于 BTC/ETH 和 TRX 的采集器。
-uv run python orderbook_feature_service.py --watch --apply \
+uv run python -m core.market.features.orderbook_feature_service --watch --apply \
   --pairs BTC/USDT:USDT ETH/USDT:USDT TRX/USDT:USDT \
   --status-path database/runtime/orderbook_feature_status.json \
   --lock-path database/runtime/orderbook_features.lock

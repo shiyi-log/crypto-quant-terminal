@@ -21,7 +21,8 @@ from typing import Any
 from core.market.features.orderbook_features import (ALLOWED_PAIRS, HOUR_MS, METHOD_SPEC, METHOD_VERSION,
                                compute_hour_features, selector_document_key, valid_record_identity)
 
-ROOT = Path(__file__).resolve().parent
+# 盘口状态和进程锁仍与仓库的数据库运行目录同层管理。
+ROOT = Path(__file__).resolve().parents[3]
 LOG = logging.getLogger("orderbook_features")
 STATUS_KEY = "orderbook_feature_status.json"
 DEFAULT_STATUS_PATH = ROOT / "database/runtime/orderbook_feature_status.json"

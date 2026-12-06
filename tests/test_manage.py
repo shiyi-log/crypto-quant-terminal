@@ -252,7 +252,7 @@ class RuntimeEnvironmentTests(unittest.TestCase):
         with (patch("manage.load_environment"), patch("manage.subprocess.run") as run,
               redirect_stdout(output)):
             self.assertEqual(manage.main(["shot", *extras]), 0)
-        run.assert_called_once_with([sys.executable, str(manage.ROOT / "shot.py"), *extras],
+        run.assert_called_once_with([sys.executable, "-m", "tools.shot", *extras],
                                     cwd=manage.ROOT, check=True)
         for marker in ("synthetic-route-marker", "synthetic-origin-marker", "synthetic-output-marker"):
             self.assertNotIn(marker, output.getvalue())

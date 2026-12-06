@@ -946,7 +946,7 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | Non
 def audit(root: Path = ROOT, skip_frontend: bool = False) -> int:
     # 只检查运维与业务数据层，避免审计命令调用模型研究或训练入口。
     names = ("manage.py", "core/runtime/runtime_config.py", "auth_service.py", "serve_web.py",
-             "core/runtime/serve_web.py", "shot.py",
+             "core/runtime/serve_web.py", "tools/shot.py",
              "core/storage/data_store.py", "data_sync.py", "market_stream.py", "market_live.py", "core/market/storage/candle_archive.py")
     for name in names:
         file = root / name
@@ -1047,7 +1047,7 @@ def parser() -> argparse.ArgumentParser:
     command = commands.add_parser("storage", help="运行存储清单与预复制（默认预览）")
     command.add_argument("storage_args", nargs=argparse.REMAINDER)
     commands.add_parser("sync", help="单次同步文件到数据库，额外参数原样传给 data_sync.py")
-    commands.add_parser("shot", help="前端截图，额外参数原样传给 shot.py")
+    commands.add_parser("shot", help="前端截图，额外参数原样传给截图工具")
     return result
 
 
@@ -1137,7 +1137,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.action == "shot":
             # 路由和地址参数可携带凭据，原样传给截图程序，日志只记固定动作。
-            run_command([sys.executable, str(ROOT / "shot.py"), *extras], log_label="前端截图")
+            run_command([sys.executable, "-m", "tools.shot", *extras], log_label="前端截图")
             return 0
     except subprocess.CalledProcessError as exc:
         print(f"操作失败：子命令退出码 {exc.returncode}", file=sys.stderr)

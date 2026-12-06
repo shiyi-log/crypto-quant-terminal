@@ -9,9 +9,9 @@
 CDP 方案改为「导航 → 真实等待 N 秒 → 主动截图」，时机完全可控。
 
 用法:
-    python3 shot.py                           # 截默认预设
-    python3 shot.py desk-preview              # 截公开演示
-    python3 shot.py orderflow-stats --wait 8   # 截登录后的订单流统计
+    python3 -m tools.shot                           # 截默认预设
+    python3 -m tools.shot desk-preview              # 截公开演示
+    python3 -m tools.shot orderflow-stats --wait 8   # 截登录后的订单流统计
 """
 
 import argparse
@@ -31,7 +31,8 @@ import tempfile
 import time
 import urllib.request
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# 默认输出和服务登记仍锚定仓库根，不受启动目录影响。
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def service_origin(name):

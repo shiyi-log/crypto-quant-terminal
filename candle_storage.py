@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
 from decimal import Decimal
 from typing import Any, SupportsInt, TYPE_CHECKING
@@ -58,7 +58,7 @@ def upsert_candles(
     rows: Iterable[dict[str, Any]],
     source_key: str | None = None,
     *,
-    json_dumps: Callable[[Any], str] | None = None,
+    json_dumps: Callable[[Any], str],
 ) -> int:
     """K线数据写入数据库。
 
@@ -71,9 +71,7 @@ def upsert_candles(
     table_id = sql.Identifier("candles")
 
     # 使用传入的 JSON 序列化函数（来自 data_store._json_text，包含 _json_default 处理）
-    if json_dumps is None:
-        def json_dumps(x):  # type: ignore
-            return x
+    # 必填参数：确保 extras 始终以 _json_text 的精确 JSON 字符串写入 JSONB 列。
 
     # 创建临时暂存表（事务结束时自动清理）
     stage_name = "_quant_batch_candles"
@@ -112,7 +110,7 @@ def upsert_candles(
     # 构建值，包含时间戳标准化和 extras 处理
     bounds: list[int | None] = [None, None]
 
-    def value_gen() -> None:
+    def value_gen() -> Iterator[tuple[Any, ...]]:
         for row in rows:
             ts = timestamp(row["timestamp"])
             bounds[0] = ts if bounds[0] is None else min(bounds[0], ts)

@@ -98,6 +98,8 @@ uv run python manage.py shot market --wait 8
 ```text
 uv run python manage.py db init
 uv run python manage.py db start
+uv run python manage.py db migrate
+uv run python manage.py db check
 ```
 
-`db init` 创建本项目独立 cluster、应用角色、业务库和测试库，生成随机密码并写入私有 `.env`。已有 `.env` 或 cluster 时拒绝覆盖。默认仅监听本机 5433。macOS 可使用 Homebrew 的 postgresql@17；其他安装路径可通过 `QUANT_PG_BIN` 指定。`db stop` 只操作本项目 cluster。外部 PostgreSQL 由外部运维管理，在 `.env` 中配置连接串即可。
+`db init` 创建本项目独立 cluster、应用角色、业务库和测试库，生成随机密码并写入私有 `.env`。已有 `.env` 或 cluster 时拒绝覆盖。默认仅监听本机 5433。macOS 可使用 Homebrew 的 postgresql@17，其他安装路径可通过 `QUANT_PG_BIN` 指定。`db stop` 只操作本项目 cluster。接入外部 PostgreSQL 时，在 `.env` 配置连接串，并按[全局数据库显式迁移](GLOBAL_MIGRATION_OPERATIONS.md)检查和准备 schema。

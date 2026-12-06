@@ -2,6 +2,8 @@
 
 基于 Freqtrade 与 Vue Vben Admin 的加密资产量化终端，包含行情图表、持仓和成交、回测任务、研究结果展示与运维页面。
 
+开发、研究、验证、PR 和发布见[量化项目规范](docs/PROJECT_STANDARDS.md)。
+
 ## 项目结构
 
 | 目录 / 文件 | 用途 |
@@ -31,6 +33,7 @@ pnpm --dir vben install --frozen-lockfile
 uv run python manage.py init-config
 uv run python manage.py db init
 uv run python manage.py db start
+uv run python manage.py db migrate
 uv run python manage.py sync
 uv run python manage.py build
 uv run python manage.py start

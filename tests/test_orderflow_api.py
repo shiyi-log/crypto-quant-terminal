@@ -33,7 +33,7 @@ class OrderflowApiContractTests(unittest.TestCase):
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="quant_orderflow_api_")
         cls.addClassCleanup(cls.temp_dir.cleanup)
         spec = importlib.util.spec_from_file_location(
-            "quant_orderflow_api_contract_test", ROOT / "core" / "api" / "auth_service.py"
+            "quant_orderflow_api_contract_test", ROOT / "core/api/auth_service.py"
         )
         assert spec is not None and spec.loader is not None
         cls.auth = importlib.util.module_from_spec(spec)

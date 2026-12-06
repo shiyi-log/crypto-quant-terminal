@@ -12,7 +12,7 @@ class StrategyLabApiTests(unittest.TestCase):
     def setUpClass(cls):
         auth_dir = tempfile.TemporaryDirectory(prefix="quant_strategy_lab_auth_")
         cls.addClassCleanup(auth_dir.cleanup)
-        source = Path(__file__).resolve().parents[1] / "core" / "api" / "auth_service.py"
+        source = Path(__file__).resolve().parents[1] / "core/api/auth_service.py"
         spec = importlib.util.spec_from_file_location("quant_strategy_lab_auth_test", source)
         assert spec is not None and spec.loader is not None
         cls.auth = importlib.util.module_from_spec(spec)

@@ -13,7 +13,7 @@ import pytest
 @pytest.fixture
 def auth(tmp_path):
     spec = importlib.util.spec_from_file_location("iterations_auth_test",
-                                               Path(__file__).resolve().parents[1] / "core" / "api" / "auth_service.py")
+                                               Path(__file__).resolve().parents[1] / "core/api/auth_service.py")
     module = importlib.util.module_from_spec(spec)
     with patch.dict(os.environ, {"QUANT_AUTH_DIR": str(tmp_path)}):
         spec.loader.exec_module(module)

@@ -276,3 +276,14 @@ def test_same_collection_id_cannot_change_frozen_run_or_hash_after_restart(data,
             run_for(forbidden, reopened, changed, "capture-binding").capture_account()
         assert forbidden.attempts == []
         assert committed_rows(reopened) == before
+
+
+def test_passive_evidence_archive_does_not_expose_order_or_fill_methods():
+    """被动证据归档的调用方不能借归档接口接触订单、提交状态或成交事实。"""
+    archive = DemoEvidenceStore(object(), 'evidence-account', 'stage-evidence')
+    for name in ('get_order', 'reserve_order', 'claim_submission', 'record_fill',
+                 'list_orders', 'pending_orders', 'list_fills', 'net_fill_positions',
+                 'abandon_unclaimed_order', 'mark_submission_unknown',
+                 'finalize_absent_submission', 'append_reconciliation'):
+        with pytest.raises(AttributeError):
+            getattr(archive, name)

@@ -13,7 +13,8 @@ import hashlib
 import json
 import re
 
-from demo_store import DemoStore
+from demo_schema import check_demo_schema, ensure_demo_schema
+from demo_store import ENVIRONMENT
 from evidence_redaction import scrub_text
 
 KINDS = frozenset(
@@ -239,13 +240,27 @@ def _request(value):
     return _sanitize(result)
 
 
-class DemoEvidenceStore(DemoStore):
-    """Explicit schema setup is inherited; all public receipts follow commit."""
+class DemoEvidenceStore:
+    """仅持久化被动证据；不暴露订单预占、发单领取或成交写入接口。
+
+    所有公开收据在事务提交后返回。显式 schema 检查/安装通过独立方法提供。
+    """
 
     def __init__(self, data_store, account_id, stage_id, *, environment="binance_demo"):
-        super().__init__(data_store, "evidence", environment=environment)
+        if environment != ENVIRONMENT:
+            raise ValueError("DemoStore accepts only official Binance Demo Futures")
+        self.store = data_store
+        self.environment = ENVIRONMENT
         self.account_id = _id(account_id, "account_id")
         self.stage_id = _id(stage_id, "stage_id")
+
+    def ensure_schema(self):
+        """仅在显式运维操作中安装现有 Demo 迁移。"""
+        return ensure_demo_schema(self.store)
+
+    def check_schema(self):
+        """只读核对已安装迁移及校验和，缺失时禁止继续。"""
+        return check_demo_schema(self.store)
 
     def _scope(self, scope):
         if not isinstance(scope, dict) or set(scope) - set(SCOPE + OPTIONAL_SCOPE):

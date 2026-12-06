@@ -16,7 +16,7 @@ from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
 from market_live import MarketLiveService
-import serve_web
+from core.runtime import serve_web
 
 
 ROOT = Path(__file__).resolve().parents[1]

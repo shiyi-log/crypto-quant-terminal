@@ -7,6 +7,7 @@ import tempfile
 import json
 import os
 import subprocess
+import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -243,6 +244,19 @@ class RuntimeEnvironmentTests(unittest.TestCase):
         self.assertNotIn("private-connection-string", output.getvalue())
         self.assertNotIn("private-token", output.getvalue())
         run.assert_called_once_with(command, cwd=manage.ROOT, check=True)
+
+    def test_shot_cli_does_not_log_passthrough_arguments(self):
+        extras = ["/profile?token=synthetic-route-marker", "--fe",
+                  "http://127.0.0.1:8999/synthetic-origin-marker", "--out", "/tmp/synthetic-output-marker"]
+        output = StringIO()
+        with (patch("manage.load_environment"), patch("manage.subprocess.run") as run,
+              redirect_stdout(output)):
+            self.assertEqual(manage.main(["shot", *extras]), 0)
+        run.assert_called_once_with([sys.executable, str(manage.ROOT / "shot.py"), *extras],
+                                    cwd=manage.ROOT, check=True)
+        for marker in ("synthetic-route-marker", "synthetic-origin-marker", "synthetic-output-marker"):
+            self.assertNotIn(marker, output.getvalue())
+        self.assertIn("执行：前端截图", output.getvalue())
 
 
 class PrivateConfigTests(unittest.TestCase):

@@ -684,23 +684,25 @@ def status(selected: list[Service], root: Path = ROOT) -> int:
     return 0
 
 
-def run_command(command: list[str], cwd: Path = ROOT) -> None:
-    # 子命令可能接收临时连接串，日志只显示经过脱敏的参数。
-    visible = []
-    redact_next = False
-    sensitive = {"--dsn", "--password", "--token", "--secret"}
-    for argument in command:
-        if redact_next:
-            visible.append("<已隐藏>")
-            redact_next = False
-        elif argument in sensitive:
-            visible.append(argument)
-            redact_next = True
-        elif "=" in argument and argument.split("=", 1)[0] in sensitive:
-            visible.append(argument.split("=", 1)[0] + "=<已隐藏>")
-        else:
-            visible.append(argument)
-    print("执行：" + shlex.join(visible), flush=True)
+def run_command(command: list[str], cwd: Path = ROOT, *, log_label: str | None = None) -> None:
+    if log_label is None:
+        # 子命令可能接收临时连接串，日志只显示经过脱敏的参数。
+        visible = []
+        redact_next = False
+        sensitive = {"--dsn", "--password", "--token", "--secret"}
+        for argument in command:
+            if redact_next:
+                visible.append("<已隐藏>")
+                redact_next = False
+            elif argument in sensitive:
+                visible.append(argument)
+                redact_next = True
+            elif "=" in argument and argument.split("=", 1)[0] in sensitive:
+                visible.append(argument.split("=", 1)[0] + "=<已隐藏>")
+            else:
+                visible.append(argument)
+        log_label = shlex.join(visible)
+    print("执行：" + log_label, flush=True)
     subprocess.run(command, cwd=cwd, check=True)
 
 
@@ -1129,9 +1131,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "storage":
             from tools.storage_migration import main as storage_main
             return storage_main(args.storage_args)
-        if args.action in {"sync", "shot"}:
-            file = "data_sync.py" if args.action == "sync" else "shot.py"
-            run_command([sys.executable, str(ROOT / file), *extras])
+        if args.action == "sync":
+            run_command([sys.executable, str(ROOT / "data_sync.py"), *extras])
+            return 0
+        if args.action == "shot":
+            # 路由和地址参数可携带凭据，原样传给截图程序，日志只记固定动作。
+            run_command([sys.executable, str(ROOT / "shot.py"), *extras], log_label="前端截图")
             return 0
     except subprocess.CalledProcessError as exc:
         print(f"操作失败：子命令退出码 {exc.returncode}", file=sys.stderr)

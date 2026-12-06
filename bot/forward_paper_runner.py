@@ -1339,7 +1339,7 @@ def main(argv: list[str] | None = None) -> int:
     # Open and validate the research ledger before reading any candidate input.
     # A missing/open/not-estimable gate must not burn holdout data by merely
     # constructing a forward run.
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
     import research_ledger
 
     project_root = Path(__file__).resolve().parents[1]

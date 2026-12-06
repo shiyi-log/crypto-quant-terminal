@@ -14,7 +14,8 @@ import re
 
 from psycopg import sql
 
-LOGGER = logging.getLogger(__name__)
+# 保持目录迁移前的日志名称，沿用已有的收集和过滤规则。
+LOGGER = logging.getLogger('database_migrations')
 BASELINE_ID = '0001_global_baseline'
 MANIFEST = {BASELINE_ID: 'daf64f37478c24274d922efbdeafb181b37cdd1bf1e951c8dd9f2f877c9d5718'}
 HISTORY_FUNCTION = """BEGIN
@@ -36,7 +37,7 @@ class Migration:
 
 
 def migration_bundle(migration_dir=None):
-    directory = Path(migration_dir or Path(__file__).parent / 'database/migrations')
+    directory = Path(migration_dir or Path(__file__).resolve().parent.parent.parent / 'database/migrations')
     actual = {path.stem: path for path in directory.glob('*.sql')} if directory.is_dir() else {}
     if set(actual) != set(MANIFEST):
         raise MigrationError('global migration bundle incomplete or unknown')

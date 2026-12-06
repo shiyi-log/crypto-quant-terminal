@@ -933,7 +933,7 @@ def main():
     if not 1 <= args.interval <= 60:
         parser.error("interval must be between 1 and 60 seconds")
     from runtime_config import load_environment
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
     from strategy_simulation import StrategySimulation
     load_environment(ROOT)
     gates = GateRegistry(ROOT)

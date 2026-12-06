@@ -1364,7 +1364,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Read-only preflight for one frozen Demo paper identity")
     parser.add_argument("--account", required=True)
     args = parser.parse_args(argv)
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
     store = DataStore().initialize()
     row = PaperEventSource(store).account(args.account)
     print(json.dumps({"strategy_id": row["strategy_id"], "rule_hash": row["rule_hash"],

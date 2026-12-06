@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_evidence_store import DemoEvidenceStore
 from runtime_config import load_environment
 

@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_account_collector import CollectionError
 from demo_collection_run import DemoCollectionRun, FrozenCollectionBinding
 from demo_evidence_store import DemoEvidenceStore, HASHES

@@ -49,7 +49,7 @@ import psycopg
 from psycopg_pool import PoolTimeout
 
 from runtime_config import load_environment
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from core.market.storage.candle_archive import CandleArchiveWriter
 from core.market.orderflow.price_spike import PRICE_SPIKE_METHOD_VERSION
 from core.market.orderflow.orderflow_queries import (

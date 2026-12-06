@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup", type=Path)
     args = parser.parse_args(argv)
     try:
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         root = args.root.resolve()
         source_dir = (args.source_dir or root / "bot" / "user_data" / "data" / "orderflow").resolve()
         dsn = os.getenv("QUANT_DATABASE_URL", "")

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from binance_demo_adapter import BinanceDemoAdapter  # noqa: E402
-from data_store import DataStore  # noqa: E402
+from core.storage.data_store import DataStore  # noqa: E402
 from demo_api import create_demo_api  # noqa: E402
 from demo_smoke_trade import VERSION, _hash, run_smoke_trade  # noqa: E402
 from demo_store import DemoStore  # noqa: E402

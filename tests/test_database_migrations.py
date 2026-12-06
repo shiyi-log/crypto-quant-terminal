@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def capability():
-    assert importlib.util.find_spec('database_migrations') is not None, (
+    assert importlib.util.find_spec('core.storage.database_migrations') is not None, (
         'explicit global migration capability missing')
-    return importlib.import_module('database_migrations')
+    return importlib.import_module('core.storage.database_migrations')
 
 
 def test_frozen_migration_bundle_cannot_silently_lose_baseline(tmp_path):

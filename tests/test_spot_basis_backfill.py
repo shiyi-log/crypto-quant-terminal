@@ -306,7 +306,7 @@ class SpotBackfillTests(unittest.TestCase):
         output = self.directory / "run"
         connection = Connection()
         store = SimpleNamespace(dsn="do-not-print", schema="quant")
-        with patch("data_store.DataStore", return_value=store), \
+        with patch("core.storage.data_store.DataStore", return_value=store), \
                 patch("psycopg.connect", return_value=connection), \
                 patch("tools.backfill_spot_basis_history.run_windows", return_value=[]) as run, \
                 patch("tools.backfill_spot_basis_history.Journal", side_effect=AssertionError("preview journal")):
@@ -329,7 +329,7 @@ class SpotBackfillDatabaseTests(unittest.TestCase):
     def test_apply_preserves_final_ws_and_perpetual_market_and_rollback_journal_is_private(self):
         import psycopg
         from psycopg.conninfo import conninfo_to_dict
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         dsn = os.environ["QUANT_TEST_DATABASE_URL"]
         self.assertEqual(conninfo_to_dict(dsn).get("dbname"), "quant_test")
         schema = "spot_basis_test_" + uuid.uuid4().hex[:12]

@@ -371,7 +371,7 @@ class FeaturePublicationDatabaseTests(unittest.TestCase):
         test_dsn = os.getenv("QUANT_TEST_DATABASE_URL")
         if not test_dsn or test_dsn == os.getenv("QUANT_DATABASE_URL"):
             raise unittest.SkipTest("an isolated QUANT_TEST_DATABASE_URL is required")
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         from psycopg.conninfo import conninfo_to_dict
         test_config = conninfo_to_dict(test_dsn)
         production = conninfo_to_dict(os.getenv("QUANT_DATABASE_URL", ""))

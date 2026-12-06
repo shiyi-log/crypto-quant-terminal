@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from runtime_config import load_environment  # noqa: E402
-from data_store import DataStore  # noqa: E402
+from core.storage.data_store import DataStore  # noqa: E402
 from demo_store import DemoStore  # noqa: E402
 from binance_demo_credentials import DemoCredentialStore  # noqa: E402
 

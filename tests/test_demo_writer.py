@@ -268,7 +268,7 @@ def test_preflight_rejects_paper_strategy_identity_mismatch_before_activation():
 
 
 def test_composition_builds_paused_demo_writer_without_io_or_credentials(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
     module = importlib.import_module('demo_writer_composition')
     binding = FrozenCommandBinding('binding-1', SCOPE, HASHES, 'demo_default')
@@ -301,7 +301,7 @@ def test_composition_builds_paused_demo_writer_without_io_or_credentials(tmp_pat
 
 
 def test_composition_rejects_missing_frozen_target_before_construction(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
     module = importlib.import_module('demo_writer_composition')
     store = DataStore(root=tmp_path, dsn='')
@@ -312,7 +312,7 @@ def test_composition_rejects_missing_frozen_target_before_construction(tmp_path)
 
 
 def test_composition_requires_explicit_matching_risk_account_scope(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
     module = importlib.import_module('demo_writer_composition')
     binding = FrozenCommandBinding('binding-1', SCOPE, HASHES, 'demo_default')
@@ -328,7 +328,7 @@ def test_composition_requires_explicit_matching_risk_account_scope(tmp_path):
 
 
 def test_composition_only_foreground_refuses_before_database_preflight(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
     module = importlib.import_module('demo_writer_composition')
     binding = FrozenCommandBinding('binding-1', SCOPE, HASHES, 'demo_default')

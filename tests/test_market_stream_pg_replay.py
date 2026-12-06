@@ -9,7 +9,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 import pytest
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from market_stream import MarketCollector, StreamConfig
 
 

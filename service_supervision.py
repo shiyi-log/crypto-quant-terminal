@@ -22,7 +22,7 @@ DATABASE_INDEPENDENT_SERVICES = frozenset({"api", "webserver", "web"})
 def check_service_schema(root: Path) -> None:
     """Check installed global migrations without opening a business pool or migrating."""
     try:
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
 
         store = DataStore(root=root)
         try:

@@ -1164,7 +1164,7 @@ def main(argv=None) -> int:
     parser.add_argument("--trials", default="bot/user_data/research_trials.jsonl")
     parser.add_argument("--source-id", default="bot/tradesv3.dryrun.sqlite")
     args = parser.parse_args(argv)
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
     store = DataStore()
     payload = sync(store, args.registry, args.trials, source_id=args.source_id) if args.sync else ledger_payload(store, source_id=args.source_id)
     print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))

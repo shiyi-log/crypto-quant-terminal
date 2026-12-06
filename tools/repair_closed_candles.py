@@ -423,7 +423,7 @@ def main(argv=None):
             candle_close_timestamp(0, timeframe)
         except ValueError:
             parser.error("unsupported timeframe")
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
     import psycopg
     from psycopg import sql
     from psycopg.rows import dict_row

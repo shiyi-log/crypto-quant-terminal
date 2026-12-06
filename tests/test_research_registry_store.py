@@ -11,7 +11,7 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from runtime_config import load_environment
 from tests.test_research_protocol import family_spec, candidate, DAY
 

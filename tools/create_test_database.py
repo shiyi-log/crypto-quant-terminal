@@ -17,7 +17,7 @@ import random
 # 设置测试环境
 os.environ['QUANT_DATABASE_URL'] = 'sqlite:///test_quant.db'
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 
 
 def create_test_database():

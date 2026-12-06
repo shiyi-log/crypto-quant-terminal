@@ -24,7 +24,7 @@ class FnewAccountCreationTests(unittest.TestCase):
     def setUp(self):
         from psycopg.conninfo import conninfo_to_dict
 
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
 
         test = conninfo_to_dict(TEST_URL)
         production = conninfo_to_dict(os.environ["QUANT_DATABASE_URL"]) \

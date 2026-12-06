@@ -11,7 +11,7 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from test_orderflow_storage import maturity, observation
 
 

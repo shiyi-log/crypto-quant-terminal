@@ -7,7 +7,7 @@ import json
 import logging
 import re
 
-from data_store import _serializable, _timestamp
+from core.storage.data_store import _serializable, _timestamp
 from core.demo.policy.demo_entry_decision import propose_entry_decision, _decimal, _string, _text
 from demo_store import DemoStore
 

@@ -259,7 +259,7 @@ def main(argv=None):
     if args.bar_open_ms is not None and (args.watch or args.apply):
         parser.error("--bar-open-ms is read-only preview only")
     if args.apply:
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         store = DataStore(root=ROOT, max_connections=2)
     else:
         store = ReadOnlyFeatureStore()

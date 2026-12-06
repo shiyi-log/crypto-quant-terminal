@@ -11,7 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_schema import apply_migrations
 from demo_store import (DemoStore, binance_fill, binance_order,
                         scrub_exchange_raw, scrub_payload)

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import data_store
+from core.storage import data_store
 import service_supervision
 from service_state import desired_state, set_desired
 

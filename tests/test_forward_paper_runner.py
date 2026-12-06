@@ -39,7 +39,7 @@ class ForwardPaperRunnerTests(unittest.TestCase):
                     "risk_segment_status": "closed", "preflight_status": "pass",
                     "target_binding_hash": "c" * 64,
                 }), \
-                patch("data_store.DataStore", return_value=store), \
+                patch("core.storage.data_store.DataStore", return_value=store), \
                 patch("forward_paper_runner.ForwardPaperRunner",
                       side_effect=ValueError("immutable manifest conflict")):
             with self.assertRaisesRegex(ValueError, "immutable manifest conflict"):

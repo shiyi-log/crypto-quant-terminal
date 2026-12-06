@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import uuid
 
 from binance_demo_credentials import DemoCredentialStore
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_api import DemoApi, DemoApiError
 from demo_store import DemoStore
 from runtime_config import load_environment

@@ -1508,7 +1508,7 @@ def main() -> int:
     if not config.enabled:
         LOG.info("采集门禁已关闭（%s），采集器未启动", stream_gate_key(config.status_document_key))
         return 0
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
     store = DataStore()
     collector = None
     try:

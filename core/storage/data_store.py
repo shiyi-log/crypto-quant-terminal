@@ -57,7 +57,7 @@ class DataStore:
     """池化连接；每个公开写操作原子提交，失败完整回滚。"""
 
     def __init__(self, root=None, dsn=None, db_path=None, schema="quant", max_connections=6):
-        self.root = Path(root or Path(__file__).resolve().parent)
+        self.root = Path(root or Path(__file__).resolve().parent.parent.parent)
         try:
             from runtime_config import load_environment
         except ImportError:
@@ -89,7 +89,7 @@ class DataStore:
             except ImportError as exc:
                 raise RuntimeError("请安装 psycopg[binary,pool] 数据库依赖") from exc
             self._sql, self._Jsonb = sql, Jsonb
-            from database_migrations import check_schema
+            from core.storage.database_migrations import check_schema
 
             def configure(conn):
                 # schema 名作为 SQL 标识符转义，不拼接未经转义的连接配置。
@@ -133,7 +133,7 @@ class DataStore:
             from psycopg import sql
             from psycopg.rows import dict_row
             from psycopg.types.json import Jsonb
-            from database_migrations import MigrationError, check_schema, migrate_schema
+            from core.storage.database_migrations import MigrationError, check_schema, migrate_schema
         except ImportError:
             raise RuntimeError("请安装 psycopg[binary,pool] 数据库依赖") from None
         self._sql, self._Jsonb = sql, Jsonb

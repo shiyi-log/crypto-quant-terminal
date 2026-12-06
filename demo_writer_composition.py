@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_command_store import DemoCommandStore
 from demo_evidence_store import DemoEvidenceStore
 from demo_runner_controller import DemoRunnerController

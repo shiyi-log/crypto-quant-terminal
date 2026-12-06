@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_store import DemoStore
 from runtime_config import load_environment
 from tests.test_demo_round_trip_costs import evidence

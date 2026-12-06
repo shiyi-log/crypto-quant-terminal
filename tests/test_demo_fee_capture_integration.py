@@ -16,7 +16,7 @@ from decimal import Decimal
 import ccxt
 
 from binance_demo_adapter import ALLOWED_PAIRS, PAIR_SYMBOLS, BinanceDemoAdapter
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_fee_capture import expected_risk_gate_target_binding
 from demo_store import DemoStore
 from tests.test_demo_contract_integration import ExchangeStub

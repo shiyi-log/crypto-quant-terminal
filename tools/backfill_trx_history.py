@@ -390,7 +390,7 @@ def main(argv=None):
         import psycopg
         from psycopg import sql
         from psycopg.rows import dict_row
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         # Loading configuration is read-only; never call initialize() in this
         # utility, so a dry-run cannot create schema or run service migrations.
         store = DataStore(root=root)

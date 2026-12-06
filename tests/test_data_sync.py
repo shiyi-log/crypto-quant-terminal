@@ -150,7 +150,7 @@ class DataSyncTests(unittest.TestCase):
             return {"errors": 0}
 
         with patch("data_sync.exclusive_sync", return_value=nullcontext()), \
-             patch("data_store.DataStore") as store, \
+             patch("core.storage.data_store.DataStore") as store, \
              patch("data_sync.DataSynchronizer") as synchronizer, \
              patch("data_sync.signal.signal", side_effect=lambda number, handler:
                    handlers.update({number: handler})), \
@@ -904,7 +904,7 @@ class DataSyncTests(unittest.TestCase):
         store = MemoryStore()
         output = StringIO()
         with patch("data_sync.exclusive_sync", return_value=nullcontext()), \
-             patch("data_store.DataStore", return_value=store), \
+             patch("core.storage.data_store.DataStore", return_value=store), \
              patch.object(store, "initialize", create=True) as initialize, \
              patch.object(store, "set_sync_state", side_effect=OSError("disk full")), \
              patch("data_sync.signal.signal"), \
@@ -997,7 +997,7 @@ class DataSyncTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("QUANT_TEST_DATABASE_URL"), "未配置隔离 PostgreSQL 测试库")
     def test_postgres_sync_roundtrip_and_row_counts(self):
         project = self.project
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         from psycopg import connect, sql
 
         schema = "test_sync_" + uuid.uuid4().hex
@@ -1050,7 +1050,7 @@ class DataSyncTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("QUANT_TEST_DATABASE_URL"), "未配置隔离 PostgreSQL 测试库")
     def test_prune_temporary_source_rows_keeps_regular_sources_and_artifacts(self):
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         from psycopg import connect, sql
 
         schema = "test_sync_prune_" + uuid.uuid4().hex

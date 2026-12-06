@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_evidence import DemoEvidenceError, read_demo_evidence
 from demo_store import DemoStore
 from runtime_config import load_environment

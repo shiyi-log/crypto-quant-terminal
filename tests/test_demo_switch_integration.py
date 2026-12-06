@@ -18,7 +18,7 @@ import uuid
 from unittest.mock import Mock
 
 from binance_demo_adapter import BinanceDemoAdapter
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_api import DemoApi, DemoApiError
 from demo_runner_controller import DemoRunnerController
 from demo_store import DemoStore

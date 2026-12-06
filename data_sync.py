@@ -762,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=float, default=5.0, help="快速同步间隔秒数")
     parser.add_argument("--scan-interval", type=float, default=60.0, help="行情和缓存扫描间隔秒数")
     args = parser.parse_args(argv)
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
     running = True
 

@@ -15,7 +15,7 @@ import uuid
 import ccxt
 
 from binance_demo_adapter import BinanceDemoAdapter
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_execution_service import DemoExecutionService, DemoRunnerConfig
 from demo_store import DemoStore, binance_fill, binance_order
 from runtime_config import load_environment

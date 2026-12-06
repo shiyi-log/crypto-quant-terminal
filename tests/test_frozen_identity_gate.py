@@ -126,7 +126,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
         connection.__enter__.return_value = connection
         connection.execute.return_value.fetchall.return_value = []
         with patch.object(psycopg, "connect", return_value=connection), \
-                patch("data_store.DataStore.initialize", side_effect=AssertionError("DDL forbidden")):
+                patch("core.storage.data_store.DataStore.initialize", side_effect=AssertionError("DDL forbidden")):
             self.assertEqual(gate.read_frozen_rows("postgresql://private"), [])
         commands = [call.args[0] for call in connection.execute.call_args_list]
         self.assertEqual(commands[0], "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

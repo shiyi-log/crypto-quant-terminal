@@ -73,7 +73,7 @@ def _load_ohlcv_db(coins=None, min_days=400):
     _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if _ROOT not in _sys.path:
         _sys.path.insert(0, _ROOT)
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
     # 为什么不用 runtime_config.load_environment()：
     #   bot/.venv 里没有 python-dotenv（只有根 .venv 有），

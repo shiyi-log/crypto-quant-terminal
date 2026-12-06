@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 import logging
 import re
 
-from data_store import _timestamp
+from core.storage.data_store import _timestamp
 from demo_store import DemoStore, _digest, _payload, _text
 
 LOGGER = logging.getLogger(__name__)

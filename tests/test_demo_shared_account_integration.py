@@ -16,7 +16,7 @@ import uuid
 import ccxt
 
 from binance_demo_adapter import BinanceDemoAdapter
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from demo_execution_service import DemoExecutionService, DemoRunnerConfig
 from demo_shared_account import SharedDemoAccount
 from demo_store import DemoPairOwnershipError, DemoStore

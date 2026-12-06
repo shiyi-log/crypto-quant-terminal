@@ -266,7 +266,7 @@ def test_invariant_check_requires_real_global_migrations_and_detects_history_tam
     with pytest.raises(tool.VerificationError, match='migration history missing'):
         tool.validate_database_invariants(conn, schema=schema)
     conn.execute('DROP TABLE demo_orders,demo_fills')
-    import database_migrations
+    import core.storage.database_migrations as database_migrations
     database_migrations.migrate_schema(conn, schema=schema)
     result = tool.validate_database_invariants(conn, schema=schema)
     assert result['constraints'] == 'passed'
@@ -285,7 +285,7 @@ def test_legacy_restore_distinguishes_known_pending_demo_migrations_from_current
     conn, schema, _ = database
     tool = capability()
     conn.execute('DROP TABLE demo_orders,demo_fills')
-    import database_migrations
+    import core.storage.database_migrations as database_migrations
     from demo_schema import migration_bundle
     database_migrations.migrate_schema(conn, schema=schema)
     conn.execute(Path('database/demo_schema.sql').read_text(), prepare=False)
@@ -377,7 +377,7 @@ def test_domain_and_enum_semantics_are_part_of_business_fingerprint(database):
 def install_real_demo_prefix(conn, schema, count=None):
     from pathlib import Path
     from psycopg import sql
-    import database_migrations
+    import core.storage.database_migrations as database_migrations
     from demo_schema import migration_bundle
     conn.execute('DROP TABLE demo_orders,demo_fills')
     database_migrations.migrate_schema(conn, schema=schema)
@@ -396,7 +396,7 @@ def test_history_without_physical_demo_objects_never_claims_migrations_current(d
     conn, schema, _ = database
     tool = capability()
     conn.execute('DROP TABLE demo_orders,demo_fills')
-    import database_migrations
+    import core.storage.database_migrations as database_migrations
     from demo_schema import migration_bundle
     database_migrations.migrate_schema(conn, schema=schema)
     conn.execute('''CREATE TABLE demo_schema_migrations(migration_id text PRIMARY KEY,

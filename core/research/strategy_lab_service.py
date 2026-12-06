@@ -20,7 +20,7 @@ import time
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-import research_ledger
+import core.research.research_ledger as research_ledger
 from core.runtime.gate_registry import GateRegistry
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -17,7 +17,7 @@ _DEFAULT_GATE = object()
 
 
 def second_level_gate_proof(config, account_scope="offline-test-account"):
-    import research_ledger
+    import core.research.research_ledger as research_ledger
 
     binding = expected_risk_gate_target_binding(account_scope, config)
     return {"research_id": "research-1", "event_id": "event-1",

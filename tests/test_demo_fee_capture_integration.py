@@ -209,7 +209,7 @@ class FeeCaptureIntegrationTests(unittest.TestCase):
                 "offline-test-account", pairs=pairs, max_notional_usdt="75",
                 maker_ttl_seconds=30, total_timeout_seconds=60,
                 reconciliation_seconds=3)
-            import research_ledger
+            import core.research.research_ledger as research_ledger
             options["risk_gate_proof"] = {
                 "research_id": "research-1", "event_id": "event-1",
                 "risk_segment_status": "closed", "preflight_status": "pass",

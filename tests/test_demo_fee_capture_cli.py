@@ -20,7 +20,7 @@ class FeeCaptureCLITests(unittest.TestCase):
             args.research_id = "research-1"
         if not getattr(args, "account_scope", None):
             args.account_scope = "offline-test-account"
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         if isinstance(research_ledger.require_closed_risk_gate, Mock):
             return cli.run_operator(args, data, **dependencies)
         binding = cli._expected_target_binding(args.account_scope, cli.config_from_args(args))
@@ -29,7 +29,7 @@ class FeeCaptureCLITests(unittest.TestCase):
                 "risk_segment_status": "closed", "preflight_status": "pass",
                 "target_binding": binding,
                 "target_binding_hash": research_ledger.risk_gate_target_binding_hash(binding)}
-        with patch("research_ledger.require_closed_risk_gate", return_value=gate):
+        with patch("core.research.research_ledger.require_closed_risk_gate", return_value=gate):
             return cli.run_operator(args, data, **dependencies)
 
     def args(self, **changes):
@@ -96,7 +96,7 @@ class FeeCaptureCLITests(unittest.TestCase):
                 "boundary_hash": "boundary-1", "inputs_hash": "inputs-1",
                 "risk_segment_status": "closed", "preflight_status": "pass",
                 "target_binding_hash": "a" * 64}
-        with patch("research_ledger.require_closed_risk_gate", return_value=gate):
+        with patch("core.research.research_ledger.require_closed_risk_gate", return_value=gate):
             self.run_operator(self.args(research_id="research-1"), data, **deps)
         key = "binance_demo_fee_capture/fee_capture_offline_test.identity.json"
         saved = data.get_document(key)
@@ -104,7 +104,7 @@ class FeeCaptureCLITests(unittest.TestCase):
             "research_id": "research-1", "event_id": "gate-event-1",
             "boundary_hash": "boundary-1", "inputs_hash": "inputs-1",
             "target_binding_hash": "a" * 64})
-        with patch("research_ledger.require_closed_risk_gate", side_effect=RuntimeError("unavailable")) as gate_reader:
+        with patch("core.research.research_ledger.require_closed_risk_gate", side_effect=RuntimeError("unavailable")) as gate_reader:
             report = self.run_operator(self.args(research_id="different"), data, **deps)
         gate_reader.assert_not_called()
         self.assertTrue(deps["capture"].call_args.kwargs["recovery_only"])
@@ -117,7 +117,7 @@ class FeeCaptureCLITests(unittest.TestCase):
         gate = {"research_id": "research-1", "event_id": "gate-event-1",
                 "boundary_hash": "boundary-1", "inputs_hash": "inputs-1",
                 "target_binding_hash": "a" * 64}
-        with patch("research_ledger.require_closed_risk_gate", return_value=gate):
+        with patch("core.research.research_ledger.require_closed_risk_gate", return_value=gate):
             self.run_operator(self.args(research_id="research-1"), data, **deps)
         key = "binance_demo_fee_capture/fee_capture_offline_test.identity.json"
         data.documents[key]["risk_gate_identity"]["event_id"] = "gate-event-other"

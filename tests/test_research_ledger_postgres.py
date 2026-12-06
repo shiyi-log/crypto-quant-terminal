@@ -8,7 +8,7 @@ import uuid
 import pytest
 
 from core.storage.data_store import DataStore
-import research_ledger as ledger
+import core.research.research_ledger as ledger
 
 SCHEMA_SQL = (Path(__file__).resolve().parents[1] / "database/migrations/0001_global_baseline.sql").read_text(
     encoding="utf-8")

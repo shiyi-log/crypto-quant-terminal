@@ -242,7 +242,7 @@ def run_smoke_trade(adapter, ledger, *, clock_ms=None, sleep=None,
         recovery_only = bool(recovery_only or existing)
         report["recovery_only"] = recovery_only
         if not recovery_only:
-            import research_ledger
+            import core.research.research_ledger as research_ledger
             if (not isinstance(proof, dict) or proof.get("risk_segment_status") != "closed"
                     or proof.get("preflight_status") != "pass"):
                 raise DemoSafetyError("risk_gate_not_closed")

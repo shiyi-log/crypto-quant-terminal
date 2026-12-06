@@ -211,7 +211,7 @@ class DemoRunnerController:
             target = {"strategy_id": str(account_id),
                       "rule_hash": account["rule_hash"],
                       "execution_hash": account["execution_hash"]}
-            import research_ledger
+            import core.research.research_ledger as research_ledger
             return research_ledger.build_risk_gate_target_binding(
                 self.risk_account_scope, [target])
         except Exception:
@@ -230,7 +230,7 @@ class DemoRunnerController:
         if self._research_id and research_id != self._research_id:
             raise DemoHandoffError("risk_gate_identity_mismatch",
                                    "the Demo session is bound to another research id")
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         try:
             if account_id is None:
                 raise ValueError("Demo target strategy is required")

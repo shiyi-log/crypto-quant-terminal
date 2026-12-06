@@ -121,7 +121,7 @@ class AutoLoginContractTests(unittest.TestCase):
         operation_audit = {"summary": {"count": 0}, "operations": []}
         with patch.object(self.auth, "verify_token", return_value="admin"), \
              patch.object(self.auth, "get_store", return_value=store), \
-             patch("research_ledger.ledger_payload", return_value=expected) as payload_fn, \
+             patch("core.research.research_ledger.ledger_payload", return_value=expected) as payload_fn, \
              patch.object(self.auth.trading_audit, "audit_payload", return_value=operation_audit) as audit_fn:
             code, payload = self.handler.do_GET()
         self.assertEqual(code, 200)
@@ -157,7 +157,7 @@ class AutoLoginContractTests(unittest.TestCase):
         self.handler._bearer = Mock(return_value="test-only-token")
         with patch.object(self.auth, "verify_token", return_value="admin"), \
              patch.object(self.auth, "get_store", return_value=Mock()), \
-             patch("research_ledger.ledger_payload", side_effect=self.auth.psycopg.OperationalError("mirror offline")):
+             patch("core.research.research_ledger.ledger_payload", side_effect=self.auth.psycopg.OperationalError("mirror offline")):
             code, payload = self.handler.do_GET()
         self.assertEqual(code, 503)
         self.assertEqual(payload, {"detail": "研究证据账暂时不可用，请检查同步源"})

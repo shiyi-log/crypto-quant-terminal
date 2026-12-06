@@ -37,7 +37,7 @@ def _hash(value):
 
 def expected_risk_gate_target_binding(account_scope, config):
     """Build the exact target binding used by the second-level core."""
-    import research_ledger
+    import core.research.research_ledger as research_ledger
     return research_ledger.build_risk_gate_target_binding(account_scope, [{
         "strategy_id": STRATEGY,
         "rule_hash": POLICY_HASH,
@@ -46,7 +46,7 @@ def expected_risk_gate_target_binding(account_scope, config):
 
 
 def _validate_risk_gate_proof(proof, expected_binding):
-    import research_ledger
+    import core.research.research_ledger as research_ledger
     if not isinstance(proof, dict) or proof.get("risk_segment_status") != "closed" \
             or proof.get("preflight_status") != "pass":
         raise DemoSafetyError("risk_gate_not_closed")

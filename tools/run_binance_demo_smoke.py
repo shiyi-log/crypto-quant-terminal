@@ -33,7 +33,7 @@ _RISK_GATE_IDENTITY_FIELDS = ("research_id", "event_id", "boundary_hash", "input
 
 
 def _expected_target_binding(account_scope):
-    import research_ledger
+    import core.research.research_ledger as research_ledger
 
     rule = {"version": VERSION, "purpose": "manual_smoke_test"}
     execution = {"version": VERSION, "max_notional_usdt": "75",
@@ -131,7 +131,7 @@ def main():
                 if not isinstance(args.research_id, str) or not args.research_id.strip():
                     print(json.dumps({"success": False, "errorKind": "risk_gate_not_closed"}))
                     return 2
-                import research_ledger
+                import core.research.research_ledger as research_ledger
                 try:
                     risk_gate = research_ledger.require_closed_risk_gate(
                         data, args.research_id, expected_binding=expected_binding)

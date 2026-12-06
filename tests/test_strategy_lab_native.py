@@ -5,7 +5,7 @@ import tempfile
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-import research_ledger
+import core.research.research_ledger as research_ledger
 from core.research.strategy_lab_service import (MAX_CLOSE_DELAY_MS, NATIVE_WARMUP_REFRESH_MS,
                                   StrategyLabService)
 

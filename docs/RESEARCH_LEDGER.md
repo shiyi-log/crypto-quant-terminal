@@ -26,7 +26,7 @@
 在项目根目录使用已经配置的 PostgreSQL 连接，显式同步本机记录：
 
 ```text
-uv run python research_ledger.py --sync
+uv run python -m core.research.research_ledger --sync
 ```
 
 事件按内容幂等追加；修订以新事件表达。模型原始注册表与试验记录留在本机，API 的订单来源固定为 `bot/tradesv3.dryrun.sqlite` 的数据库镜像。`/api/locals/research-ledger` 需要登录，只查询，不执行同步、训练或交易。

@@ -360,7 +360,7 @@ class FeeCaptureTests(unittest.TestCase):
                 maker_ttl_seconds=options["maker_ttl_seconds"],
                 total_timeout_seconds=options["total_timeout_seconds"],
                 reconciliation_seconds=options["reconciliation_seconds"])
-            import research_ledger
+            import core.research.research_ledger as research_ledger
             options["risk_gate_proof"] = {
                 "research_id": "research-1", "event_id": "event-1",
                 "risk_segment_status": "closed", "preflight_status": "pass",

@@ -9,7 +9,7 @@ from demo_smoke_trade import run_smoke_trade, _common_step, VERSION, _hash
 def smoke_gate_proof(*, account_scope="offline-test-account", max_notional_usdt="75",
                      entry_wait_seconds=1, reconciliation_seconds=2):
     """Build the exact closed gate shape accepted by the smoke core."""
-    import research_ledger
+    import core.research.research_ledger as research_ledger
 
     rule_hash = _hash({"version": VERSION, "purpose": "manual_smoke_test"})
     policy = {"version": VERSION, "max_notional_usdt": str(max_notional_usdt),

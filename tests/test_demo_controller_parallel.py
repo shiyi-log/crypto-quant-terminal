@@ -91,7 +91,7 @@ class Service:
 
 
 def target_binding(strategy_ids=("s35", "s07"), account_scope="acct-demo"):
-    import research_ledger
+    import core.research.research_ledger as research_ledger
     return research_ledger.build_risk_gate_target_binding(account_scope, [
         {"strategy_id": strategy_id, "rule_hash": "a" * 64,
          "execution_hash": "b" * 64}
@@ -100,7 +100,7 @@ def target_binding(strategy_ids=("s35", "s07"), account_scope="acct-demo"):
 
 
 def gate(strategy_ids=("s35", "s07"), account_scope="acct-demo", **fields):
-    import research_ledger
+    import core.research.research_ledger as research_ledger
     binding = target_binding(strategy_ids, account_scope)
     return {"research_id": "r1", "event_id": "e1", "risk_segment_status": "closed",
             "preflight_status": "pass", "boundary_hash": "b1", "inputs_hash": "i1",
@@ -232,7 +232,7 @@ class ParallelTests(unittest.TestCase):
         persisted = {"sessions": [record], "primaryVirtualAccountKey": record["virtualAccountKey"],
                      "credentialFingerprint": hashlib.sha256(self.credentials.api_key.encode()).hexdigest()[:16],
                      "researchId": "r1", "riskGate": {"research_id": "r1"}, "yieldedFlat": False}
-        with patch("research_ledger.require_closed_risk_gate", side_effect=RuntimeError("open")) as require_gate:
+        with patch("core.research.research_ledger.require_closed_risk_gate", side_effect=RuntimeError("open")) as require_gate:
             restored = controller._restore_shared(persisted)
         require_gate.assert_not_called()
         self.provider.assert_called_once()
@@ -247,7 +247,7 @@ class ParallelTests(unittest.TestCase):
         self.controller._risk_gate = closed_gate
         self.controller._research_id = "r1"
         self.controller._shared_enabled = True
-        with patch("research_ledger.require_closed_risk_gate", return_value=closed_gate), \
+        with patch("core.research.research_ledger.require_closed_risk_gate", return_value=closed_gate), \
                 patch.object(self.controller, "start_session", return_value={"status": "started"}) as start_session:
             self.controller.start("s35", research_id="r1")
         start_session.assert_called_once_with(self.primary_ledger.virtual_account_key, research_id="r1")
@@ -273,7 +273,7 @@ class ParallelTests(unittest.TestCase):
         )
         restarted._start_worker = Mock()
         self.controllers.append(restarted)
-        with patch("research_ledger.require_closed_risk_gate", return_value=closed_gate) as require_gate:
+        with patch("core.research.research_ledger.require_closed_risk_gate", return_value=closed_gate) as require_gate:
             self.assertEqual(restarted.recoverable_research_id("s35"), "r1")
             result = restarted.start("s35")
         require_gate.assert_called_once_with(
@@ -305,7 +305,7 @@ class ParallelTests(unittest.TestCase):
         restarted._start_worker = Mock()
         self.controllers.append(restarted)
         self.assertIsNone(restarted.recoverable_research_id("s35"))
-        with patch("research_ledger.require_closed_risk_gate", return_value=closed_gate) as require_gate:
+        with patch("core.research.research_ledger.require_closed_risk_gate", return_value=closed_gate) as require_gate:
             with self.assertRaises(DemoHandoffError) as error:
                 restarted.start("s35")
         self.assertEqual(error.exception.code, "risk_gate_identity_missing")
@@ -337,7 +337,7 @@ class ParallelTests(unittest.TestCase):
         self.controller._risk_gate = closed_gate
         self.controller._research_id = "r1"
         self.controller._start_worker = Mock()
-        with patch("research_ledger.require_closed_risk_gate", return_value=closed_gate) as require_gate:
+        with patch("core.research.research_ledger.require_closed_risk_gate", return_value=closed_gate) as require_gate:
             self.controller.start_session(self.primary_ledger.virtual_account_key)
         require_gate.assert_called_once_with(
             self.data, "r1", expected_binding=target_binding(("s35",), "acct-demo"))

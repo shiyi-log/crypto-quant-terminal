@@ -674,7 +674,7 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         try:
-            import research_ledger
+            import core.research.research_ledger as research_ledger
 
             store = get_store()
             query = urllib.parse.parse_qs(
@@ -1020,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         try:
-            import research_ledger
+            import core.research.research_ledger as research_ledger
 
             registry_path = os.path.join(ROOT, "bot", "user_data", "model_versions.json")
             source_id = "bot/tradesv3.dryrun.sqlite"
@@ -1048,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         try:
-            import research_ledger
+            import core.research.research_ledger as research_ledger
 
             store = get_store()
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)

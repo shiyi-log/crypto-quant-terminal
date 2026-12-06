@@ -32,7 +32,7 @@ class SecondLevelStoreIntegrationTests(unittest.TestCase):
         config = SecondLevelConfig("contract", max_signals=2,
                                    max_duration_seconds=100, reconciliation_seconds=3)
         binding = expected_risk_gate_target_binding("offline-test-account", config)
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         risk_gate_proof = {
             "research_id": "research-1", "event_id": "event-1",
             "risk_segment_status": "closed", "preflight_status": "pass",

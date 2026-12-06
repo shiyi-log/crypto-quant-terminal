@@ -252,7 +252,7 @@ def _run_operator(args, data, *, auth_dir, clock_ms=None, api_factory=None,
             raise OperatorPreflightError("risk_gate_not_closed")
         else:
             try:
-                import research_ledger
+                import core.research.research_ledger as research_ledger
                 risk_gate = research_ledger.require_closed_risk_gate(
                     data, research_id, expected_binding=expected_binding)
             except Exception:

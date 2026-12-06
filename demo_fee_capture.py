@@ -47,7 +47,7 @@ def expected_risk_gate_target_binding(account_scope, *, pairs, max_notional_usdt
                                       maker_ttl_seconds, total_timeout_seconds,
                                       reconciliation_seconds):
     """Build the exact target binding used by this execution core."""
-    import research_ledger
+    import core.research.research_ledger as research_ledger
     policy = {"version": VERSION, "pairs": list(pairs),
               "max_notional_usdt": format(_d(max_notional_usdt, positive=True), "f"),
               "maker_ttl_seconds": maker_ttl_seconds,
@@ -63,7 +63,7 @@ def expected_risk_gate_target_binding(account_scope, *, pairs, max_notional_usdt
 
 
 def _validate_risk_gate_proof(proof, expected_binding):
-    import research_ledger
+    import core.research.research_ledger as research_ledger
     if not isinstance(proof, dict) or proof.get("risk_segment_status") != "closed" \
             or proof.get("preflight_status") != "pass":
         raise DemoSafetyError("risk_gate_not_closed")

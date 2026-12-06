@@ -30,7 +30,7 @@ from core.runtime.runtime_config import load_environment
 from core.runtime.gate_registry import GateRegistry
 import core.runtime.local_service_ports as local_service_ports
 import core.runtime.service_supervision as service_supervision
-from service_logs import start_sink
+from core.runtime.service_logs import start_sink
 
 ROOT = Path(__file__).resolve().parent
 SUPERVISED_SERVICES = ("api", "webserver", "auth", "web", "sync", "market",

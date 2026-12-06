@@ -1859,7 +1859,7 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         from pathlib import Path
-        from runtime_health import build_runtime_health
+        from core.runtime.runtime_health import build_runtime_health
 
         try:
             with get_store()._connection() as conn:

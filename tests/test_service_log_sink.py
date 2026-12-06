@@ -6,7 +6,7 @@ import sys
 import time
 
 
-SINK = Path(__file__).resolve().parents[1] / "service_logs.py"
+SINK = Path(__file__).resolve().parents[1] / "core/runtime/service_logs.py"
 
 
 def run_sink(path, payload):

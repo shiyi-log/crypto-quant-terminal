@@ -15,8 +15,8 @@ MS = 1794787200000
 
 
 def module():
-    assert importlib.util.find_spec("runtime_health"), "runtime health capability missing"
-    return importlib.import_module("runtime_health")
+    assert importlib.util.find_spec("core.runtime.runtime_health"), "runtime health capability missing"
+    return importlib.import_module("core.runtime.runtime_health")
 
 
 def write(root, path, value):

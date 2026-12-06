@@ -18,12 +18,12 @@ import threading
 import time
 from typing import Any, Iterable, Mapping, Sequence
 
+from orderflow_projection import DEFAULT_HORIZONS
 from price_spike import mature_price_spike_observations
 
 
 FUTURE_TIMEFRAME = "5m"
 FUTURE_INTERVAL_MS = 5 * 60 * 1000
-DEFAULT_HORIZONS = ("5m", "30m", "1h", "4h")
 HORIZON_CANDLES = {"5m": 1, "30m": 6, "1h": 12, "4h": 48}
 MATURITY_METHOD_VERSION = "orderflow-volume-surge-maturity-v1"
 LOG = logging.getLogger("orderflow_maturity")

@@ -526,7 +526,7 @@ def restore_manifest(conn, manifest_path, target_schema: str, persist=True) -> d
 
 
 def _load_dsn():
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
     load_environment()
     dsn = os.environ.get("QUANT_DATABASE_URL", "")
     if not dsn:

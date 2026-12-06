@@ -15,7 +15,7 @@ def test_ci_runs_full_frontend_units_and_browser_flows_around_build():
 
 
 def test_ci_compiles_and_lints_demo_risk_modules():
-    for module in ("demo_risk.py", "demo_acceptance.py"):
+    for module in ("core/demo/policy/demo_risk.py", "core/demo/policy/demo_acceptance.py"):
         assert module in CI
 
 

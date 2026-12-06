@@ -3,9 +3,9 @@
 from collections import defaultdict
 import unittest
 
-from strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
-from strategy_lab_service import load_2x2_specs, load_specs
-from strategy_simulation import execution_identity
+from core.research.strategies.strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
+from core.research.strategy_lab_service import load_2x2_specs, load_specs
+from core.research.strategies.strategy_simulation import execution_identity
 
 
 class StrategyLab2x2LoadingTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class StrategyLab2x2LoadingTests(unittest.TestCase):
                 )
 
     def test_disabled_specs_remain_blocked_at_evaluation_boundary(self):
-        from strategy_lab_service import evaluate_account
+        from core.research.strategy_lab_service import evaluate_account
 
         for spec in self.disabled:
             with self.subTest(strategy_id=spec["strategy_id"]):

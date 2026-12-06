@@ -288,7 +288,7 @@ def freeze_variants(variants: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def risk_gate_target_binding(account_scope: str,
                              variants: list[dict[str, Any]]) -> dict[str, Any]:
     """Bind the risk gate to the exact frozen offline-paper variants."""
-    import research_ledger
+    import core.research.research_ledger as research_ledger
 
     frozen = freeze_variants(variants)
     targets = [{"strategy_id": item["variant_id"], "rule_hash": item["rule_hash"],
@@ -453,7 +453,7 @@ def run_batch(data: dict[str, pd.DataFrame], variants: list[dict[str, Any]],
             raise ValueError("ledger_store is required when research_id is supplied")
         if not isinstance(account_scope, str) or not account_scope.strip():
             raise ValueError("account_scope is required when research_id is supplied")
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         expected_binding = risk_gate_target_binding(account_scope, variants)
         gate = research_ledger.require_closed_risk_gate(
             ledger_store, research_id, expected_binding=expected_binding)
@@ -650,12 +650,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="verified opaque account scope frozen into the risk gate")
     args = parser.parse_args(argv)
     coins = [item.strip() for item in args.coins.split(",") if item.strip()]
-    from data_store import DataStore
-    from runtime_config import load_environment
+    from core.storage.data_store import DataStore
+    from core.runtime.runtime_config import load_environment
     load_environment(HERE.parent)
     store = DataStore(root=HERE.parent)
     try:
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         variants = freeze_variants(DEFAULT_VARIANTS)
         expected_binding = risk_gate_target_binding(args.account_scope, variants)
         research_ledger.require_closed_risk_gate(

@@ -13,7 +13,7 @@ from bot.api_access_logging import (
     AccessJsonFormatter,
     UvicornRedactionFilter,
 )
-import manage
+import core.runtime.manage as manage
 
 
 ROOT = Path(__file__).resolve().parents[1]

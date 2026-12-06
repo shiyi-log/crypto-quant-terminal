@@ -5,9 +5,9 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from strategy_fnew import BTC, ETH, TRX, fnew_rule_hash, load_fnew_specs
-from strategy_pair_signals import compute_pair_atr_return
-from strategy_simulation import (SAMPLE_QUALITY_CUTOFF_MS, StrategySimulation, _mark,
+from core.research.strategies.strategy_fnew import BTC, ETH, TRX, fnew_rule_hash, load_fnew_specs
+from core.research.strategies.strategy_pair_signals import compute_pair_atr_return
+from core.research.strategies.strategy_simulation import (SAMPLE_QUALITY_CUTOFF_MS, StrategySimulation, _mark,
                                  apply_closed_batch, execution_identity, initial_state,
                                  sample_annotation)
 
@@ -142,7 +142,7 @@ class PairExecutionTests(unittest.TestCase):
                 "tier_rejection_reason": "tier_leverage_exceeded" if rejected else None,
             }
 
-        with patch("strategy_simulation._tiered_liquidation_price", side_effect=tiered):
+        with patch("core.research.strategies.strategy_simulation._tiered_liquidation_price", side_effect=tiered):
             state, events = self.enter(spec)
         self.assertFalse(state["positions"])
         self.assertAlmostEqual(state["cash"], 10_000.0)
@@ -165,7 +165,7 @@ class PairExecutionTests(unittest.TestCase):
         spec["liquidation_model"] = "binance_tiered"
         spec["tier_snapshot"] = _tier_snapshot()
         pending, _ = self.step(spec, initial_state(spec, START), START, (1, -1))
-        with patch("strategy_simulation._tier_provider_issue",
+        with patch("core.research.strategies.strategy_simulation._tier_provider_issue",
                    side_effect=[None, "tier_snapshot_hash_mismatch"]):
             state, events = self.step(spec, pending, START + BAR)
 
@@ -472,7 +472,7 @@ class PairExecutionTests(unittest.TestCase):
         legacy = {"strategy_id": "legacy", "timeframe": "15m", "universe": [BTC, ETH],
                   "params": {"n": 3}, "initial_capital": 10000,
                   "fee_rate_per_side": .0002, "position_budget": {"leverage": 100}}
-        with patch("strategy_simulation._rule_hash", return_value="legacy"):
+        with patch("core.research.strategies.strategy_simulation._rule_hash", return_value="legacy"):
             self.assertEqual(execution_identity(legacy)["execution_hash"],
                              "fc9fc13bf7c22077484165fdf5bbaaa5c04b7e0ac0b892cf4bfa349b01aa2f54")
         spec = self.definition()

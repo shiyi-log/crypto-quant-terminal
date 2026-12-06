@@ -195,7 +195,7 @@ class FeeSensitivityTests(unittest.TestCase):
             MagicMock(fetchall=lambda: []), MagicMock(fetchall=lambda: [])]
         with patch("psycopg.connect") as connect, patch.dict("os.environ", {"QUANT_DATABASE_URL": "secret-dsn"}), \
                 patch("tools.strategy_cost_sensitivity.load_environment"), \
-                patch("data_store.DataStore.initialize") as initialize:
+                patch("core.storage.data_store.DataStore.initialize") as initialize:
             connect.return_value.__enter__.return_value = conn
             result = read_database_snapshot()
         self.assertIn("READ ONLY", conn.execute.call_args_list[0].args[0])

@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from demo_evidence_store import DemoEvidenceStore, HASHES
-from demo_round_trip_costs import reconcile_round_trip_costs
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES
+from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 from tests.test_demo_round_trip_costs import evidence
 from tests.test_demo_safety_runtime import context
 from tests.test_demo_entry_decision import proposal
@@ -60,8 +60,8 @@ class MemorySQL:
 
 
 def module():
-    assert importlib.util.find_spec('demo_archive_providers'), '内部归档安全 provider 桥接尚未实现'
-    return importlib.import_module('demo_archive_providers')
+    assert importlib.util.find_spec('core.demo.evidence.demo_archive_providers'), '内部归档安全 provider 桥接尚未实现'
+    return importlib.import_module('core.demo.evidence.demo_archive_providers')
 
 
 def semantic(proof, sources, *, purpose, binding):

@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 import unittest
 
-from demo_acceptance import evaluate_acceptance_round
+from core.demo.policy.demo_acceptance import evaluate_acceptance_round
 
 
 def valid_round():

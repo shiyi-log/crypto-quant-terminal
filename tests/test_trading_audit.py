@@ -7,7 +7,7 @@ import uuid
 from contextlib import contextmanager
 from unittest.mock import patch
 
-import trading_audit as audit
+from core.execution.audit import trading_audit as audit
 
 
 class Result:
@@ -255,7 +255,7 @@ class TradingAuditPostgreSQLTests(unittest.TestCase):
     def setUp(self):
         import psycopg
         from psycopg import sql
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
 
         self.psycopg = psycopg
         self.sql = sql

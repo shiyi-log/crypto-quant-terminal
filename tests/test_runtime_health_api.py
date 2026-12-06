@@ -12,7 +12,7 @@ import pytest
 
 @pytest.fixture
 def auth(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "auth_service.py"
+    source = Path(__file__).resolve().parents[1] / "core/api/auth_service.py"
     spec = importlib.util.spec_from_file_location("runtime_health_auth_test", source)
     value = importlib.util.module_from_spec(spec)
     with patch.dict(os.environ, {"QUANT_AUTH_DIR": str(tmp_path)}):
@@ -47,7 +47,7 @@ def test_health_database_failure_still_returns_collection_and_storage_status(aut
 
 
 def test_service_view_uses_owned_processes_and_current_iteration_entry(auth, tmp_path):
-    import manage
+    import core.runtime.manage as manage
     owned = [{"key": "web", "name": "前端", "port": 8888,
               "desired_state": "stopped", "running": False, "pid": None,
               "pids": [], "health_reason": "operator_stopped", "last_error": None}]

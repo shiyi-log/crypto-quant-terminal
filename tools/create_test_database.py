@@ -9,15 +9,14 @@
 from __future__ import annotations
 
 import os
-import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 import random
 
 # 设置测试环境
 os.environ['QUANT_DATABASE_URL'] = 'sqlite:///test_quant.db'
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 
 
 def create_test_database():
@@ -240,7 +239,7 @@ def main():
     print("=" * 60)
     print("\n💡 后续步骤:")
     print("  1. 运行强平模型测试: pytest tests/unit/execution/test_liquidation_model.py -v")
-    print("  2. 运行策略回测: uv run python -m strategy_simulation --test")
+    print("  2. 查看策略实验室说明: docs/domains/research.md")
     print("  3. 检查数据: sqlite3 test_quant.db 'SELECT COUNT(*) FROM candles;'")
     print()
 

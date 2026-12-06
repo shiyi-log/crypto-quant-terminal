@@ -25,18 +25,18 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from binance_demo_adapter import BinanceDemoAdapter, DEMO_HOST  # noqa: E402
-from data_store import DataStore  # noqa: E402
-from demo_api import create_demo_api  # noqa: E402
-from demo_second_level_runner import (  # noqa: E402
+from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter, DEMO_HOST  # noqa: E402
+from core.storage.data_store import DataStore  # noqa: E402
+from core.demo.demo_api import create_demo_api  # noqa: E402
+from core.demo.experiments.demo_second_level_runner import (  # noqa: E402
     SecondLevelConfig, expected_risk_gate_target_binding,
     recover_second_level_session, run_second_level_session,
 )
-from demo_second_level_signals import (  # noqa: E402
+from core.demo.experiments.demo_second_level_signals import (  # noqa: E402
     FrozenSecondLevelSignalSource, POLICY_HASH, latest_closed_snapshot,
 )
-from demo_store import DemoStore  # noqa: E402
-from runtime_config import load_environment  # noqa: E402
+from core.demo.storage.demo_store import DemoStore  # noqa: E402
+from core.runtime.runtime_config import load_environment  # noqa: E402
 
 _CHECKPOINT_VERSION = "second-level-operator-checkpoint-v1"
 _PAIR_NAMES = {"BTC": "BTC/USDT:USDT", "ETH": "ETH/USDT:USDT", "TRX": "TRX/USDT:USDT"}
@@ -252,7 +252,7 @@ def _run_operator(args, data, *, auth_dir, clock_ms=None, api_factory=None,
             raise OperatorPreflightError("risk_gate_not_closed")
         else:
             try:
-                import research_ledger
+                import core.research.research_ledger as research_ledger
                 risk_gate = research_ledger.require_closed_risk_gate(
                     data, research_id, expected_binding=expected_binding)
             except Exception:

@@ -1,7 +1,7 @@
 """真实 reducer 的离线证据测试；不请求交易所、不拼造运行账户事实。"""
 from copy import deepcopy
 
-from demo_account_reconciliation import reconcile_account_risk_evidence
+from core.demo.policy.demo_account_reconciliation import reconcile_account_risk_evidence
 
 
 OPEN = 57_600_000  # 北京时间 1970-01-02 00:00:00

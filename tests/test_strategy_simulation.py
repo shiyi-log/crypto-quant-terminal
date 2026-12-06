@@ -9,9 +9,10 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
-from data_store import DataStore
-from runtime_config import load_environment
-from strategy_simulation import (BAR_MS, PAIRS, TIMEFRAME_MS, StrategySimulation, _mark,
+from core.storage.data_store import DataStore
+from core.runtime.runtime_config import load_environment
+from core.research.strategies import strategy_simulation
+from core.research.strategies.strategy_simulation import (BAR_MS, PAIRS, TIMEFRAME_MS, StrategySimulation, _mark,
                                  apply_closed_batch, execution_identity, initial_state)
 
 
@@ -49,7 +50,7 @@ def evaluation(definition, timestamp, targets=(None, None), atomic=False, ready=
 
 class StrategySimulationTransitionTests(unittest.TestCase):
     def setUp(self):
-        self.patch = patch("strategy_simulation._rule_hash", side_effect=rule_hash)
+        self.patch = patch("core.research.strategies.strategy_simulation._rule_hash", side_effect=rule_hash)
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.spec = spec()
@@ -377,7 +378,7 @@ class StrategySimulation2x2ProjectionTests(unittest.TestCase):
     """Database projections include enabled 2x2 arms without legacy leakage."""
 
     def setUp(self):
-        self.patch = patch("strategy_simulation._rule_hash", side_effect=rule_hash)
+        self.patch = patch("core.research.strategies.strategy_simulation._rule_hash", side_effect=rule_hash)
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.store = MagicMock()
@@ -400,7 +401,7 @@ class StrategySimulation2x2ProjectionTests(unittest.TestCase):
                               signal_rule_hash=rule_hash(self.base))
             if not enabled:
                 definition["blocked_execution_reason"] = "manual_activation_required"
-        identity = __import__("strategy_simulation").execution_identity(definition)
+        identity = strategy_simulation.execution_identity(definition)
         state = initial_state(definition, BAR_MS)
         row = {"strategy_id": strategy_id, "rule_hash": identity["rule_hash"],
                "execution_hash": identity["execution_hash"], "definition": definition,
@@ -448,7 +449,7 @@ class StrategySimulation2x2ProjectionTests(unittest.TestCase):
         self.conn.execute.return_value.fetchall.return_value = rows
         projected_state = copy.deepcopy(rows[1]["state"])
         projected_state["positions"] = {PAIRS[0]: {"direction": 1, "quantity": 1.0}}
-        with patch("strategy_simulation.apply_closed_batch",
+        with patch("core.research.strategies.strategy_simulation.apply_closed_batch",
                    return_value=(projected_state, [])):
             result = StrategySimulation(self.store).preview_positions(
                 bars(BAR_MS), 2 * BAR_MS, BAR_MS)
@@ -499,7 +500,7 @@ class StrategySimulationStorageTests(unittest.TestCase):
             conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(cls.schema)))
 
     def setUp(self):
-        self.patch = patch("strategy_simulation._rule_hash", side_effect=rule_hash)
+        self.patch = patch("core.research.strategies.strategy_simulation._rule_hash", side_effect=rule_hash)
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.spec = spec("test-" + uuid.uuid4().hex)
@@ -594,8 +595,8 @@ class StrategySimulationStorageTests(unittest.TestCase):
         self.assertAlmostEqual(detail["account"]["fees_paid"], fills[0]["fee"])
 
     def test_all_real_specs_evaluate_preview_commit_and_recover_without_history_fills(self):
-        from strategy_lab_service import load_specs
-        from strategy_signals import evaluate, strategy_rule_hash
+        from core.research.strategy_lab_service import load_specs
+        from core.research.strategies.strategy_signals import evaluate, strategy_rule_hash
 
         definitions = load_specs()
         # The research catalog is extensible (generation-2/3 strategies are
@@ -619,7 +620,7 @@ class StrategySimulationStorageTests(unittest.TestCase):
                 row = bars(index * BAR_MS, price=price, close=price + .001)[pair][0]
                 row["extras"].update(taker_buy_base=8, quote_volume=price * 10, num_trades=5)
                 history[pair].append(row)
-        with patch("strategy_simulation._rule_hash", side_effect=strategy_rule_hash):
+        with patch("core.research.strategies.strategy_simulation._rule_hash", side_effect=strategy_rule_hash):
             self.sim.ensure_accounts(definitions, boundary)
             warmup = {item["strategy_id"]: evaluate(item, history, positions={}, as_of_utc=boundary)
                       for item in definitions}

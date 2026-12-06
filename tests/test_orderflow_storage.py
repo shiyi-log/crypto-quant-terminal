@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from data_store import DataStore, _json_text
-from orderflow_detector import VolumeSurgeDetector
-from orderflow_maturity import DEFAULT_HORIZONS, mature_surge_observations
-from runtime_config import load_environment
+from core.storage.data_store import DataStore, _json_text
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_maturity import DEFAULT_HORIZONS, mature_surge_observations
+from core.runtime.runtime_config import load_environment
 
 
 load_environment()
@@ -582,7 +582,7 @@ class OrderflowStorageIntegrationTests(unittest.TestCase):
             # 先显式执行冻结的历史基线迁移，再凭隔离测试回执登记接管。
             # 这验证旧脚本的数据保留；普通 initialize 不得代为修复。
             from pathlib import Path
-            baseline = Path(__file__).resolve().parents[1] / 'database/migrations/0001_global_baseline.sql'
+            baseline = Path(__file__).resolve().parents[1] / 'core/storage/sql/migrations/0001_global_baseline.sql'
             conn.execute(baseline.read_text(), prepare=False)
             conn.commit()
             store.migrate_schema(adopt=True, backup_evidence={
@@ -631,7 +631,7 @@ class OrderflowStorageIntegrationTests(unittest.TestCase):
             # 先显式执行冻结的历史基线迁移，再凭隔离测试回执登记接管。
             # 这验证旧脚本的数据保留；普通 initialize 不得代为修复。
             from pathlib import Path
-            baseline = Path(__file__).resolve().parents[1] / 'database/migrations/0001_global_baseline.sql'
+            baseline = Path(__file__).resolve().parents[1] / 'core/storage/sql/migrations/0001_global_baseline.sql'
             conn.execute(baseline.read_text(), prepare=False)
             conn.commit()
             store.migrate_schema(adopt=True, backup_evidence={

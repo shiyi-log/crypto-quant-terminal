@@ -9,8 +9,8 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
-from data_store import DataStore, _number, _timestamp
-from runtime_config import load_environment
+from core.storage.data_store import DataStore, _number, _timestamp
+from core.runtime.runtime_config import load_environment
 
 
 load_environment()
@@ -29,7 +29,7 @@ class DataStoreValidationTests(unittest.TestCase):
 
     def test_no_hardcoded_database_credentials(self):
         # 构造对象不建立连接，缺少显式 DSN 时给出可操作的配置错误。
-        with patch.dict(os.environ, {}, clear=True), patch("data_store.DataStore.initialize", autospec=True):
+        with patch.dict(os.environ, {}, clear=True), patch("core.storage.data_store.DataStore.initialize", autospec=True):
             store = DataStore(root=Path(tempfile.gettempdir()) / "no-quant-env")
             self.assertEqual(store.dsn, "")
 

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from unittest.mock import call, patch
 
-import research_ledger as ledger
+import core.research.research_ledger as ledger
 
 
 class FakeConnection:

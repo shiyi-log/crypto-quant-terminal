@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 
-from demo_execution_service import DemoExecutionService, DemoRunnerConfig
+from core.demo.runtime.demo_execution_service import DemoExecutionService, DemoRunnerConfig
 
 
 def test_account_snapshot_without_cashflow_and_funding_evidence_blocks_entries():

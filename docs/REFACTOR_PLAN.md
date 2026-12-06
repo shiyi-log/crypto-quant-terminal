@@ -1,6 +1,6 @@
 # 量化工程重构计划
 
-本计划把现有调用链逐步收敛到有明确业务归属的模块。每个 PR 独立验证、可独立回退。交易政策、验收轮次和实盘阶段继续以[产品与实盘计划](REFACTOR_PLAN_LIVE_TRADING_20261116.md)和当轮冻结证据为准。这里的目标模块是迁移方向，当前入口和完成状态以仓库实现为准。
+本计划把现有调用链逐步收敛到有明确业务归属的模块。每个 PR 独立验证、可独立回退。交易政策、验收轮次和实盘阶段继续以[产品与实盘计划](https://github.com/shiyi-log/crypto-quant-terminal/blob/9f590794c091cfb47ddda5af35130c5c2d2c8d85/docs/REFACTOR_PLAN_LIVE_TRADING_20261116.md)和当轮冻结证据为准。根目录的文件归位已完成，实际位置和保留规则见[仓库目录说明](REPOSITORY_LAYOUT.md)。下文各阶段继续说明调用链拆分、接口兼容和旧入口退役的目标及验收条件。
 
 开发与审查按[项目规范](PROJECT_STANDARDS.md)、[业务分区](ARCHITECTURE.md)、[开发接口规范](DEVELOPMENT_INTERFACES.md)和[代码规范](CODE_STANDARDS.md)执行。以下阶段编号表示工程顺序，适合按依赖并行的切片仍通过文件范围约定避免并发写同一文件。
 
@@ -8,10 +8,10 @@
 
 | 现有边界 | 现状与要解决的耦合 | 首批交付 |
 | --- | --- | --- |
-| HTTP 和运维 | [auth_service.py](../auth_service.py) 同时负责登录、代理、认证后的本地数据读取和多个业务分发。订单流旧别名和研究子路由依赖前缀顺序。[manage.py](../manage.py) 同时组装依赖、执行服务生命周期、数据库命令及前端发布。 | 先迁一条只读 HTTP 请求，保留代理和认证合同。CLI 只在后续调用方迁移时调整组装。 |
-| 行情与数据 | [market_live.py](../market_live.py) 处理浏览器实时订阅，[market_stream.py](../market_stream.py) 负责采集、归档、缺口及恢复。[data_store.py](../data_store.py) 同时持有连接池、通用文档、行情、账户及业务读写。 | 分别固定实时和归档契约，从一条订单流只读查询提取仓储边界。 |
-| 研究与账本 | [research_registry_store.py](../research_registry_store.py) 继承 Demo 存储。协议、统计、产物和存储有独立模块，但有跨域账户和 SQL 耦合。[research_two_stage.py](../research_two_stage.py) 的 v2 留出入口仍拒绝执行票据。 | 先迁研究注册表读取和事务组装，保持原账本与 v2 拒绝合同。 |
-| 风险、执行与 Demo | [core/execution](../core/execution) 内的计算与档位规则，与 [demo_execution_service.py](../demo_execution_service.py)、[demo_runner_controller.py](../demo_runner_controller.py) 的账户协调职责不同。部分存储层复用跨模块私有函数。 | 先厘清精确强平、档位和费用等合同，再逐步整理 Demo writer 的账户持久化和恢复边界。 |
+| HTTP 和运维 | [core/api/auth_service.py](../core/api/auth_service.py) 同时负责登录、代理、认证后的本地数据读取和多个业务分发；子进程启动脚本统一归入运行包。订单流旧别名和研究子路由依赖前缀顺序。[core/runtime/manage.py](../core/runtime/manage.py) 组装依赖，并负责服务生命周期、数据库命令和前端发布；[统一入口 run.py](../run.py) 保留原有子命令、参数和退出码。 | 先迁一条只读 HTTP 请求，保留代理和认证合同。CLI 只在后续调用方迁移时调整组装。 |
+| 行情与数据 | [market_live.py](../core/market/market_live.py) 处理浏览器实时订阅，[market_stream.py](../core/market/collection/market_stream.py) 负责采集、归档、缺口及恢复。[data_store.py](../core/storage/data_store.py) 同时持有连接池、通用文档、行情、账户及业务读写。 | 分别固定实时和归档契约，从一条订单流只读查询提取仓储边界。 |
+| 研究与账本 | [research_registry_store.py](../core/research/research_registry_store.py) 继承 Demo 存储。协议、统计、产物和存储有独立模块，但有跨域账户和 SQL 耦合。[research_two_stage.py](../core/research/research_two_stage.py) 的 v2 留出入口仍拒绝执行票据。 | 先迁研究注册表读取和事务组装，保持原账本与 v2 拒绝合同。 |
+| 风险、执行与 Demo | [core/execution](../core/execution) 内的计算与档位规则，与 [demo_execution_service.py](../core/demo/runtime/demo_execution_service.py)、[demo_runner_controller.py](../core/demo/runtime/demo_runner_controller.py) 的账户协调职责不同。部分存储层复用跨模块私有函数。 | 先厘清精确强平、档位和费用等合同，再逐步整理 Demo writer 的账户持久化和恢复边界。 |
 | 前端 | [当前路由](../vben/apps/web-antd/src/router/routes/core.ts) 的公开预览使用固定样本，历史别名指向预览。认证入口、Vben 客户端和 Freqtrade 裸响应仍有各自合同。 | 先分离预览样本和业务接口 DTO，选择一条只读业务流程开启真实数据接入。 |
 
 每个切片开始前，以目标分支的明确提交为基线复跑相关合同，记录环境、命令、实测结果、已知失败及跳过项。强平用例若有差异，先复核档位边界、公式和精度口径，再单独评审行为或断言的修订。与本切片无关的本地改动应独立保全。
@@ -36,7 +36,7 @@
 
 - **首个 PR** 从 `DataStore` 的 `surge_stats` 与 `read_orderflow_surges` 提取统计用例所需的最小查询边界。沿用 PostgreSQL 的排序、分页、时间边界和版本筛选，通过 `DataStore` 兼容入口接到同一查询实现。连接池、schema 检查和事务继续由当前数据库组装提供。后续才把已迁的 K 线查询或采集写入移到各自接口。
 - **前置与验收** `R1` 已固定只读用例。运行 `tests/test_data_store.py`、`tests/test_orderflow_storage.py`、`tests/test_orderflow_api.py`。用隔离 PostgreSQL 17 对照查询行、边界、空值、价格精度和错误。涉及实时与归档交界时，分别用 `tests/test_market_live.py`、`tests/test_market_stream_klines.py`、`tests/test_market_stream_gaps.py` 与存储失败重放证明实时流和归档各自连续。
-- **回退与退役** 先保持原表、索引、采集进程和 `DataStore` 方法签名，回滚为单入口接回。确需 DDL 时另开 PR，按[显式迁移](GLOBAL_MIGRATION_OPERATIONS.md)与[隔离恢复](DATABASE_BACKUP.md)核验，新旧进程兼容后安排实际切换。所有读取和写入调用方迁完才移除旧数据库方法。切换采集 writer 前须有旧 writer 停止与新进程重放证据。
+- **回退与退役** 先保持原表、索引、采集进程和 `DataStore` 方法签名，回滚为单入口接回。确需 DDL 时另开 PR，按[显式迁移](operations/data.md)与[隔离恢复](operations/data.md)核验，新旧进程兼容后安排实际切换。所有读取和写入调用方迁完才移除旧数据库方法。切换采集 writer 前须有旧 writer 停止与新进程重放证据。
 
 ### R3｜收敛研究的版本、查询和一次性消费
 
@@ -47,7 +47,7 @@
 ### R4｜分开纯计算、交易事实和 Demo writer 生命周期
 
 - **首个 PR** 独立解决已知强平断言的合同歧义。后续切片选择一条只计算不发单的调用链，例如 `LiquidationModel` 与 `tier_math` 的档位边界。用独立预期覆盖长短方向、档位端点、mark/trade、价格 tick 和精确金额。计算保持当前模块，只有调用方和目标模块已有清晰归属才移动代码。
-- **下一 PR** 以 `demo_writer_composition.py` 为显式组装入口，把 `DemoCommandStore` 的接受、领取、状态查询与 `DemoRunnerController` 的账户动作区分开。先让 `get/events` 等读取合同适配现有账本，再整理领取、回执、保护和交接的状态机。依赖包含只读账户来源、命令账本和 venue adapter。一个账户只保留一个能发命令的 writer，接线前证明旧进程的锁和归属。
+- **下一 PR** 以 `core/demo/runtime/demo_writer_composition.py` 为显式组装入口，把 `DemoCommandStore` 的接受、领取、状态查询与 `DemoRunnerController` 的账户动作区分开。先让 `get/events` 等读取合同适配现有账本，再整理领取、回执、保护和交接的状态机。依赖包含只读账户来源、命令账本和 venue adapter。一个账户只保留一个能发命令的 writer，接线前证明旧进程的锁和归属。
 - **前置与验收** 计算链可在 `R0` 后并行，账户持久化依赖 `R2`。运行 `tests/unit/execution/`、`tests/test_demo_command_store.py`、`tests/test_demo_writer.py`、`tests/test_demo_controller_handoff.py`、`tests/test_demo_native_protection.py` 与 `tests/test_demo_round_trip_costs.py`。用离线 adapter 和隔离库验收重复、未知提交、部分成交保护覆盖、确认新保护后撤旧、重启恢复、回执失败和风控暂停。组装验证无副作用，启动预检核对身份与旧进程状态，激活与每轮执行核验排他锁和写入权。读到未知状态时先查原请求和订单。
 - **回退与退役** 通过单一组装入口恢复原读取与协调实现。切换 Demo writer 时暂停新增风险，盘点未领取、已领取和结果未知的命令，核对实际仓位、普通单和条件单。确认旧进程不再接收新执行、释放写入锁，再由接管方取得账户写入权。用命令 ID、状态和事件摘要验证回退版本可继续读取未决事实，保持风险锁、近期成交和有效原生保护。旧提交路径在相应账户的接管、恢复和审计验收后逐项移除。
 
@@ -62,6 +62,10 @@
 - **首个 PR** 只选一个已迁移、已宣布替代路径且无剩余调用方的薄适配。代码、文档、脚本、前端路由、调度作业和外部已知客户端共同核实。查询和写入分别处理，已启用的生产写路径需有独立切换和恢复证明。
 - **前置与验收** 在 PR 列出启用的新路径、涉及的支持版本、迁移公告或消费者确认、旧入口观察证据、历史数据和权限影响。重跑 `R0` 基线、相关调用链测试和最新 PR 检查。检查反向 import、并行实现、双写、前端直连和可清理的弃用标记。应用状态的成功回执以相应环境证据为准。
 - **回退与退役** 保留可定位的提交和兼容恢复方法，必要时恢复薄适配指向同一实现。已经发生的交易和研究事实按账本追加规则处理，应用代码回退不倒回数据库。冻结身份、SQL 迁移历史、真实持仓和批次证据长期保留。
+
+## 目录迁移和根层收口
+
+根目录只保留 `run.py` 一个启动入口，其他受管服务脚本归入运行包。验证一键启动、按服务筛选、日志跟踪、后台启动及明确停止，并用当前工作区的真实路径和参数辨认进程。SQL 资源迁入各自存储域，核对原迁移字节、编号和归档。研究资源保留冻结身份，历史产物和规则回查固定提交。后续改动按[目录验收规则](REPOSITORY_LAYOUT.md#目录变更怎样交付)核对导入与归档。
 
 ## 每个 PR 的交付记录
 

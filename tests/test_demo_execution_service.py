@@ -8,10 +8,10 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from demo_execution_service import (DemoExecutionService, DemoRunnerConfig,
+from core.demo.runtime.demo_execution_service import (DemoExecutionService, DemoRunnerConfig,
                                     attempted_entry_outcomes, derive_round_trips,
                                     signal_reference_evidence)
-from demo_runner_controller import DemoRunnerController, STATE_KEY
+from core.demo.runtime.demo_runner_controller import DemoRunnerController, STATE_KEY
 
 
 def fill(trade_id, side, quantity, timestamp, *, pnl="0", fee="0.1", asset="USDT", **extra):
@@ -317,8 +317,8 @@ class ControllerRecoveryTests(unittest.TestCase):
             self.created.append(service)
             return service
 
-        self.service_patch = patch("demo_runner_controller.DemoExecutionService", side_effect=service_factory)
-        self.thread_patch = patch("demo_runner_controller.threading.Thread")
+        self.service_patch = patch("core.demo.runtime.demo_runner_controller.DemoExecutionService", side_effect=service_factory)
+        self.thread_patch = patch("core.demo.runtime.demo_runner_controller.threading.Thread")
         self.service_patch.start()
         thread_factory = self.thread_patch.start()
         # The mocked worker finishes when joined; an unspecified Mock result

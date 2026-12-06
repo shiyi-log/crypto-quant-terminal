@@ -15,8 +15,8 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
-from market_live import MarketLiveService
-import serve_web
+from core.market.market_live import MarketLiveService
+from core.runtime import serve_web
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,14 +25,14 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def managed(monkeypatch, tmp_path):
     endpoints = {}
-    resolver = ModuleType("local_service_ports")
+    resolver = ModuleType("core.runtime.local_service_ports")
     resolver.active_port = lambda root, name, default=None: endpoints.get(name, default)
-    monkeypatch.setitem(sys.modules, "local_service_ports", resolver)
+    monkeypatch.setitem(sys.modules, "core.runtime.local_service_ports", resolver)
     monkeypatch.setenv("QUANT_MANAGED_PORTS", "1")
     monkeypatch.setenv("QUANT_AUTH_DIR", str(tmp_path / "auth"))
     monkeypatch.delenv("QUANT_LIVE_WS_URL", raising=False)
-    monkeypatch.setattr("runtime_config.load_environment", lambda: None)
-    spec = importlib.util.spec_from_file_location("managed_ports_auth_test", ROOT / "auth_service.py")
+    monkeypatch.setattr("core.runtime.runtime_config.load_environment", lambda: None)
+    spec = importlib.util.spec_from_file_location("managed_ports_auth_test", ROOT / "core/api/auth_service.py")
     auth = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(auth)
     monkeypatch.setattr(auth, "verify_token", lambda value: "synthetic-user" if value else None)

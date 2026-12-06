@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import unittest
 
-from demo_second_level_signals import (
+from core.demo.experiments.demo_second_level_signals import (
     POLICY_HASH,
     FrozenSecondLevelSignalSource,
     SecondLevelPaperControl,

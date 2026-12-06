@@ -3,14 +3,14 @@
 import copy
 import unittest
 
-from strategy_factorial import BTC, DESIGN_VERSION, ETH, load_factorial_specs
-from strategy_factorial_signals import (
+from core.research.strategies.strategy_factorial import BTC, DESIGN_VERSION, ETH, load_factorial_specs
+from core.research.strategies.strategy_factorial_signals import (
     FACTORIAL_STOP_POLICY,
     evaluate_factorial,
     factorial_rule_hash,
     normalize_factorial_spec,
 )
-from strategy_signals import LEGACY_DEFAULTS, TIMEFRAME_MS
+from core.research.strategies.strategy_signals import LEGACY_DEFAULTS, TIMEFRAME_MS
 
 
 def spec_for(canonical="s07_surge_continuation", *, risk=50, k=1.5,

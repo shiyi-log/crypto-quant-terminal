@@ -3,9 +3,9 @@ import copy
 import unittest
 from unittest.mock import MagicMock
 
-from strategy_lab_service import resume_frozen_specs
-from strategy_signals import BTC, ETH, normalize_spec
-from strategy_simulation import execution_identity
+from core.research.strategy_lab_service import resume_frozen_specs
+from core.research.strategies.strategy_signals import BTC, ETH, normalize_spec
+from core.research.strategies.strategy_simulation import execution_identity
 
 
 # Executable fields from an actual pre-ATR account, read on 2026-10-12.

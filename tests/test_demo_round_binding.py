@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from demo_runner_controller import DemoHandoffError, DemoRunnerController
+from core.demo.runtime.demo_runner_controller import DemoHandoffError, DemoRunnerController
 
 
 class Documents:

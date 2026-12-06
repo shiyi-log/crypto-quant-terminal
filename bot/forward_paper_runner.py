@@ -584,7 +584,7 @@ class ForwardPaperRunner:
         try:
             # Import lazily to keep the paper runner usable in environments
             # that do not install psycopg or configure the production store.
-            import research_ledger
+            import core.research.research_ledger as research_ledger
 
             research_ledger.append_forward_paper_events(
                 self.ledger_store, self.run_id, events
@@ -1339,8 +1339,8 @@ def main(argv: list[str] | None = None) -> int:
     # Open and validate the research ledger before reading any candidate input.
     # A missing/open/not-estimable gate must not burn holdout data by merely
     # constructing a forward run.
-    from data_store import DataStore
-    import research_ledger
+    from core.storage.data_store import DataStore
+    import core.research.research_ledger as research_ledger
 
     project_root = Path(__file__).resolve().parents[1]
     store = DataStore(root=project_root)

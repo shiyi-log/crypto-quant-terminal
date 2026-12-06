@@ -6,9 +6,9 @@ from decimal import localcontext
 
 import pytest
 
-from demo_acceptance_service import DemoAcceptanceService
-from demo_evidence_store import DemoEvidenceStore, HASHES
-from demo_round_trip_costs import reconcile_round_trip_costs
+from core.demo.evidence.demo_acceptance_service import DemoAcceptanceService
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES
+from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 from tests.test_demo_archive_providers import MemorySQL
 from tests.test_demo_acceptance import valid_round
 from tests.test_demo_round_trip_costs import evidence as cost_evidence

@@ -3,13 +3,13 @@ import os
 import unittest
 import uuid
 
-from data_store import DataStore
-from demo_second_level_runner import (
+from core.storage.data_store import DataStore
+from core.demo.experiments.demo_second_level_runner import (
     SecondLevelConfig, expected_risk_gate_target_binding,
     recover_second_level_session, run_second_level_session,
 )
-from demo_store import DemoStore
-from runtime_config import load_environment
+from core.demo.storage.demo_store import DemoStore
+from core.runtime.runtime_config import load_environment
 from tests.test_demo_second_level_runner import Adapter, Clock, Source
 
 load_environment()
@@ -32,7 +32,7 @@ class SecondLevelStoreIntegrationTests(unittest.TestCase):
         config = SecondLevelConfig("contract", max_signals=2,
                                    max_duration_seconds=100, reconciliation_seconds=3)
         binding = expected_risk_gate_target_binding("offline-test-account", config)
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         risk_gate_proof = {
             "research_id": "research-1", "event_id": "event-1",
             "risk_segment_status": "closed", "preflight_status": "pass",

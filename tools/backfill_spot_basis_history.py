@@ -315,7 +315,7 @@ def main(argv=None):
         import psycopg
         from psycopg import sql
         from psycopg.rows import dict_row
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         store = DataStore(root=root)
         with psycopg.connect(store.dsn, row_factory=dict_row) as conn:
             conn.execute(sql.SQL("SET search_path TO {},pg_catalog").format(sql.Identifier(store.schema)))

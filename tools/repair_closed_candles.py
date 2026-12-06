@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from data_sync import candle_close_timestamp, candle_identity, public_source
+from core.storage.data_sync import candle_close_timestamp, candle_identity, public_source
 
 IDENTITY = ("exchange", "market", "pair", "timeframe", "candle_type")
 OHLCV = ("open", "high", "low", "close", "volume")
@@ -423,7 +423,7 @@ def main(argv=None):
             candle_close_timestamp(0, timeframe)
         except ValueError:
             parser.error("unsupported timeframe")
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
     import psycopg
     from psycopg import sql
     from psycopg.rows import dict_row

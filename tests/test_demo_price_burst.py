@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import threading
 import unittest
 
-from demo_price_burst import (
+from core.demo.policy.demo_price_burst import (
     BAR_MS, BURST_DEFINITION_KEY, BURST_EVENT_PREFIX, BURST_PAIRS,
     BURST_STATE_KEY, BURST_STRATEGY_ID, BURST_V2_DEFINITION_KEY,
     BURST_V2_EVENT_PREFIX, BURST_V2_STATE_KEY, BURST_V2_STRATEGY_ID,

@@ -1,8 +1,8 @@
 [project]
 name = "quant-terminal"
-version = "0.2.12"
+version = "0.2.13"
 description = "量化终端后端、数据库与 Python 运维入口"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.15,<3.16"
 dependencies = [
     "aiohttp>=3.10,<4",
     "ccxt==4.5.85",
@@ -10,9 +10,9 @@ dependencies = [
     "numpy>=2.2,<3",
     "pandas>=2.2,<4",
     "psycopg[binary,pool]>=3.2,<4",
-    "pyarrow>=17,<24",
+    "pyarrow>=26,<27",
     "python-dotenv>=1,<2",
-    "statsmodels>=0.14.4,<0.15",
+    "statsmodels>=0.15,<0.16",
     "websockets>=14,<17",
 ]
 
@@ -35,9 +35,9 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py315"
 line-length = 100
-include = ["manage.py", "runtime_config.py", "local_service_ports.py", "data_store.py", "data_sync.py", "market_stream.py", "tests/test_*.py"]
+include = ["run.py", "core/runtime/manage.py", "core/runtime/runtime_config.py", "core/runtime/local_service_ports.py", "core/storage/data_store.py", "core/runtime/entrypoints/auth_service.py", "core/runtime/entrypoints/data_sync.py", "core/runtime/entrypoints/market_live.py", "core/runtime/entrypoints/market_stream.py", "core/runtime/entrypoints/serve_web.py", "core/runtime/entrypoints/strategy_lab_service.py", "core/storage/data_sync.py", "core/market/collection/market_stream.py", "core/market/market_live.py", "core/api/auth_service.py", "tests/test_*.py"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

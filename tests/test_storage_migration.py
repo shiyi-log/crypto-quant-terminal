@@ -9,7 +9,7 @@ import sqlite3
 
 import pytest
 
-import runtime_config
+import core.runtime.runtime_config as runtime_config
 
 migration = (importlib.import_module("tools.storage_migration")
              if importlib.util.find_spec("tools.storage_migration") else None)

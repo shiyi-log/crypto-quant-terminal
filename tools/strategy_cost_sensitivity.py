@@ -20,8 +20,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from runtime_config import load_environment
-from strategy_simulation import SAMPLE_QUALITY_CUTOFF_MS, sample_annotation
+from core.runtime.runtime_config import load_environment
+from core.research.strategies.strategy_simulation import SAMPLE_QUALITY_CUTOFF_MS, sample_annotation
 
 
 SCENARIOS = {"maker": 0.0002, "taker": 0.0004, "stress": 0.001}

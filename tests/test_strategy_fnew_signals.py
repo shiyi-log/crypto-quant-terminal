@@ -4,8 +4,8 @@ import copy
 import unittest
 from statistics import stdev
 
-from strategy_fnew import BTC, ETH, TRX, load_fnew_specs
-from strategy_fnew_signals import DAY_MS, TIMEFRAME_MS, _history, evaluate_fnew
+from core.research.strategies.strategy_fnew import BTC, ETH, TRX, load_fnew_specs
+from core.research.strategies.strategy_fnew_signals import DAY_MS, TIMEFRAME_MS, _history, evaluate_fnew
 
 
 def spec_for(number, *, k=1.5, paired_execution_enabled=False):

@@ -3,8 +3,8 @@ import json
 from unittest import TestCase
 from unittest.mock import Mock
 
-from demo_api import DemoApi, DemoApiError, PREFIX, handle_demo_request
-from demo_runner_controller import DemoHandoffError
+from core.demo.demo_api import DemoApi, DemoApiError, PREFIX, handle_demo_request
+from core.demo.runtime.demo_runner_controller import DemoHandoffError
 
 
 PRIMARY = "demo_strategy_" + "a" * 32

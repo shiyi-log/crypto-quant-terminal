@@ -7,7 +7,7 @@ import random
 import unittest
 from unittest.mock import patch
 
-import strategy_pair_signals as pairs
+import core.research.strategies.strategy_pair_signals as pairs
 
 
 HOUR = 3_600_000

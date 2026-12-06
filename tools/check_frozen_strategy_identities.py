@@ -87,7 +87,7 @@ def population_group(spec):
 
 def build_requested_specs(flags):
     """Use the same factories and order as strategy_lab_service.main()."""
-    from strategy_lab_service import (load_2x2_specs, load_cost_adjusted_specs,
+    from core.research.strategy_lab_service import (load_2x2_specs, load_cost_adjusted_specs,
                                       load_specs, normalize_account_spec)
 
     requested = load_specs()
@@ -96,10 +96,10 @@ def build_requested_specs(flags):
     if flags["risk_execution_2x2"]:
         requested += load_2x2_specs(activate=True)
     if flags["factorial"]:
-        from strategy_factorial import load_factorial_specs
+        from core.research.strategies.strategy_factorial import load_factorial_specs
         requested += load_factorial_specs(normalizer=normalize_account_spec)
     if flags["fnew"]:
-        from strategy_fnew import load_fnew_specs
+        from core.research.strategies.strategy_fnew import load_fnew_specs
         requested += load_fnew_specs(
             paired_execution_enabled=flags["fnew_paired_execution"])
     ids = [spec["strategy_id"] for spec in requested]
@@ -162,8 +162,8 @@ def _exception_code(exc):
 
 
 def _check_definition(spec, row=None):
-    from strategy_lab_service import normalize_account_spec
-    from strategy_simulation import execution_identity
+    from core.research.strategy_lab_service import normalize_account_spec
+    from core.research.strategies.strategy_simulation import execution_identity
 
     normalized = normalize_account_spec(copy.deepcopy(spec))
     identity = execution_identity(copy.deepcopy(spec))
@@ -189,7 +189,7 @@ def _check_definition(spec, row=None):
 def audit_frozen_rows(requested, rows, *, profile="production", flags=None,
                       require_existing=False):
     """Collect every selected failure; never mutate definitions or the store."""
-    from strategy_lab_service import resume_frozen_specs
+    from core.research.strategy_lab_service import resume_frozen_specs
 
     requested = copy.deepcopy(requested)
     rows = copy.deepcopy(rows)
@@ -283,7 +283,7 @@ def canonical_fixture():
 
 def check_ci_population_anchors():
     """Compare every generated identity to fixed compatible-population hashes."""
-    from strategy_simulation import execution_identity
+    from core.research.strategies.strategy_simulation import execution_identity
 
     requested = build_requested_specs(population_flags(risk_execution_2x2=True))
     groups = {name: [] for name in CI_IDENTITY_ANCHORS}
@@ -308,7 +308,7 @@ def check_ci_population_anchors():
 
 def run_ci_contracts():
     """Pure fixtures/contracts only: no credentials, network or PostgreSQL."""
-    from strategy_lab_service import normalize_account_spec
+    from core.research.strategy_lab_service import normalize_account_spec
 
     fixture = canonical_fixture()
     row = {"strategy_id": fixture["strategy_id"], "definition": fixture,
@@ -376,7 +376,7 @@ def main(argv=None):
             stage = "population_build"
             requested = build_requested_specs(flags)
             stage = "database_read"
-            from runtime_config import load_environment
+            from core.runtime.runtime_config import load_environment
             load_environment(ROOT)
             rows = read_frozen_rows(os.getenv("QUANT_DATABASE_URL", ""), args.schema)
             stage = "identity_audit"

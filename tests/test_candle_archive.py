@@ -5,7 +5,7 @@ import threading
 import time
 import unittest
 
-from candle_archive import CandleArchiveWriter
+from core.market.storage.candle_archive import CandleArchiveWriter
 
 
 def candle(timestamp, close=100.0, *, event=None, snapshot=None, closed=False):

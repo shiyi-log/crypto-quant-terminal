@@ -12,8 +12,9 @@ import tempfile
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from strategy_fnew import fnew_rule_hash, load_fnew_specs, normalize_fnew_spec
-from strategy_lab_service import (StrategyLabService, blocked_evaluation,
+from core.research.strategies import strategy_fnew_data
+from core.research.strategies.strategy_fnew import fnew_rule_hash, load_fnew_specs, normalize_fnew_spec
+from core.research.strategy_lab_service import (StrategyLabService, blocked_evaluation,
                                   evaluate_account, feed_series, is_fnew_spec,
                                   load_specs, normalize_account_spec,
                                   research_pause_reason)
@@ -78,14 +79,14 @@ class FnewEvaluationDispatchTests(TestCase):
         spec = fnew_spec("s34_vwap_anchor_reversion_15m")
         canned = {"strategy_id": spec["strategy_id"], "rule_hash": spec["rule_hash"],
                   "ready": True, "warmup": {"ready": True}, "signals": {}}
-        with patch("strategy_fnew_signals.evaluate_fnew", return_value=canned) as evaluate:
+        with patch("core.research.strategies.strategy_fnew_signals.evaluate_fnew", return_value=canned) as evaluate:
             self.assertIs(evaluate_account(spec, {"BTC/USDT:USDT": []}, positions={},
                                            as_of_utc=1_800_000_000_000), canned)
         self.assertEqual(evaluate.call_count, 1)
 
     def test_blocked_paired_account_never_reaches_the_signal_layer(self):
         spec = fnew_spec("s32_cointegration_spread_1h")
-        with patch("strategy_fnew_signals.evaluate_fnew") as evaluate:
+        with patch("core.research.strategies.strategy_fnew_signals.evaluate_fnew") as evaluate:
             result = evaluate_account(spec, {}, positions={}, as_of_utc=1_800_000_000_000)
         self.assertEqual(evaluate.call_count, 0)
         self.assertFalse(result["ready"])
@@ -125,7 +126,7 @@ class NestedSpotFeedTests(TestCase):
         canned = {"strategy_id": spec["strategy_id"], "rule_hash": spec["rule_hash"],
                   "ready": True, "warmup": {"ready": True, "valid_bars": 2},
                   "signals": {}}
-        with patch("strategy_fnew_signals.evaluate_fnew", return_value=canned):
+        with patch("core.research.strategies.strategy_fnew_signals.evaluate_fnew", return_value=canned):
             service._refresh_native_warmup(spec, loaded, now=4 * BAR_15M,
                                            interval=BAR_15M)
         service.simulation.update_warmup.assert_called_once()
@@ -154,7 +155,7 @@ class FnewInputLoadingTests(TestCase):
         spec = fnew_spec("s35_cascade_continuation_15m")
         service = self.service_for(spec)
         loaded = {"BTC/USDT:USDT": [candle(0)]}
-        with patch("strategy_fnew_data.load_fnew_candles", return_value=loaded) as loader:
+        with patch.object(strategy_fnew_data, "load_fnew_candles", return_value=loaded) as loader:
             self.assertEqual(service.load_strategy_inputs(spec, now_ms=4 * BAR_1H), loaded)
             self.assertEqual(loader.call_count, 1)
             # A second request for the same feed contract is cached.
@@ -164,7 +165,7 @@ class FnewInputLoadingTests(TestCase):
     def test_blocked_paired_account_loads_no_input_at_all(self):
         spec = fnew_spec("s32_cointegration_spread_1h")
         service = self.service_for(spec)
-        with patch("strategy_fnew_data.load_fnew_candles") as loader:
+        with patch.object(strategy_fnew_data, "load_fnew_candles") as loader:
             self.assertEqual(service.load_strategy_inputs(spec, now_ms=4 * BAR_1H), {})
         self.assertEqual(loader.call_count, 0)
 
@@ -174,7 +175,7 @@ class FnewInputLoadingTests(TestCase):
         service = self.service_for(basis)
         perpetual_only = fnew_spec("s35_cascade_continuation_15m")
         loaded = {"BTC/USDT:USDT": [candle(0)], "spot": {"BTC/USDT": [candle(0)]}}
-        with patch("strategy_fnew_data.load_fnew_candles", return_value=loaded) as loader:
+        with patch.object(strategy_fnew_data, "load_fnew_candles", return_value=loaded) as loader:
             service.load_strategy_inputs(basis, now_ms=4 * BAR_1H)
             service.load_strategy_inputs(perpetual_only, now_ms=4 * BAR_1H)
         self.assertEqual(loader.call_count, 2)
@@ -195,7 +196,7 @@ class FnewNativeCycleTests(TestCase):
         signal = {"strategy_id": spec["strategy_id"], "rule_hash": spec["rule_hash"],
                   "ready": True, "warmup": {"ready": True},
                   "signals": {pair: {"target_side": None}}}
-        with patch("strategy_fnew_signals.evaluate_fnew", return_value=signal) as evaluate:
+        with patch("core.research.strategies.strategy_fnew_signals.evaluate_fnew", return_value=signal) as evaluate:
             # Observe the close of the last bar: the 90s acceptance deadline
             # must be met or the cycle legitimately reports data_stale.
             service._cycle_native(2 * BAR_15M + BAR_15M + 1)

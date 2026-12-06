@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-import manage
+import core.runtime.manage as manage
 
 
 class TrxProcessIdentityTests(unittest.TestCase):
@@ -48,7 +48,7 @@ class TrxProcessIdentityTests(unittest.TestCase):
 
     def test_discovery_separates_same_script_pids(self):
         commands = {6368: self.primary_command, 42: self.sidecar_command}
-        with patch("manage.process_cwd", return_value=self.root):
+        with patch("core.runtime.manage.process_cwd", return_value=self.root):
             self.assertEqual(manage.find_processes(self.primary, commands), [6368])
             self.assertEqual(manage.find_processes(self.sidecar, commands), [42])
 
@@ -98,31 +98,32 @@ class TrxLifecycleTests(unittest.TestCase):
     def test_start_sidecar_does_not_reuse_primary(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "market_stream.py").write_text("# test entry\n")
             spec = manage.services(root)["market-trx"]
+            spec.script.parent.mkdir(parents=True)
+            spec.script.write_text("# test entry\n")
             commands = {6368: f"python3 -u {root}/market_stream.py"}
             child = MagicMock(pid=42)
             child.poll.return_value = None
-            with patch("manage.process_commands", return_value=commands), \
-                 patch("manage.process_cwd", return_value=root), \
-                 patch("manage.subprocess.Popen", return_value=child) as spawn, \
-                 patch("manage.start_sink", return_value=(MagicMock(), MagicMock())), \
-                 patch("manage.time.sleep"), patch.dict("os.environ", {"QUANT_STREAM_ENABLED": "true"}):
+            with patch("core.runtime.manage.process_commands", return_value=commands), \
+                 patch("core.runtime.manage.process_cwd", return_value=root), \
+                 patch("core.runtime.manage.subprocess.Popen", return_value=child) as spawn, \
+                 patch("core.runtime.manage.start_sink", return_value=(MagicMock(), MagicMock())), \
+                 patch("core.runtime.manage.time.sleep"), patch.dict("os.environ", {"QUANT_STREAM_ENABLED": "true"}):
                 self.assertTrue(manage.start_service(spec, root))
             self.assertEqual(spawn.call_args.args[0], spec.command)
             self.assertEqual(manage.pid_file(root, spec).read_text().strip(), "42")
 
     def test_existing_sidecar_is_reused(self):
         spec = manage.services()["market-trx"]
-        with patch("manage.find_processes", return_value=[42]), \
-             patch("manage.subprocess.Popen") as spawn:
+        with patch("core.runtime.manage.find_processes", return_value=[42]), \
+             patch("core.runtime.manage.subprocess.Popen") as spawn:
             self.assertTrue(manage.start_service(spec))
         spawn.assert_not_called()
 
     def test_disabled_streams_skip_both_collectors(self):
         specs = manage.services()
-        with patch("manage.find_processes", return_value=[]), \
-             patch("manage.subprocess.Popen") as spawn, \
+        with patch("core.runtime.manage.find_processes", return_value=[]), \
+             patch("core.runtime.manage.subprocess.Popen") as spawn, \
              patch.dict("os.environ", {"QUANT_STREAM_ENABLED": "false"}):
             self.assertTrue(manage.start_service(specs["market"]))
             self.assertTrue(manage.start_service(specs["market-trx"]))
@@ -134,10 +135,10 @@ class TrxLifecycleTests(unittest.TestCase):
             spec = manage.services(root)["market-trx"]
             primary = f"python3 -u {root}/market_stream.py"
             command = shlex.join(spec.command)
-            with patch("manage.process_commands", side_effect=[
+            with patch("core.runtime.manage.process_commands", side_effect=[
                     {6368: primary, 42: command}, {6368: primary, 42: command}, {6368: primary}]), \
-                 patch("manage.process_cwd", return_value=root), \
-                 patch("manage.os.kill") as kill:
+                 patch("core.runtime.manage.process_cwd", return_value=root), \
+                 patch("core.runtime.manage.os.kill") as kill:
                 self.assertTrue(manage.stop_service(spec, root))
             kill.assert_called_once_with(42, manage.signal.SIGTERM)
 
@@ -145,10 +146,10 @@ class TrxLifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             spec = manage.services(root)["market-trx"]
-            with patch("manage.find_processes", return_value=[42]), \
-                 patch("manage.process_commands", return_value={42: f"python3 {root}/market_stream.py"}), \
-                 patch("manage.process_cwd", return_value=root), \
-                 patch("manage.os.kill") as kill:
+            with patch("core.runtime.manage.find_processes", return_value=[42]), \
+                 patch("core.runtime.manage.process_commands", return_value={42: f"python3 {root}/market_stream.py"}), \
+                 patch("core.runtime.manage.process_cwd", return_value=root), \
+                 patch("core.runtime.manage.os.kill") as kill:
                 self.assertTrue(manage.stop_service(spec, root))
             kill.assert_not_called()
 
@@ -161,13 +162,15 @@ class TrxLifecycleTests(unittest.TestCase):
     def test_automatic_lifecycle_selection_includes_sidecar(self):
         for action in ("start", "stop", "restart", "status"):
             with self.subTest(action=action), \
-                 patch("manage.load_environment"), patch("manage.ensure_local_postgres"), \
-                 patch("service_supervision.check_service_schema", return_value=True), \
-                 patch("manage.start_service", return_value=True) as start, \
-                 patch("manage.stop_service", return_value=True) as stop, \
-                patch("manage.status", return_value=0) as status, \
+                 patch("core.runtime.manage.load_environment"), patch("core.runtime.manage.ensure_local_postgres"), \
+                 patch("core.runtime.service_supervision.check_service_schema", return_value=True), \
+                 patch("core.runtime.manage.prepare_frontend"), \
+                 patch("core.runtime.manage._run_logs"), \
+                 patch("core.runtime.manage.start_service", return_value=True) as start, \
+                 patch("core.runtime.manage.stop_service", return_value=True) as stop, \
+                patch("core.runtime.manage.status", return_value=0) as status, \
                 tempfile.TemporaryDirectory() as temporary, \
-                patch("manage.ROOT", Path(temporary)):
+                patch("core.runtime.manage.ROOT", Path(temporary)):
                 self.assertEqual(manage.main([action]), 0)
                 if action in {"start", "restart"}:
                     self.assertIn("market-trx", [call.args[0].name for call in start.call_args_list])

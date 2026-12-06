@@ -5,7 +5,7 @@
     QUANT_DATABASE_URL=$(grep '^QUANT_DATABASE_URL=' /tmp/bot_env.txt | cut -d= -f2-) \
         .venv/bin/python3 tools/check_demo_entry_fillability.py
 
-判据（对应 research_multi_strategy/verified/SPEC_demo_entry_fillability_20261014.md §3）:
+判据（对应 core/research/resources/evidence/methods/SPEC_demo_entry_fillability_20261014.md §3）:
   R1  新入场单的 intent_payload 含 limit_deviation_bps 且 submitted_limit_price <= reference_price
   R2  OrderNotFillable 不再产生 unknown ⇒ 不阻断全部会话
   R3  费率不退化（maker 应 ≈0.0199999%/边，taker ≈0.0400000%/边）

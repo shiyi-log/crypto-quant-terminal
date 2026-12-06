@@ -3,8 +3,8 @@ from copy import deepcopy
 from decimal import Decimal
 import unittest
 
-from binance_demo_adapter import DemoSafetyError, DemoSubmissionUnknown
-from demo_fee_capture import expected_risk_gate_target_binding
+from core.demo.exchange.binance.binance_demo_adapter import DemoSafetyError, DemoSubmissionUnknown
+from core.demo.experiments.demo_fee_capture import expected_risk_gate_target_binding
 
 
 PAIR = "BTC/USDT:USDT"
@@ -360,7 +360,7 @@ class FeeCaptureTests(unittest.TestCase):
                 maker_ttl_seconds=options["maker_ttl_seconds"],
                 total_timeout_seconds=options["total_timeout_seconds"],
                 reconciliation_seconds=options["reconciliation_seconds"])
-            import research_ledger
+            import core.research.research_ledger as research_ledger
             options["risk_gate_proof"] = {
                 "research_id": "research-1", "event_id": "event-1",
                 "risk_segment_status": "closed", "preflight_status": "pass",
@@ -368,7 +368,7 @@ class FeeCaptureTests(unittest.TestCase):
                 "target_binding": binding,
                 "target_binding_hash": research_ledger.risk_gate_target_binding_hash(binding),
             }
-        from demo_fee_capture import run_fee_capture
+        from core.demo.experiments.demo_fee_capture import run_fee_capture
         return run_fee_capture(self.adapter, self.ledger, **options)
 
     def assert_protected_flat(self, report):

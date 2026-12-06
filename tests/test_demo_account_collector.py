@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from demo_account_collector import DailyBoundarySlot, DemoAccountCollector
-from demo_evidence_store import DemoEvidenceStore
-from binance_demo_adapter import normalize_conditional_order, normalize_order
+from core.demo.evidence.demo_account_collector import DailyBoundarySlot, DemoAccountCollector
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
+from core.demo.exchange.binance.binance_demo_adapter import normalize_conditional_order, normalize_order
 from tests.test_binance_demo_adapter import BTC, order
 from tests.test_binance_demo_native_orders import algo
 
@@ -566,7 +566,7 @@ def test_invalid_order_transport_metadata_never_becomes_complete_even_with_legac
 
 
 def test_adapter_collection_error_text_is_never_returned_or_persisted_as_reason(caplog):
-    from demo_account_collector import CollectionError
+    from core.demo.evidence.demo_account_collector import CollectionError
     c, adapter, _ = collector()
     def fail(**_):
         raise CollectionError('signature=private-upstream-value')

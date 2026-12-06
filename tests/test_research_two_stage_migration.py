@@ -3,8 +3,8 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATION = ROOT / "database" / "demo_migrations" / "0008_research_two_stage.sql"
-HOLDOUT_MIGRATION = ROOT / "database" / "demo_migrations" / "0009_research_holdout_claims.sql"
+MIGRATION = ROOT / "core/demo/storage/sql/migrations" / "0008_research_two_stage.sql"
+HOLDOUT_MIGRATION = ROOT / "core/demo/storage/sql/migrations" / "0009_research_holdout_claims.sql"
 TABLES = (
     "refactor_research_inferences_v2",
     "refactor_research_validation_results_v2",

@@ -5,19 +5,19 @@ import hashlib
 import json
 import unittest
 
-from binance_demo_adapter import DemoExchangeRejected, DemoSafetyError, DemoSubmissionUnknown
-from demo_second_level_runner import (
+from core.demo.exchange.binance.binance_demo_adapter import DemoExchangeRejected, DemoSafetyError, DemoSubmissionUnknown
+from core.demo.experiments.demo_second_level_runner import (
     SecondLevelConfig, build_entry_plan, recover_second_level_session,
     expected_risk_gate_target_binding, run_second_level_session, _Session,
 )
-from demo_second_level_signals import POLICY_HASH, frozen_policy
+from core.demo.experiments.demo_second_level_signals import POLICY_HASH, frozen_policy
 
 PAIR = "BTC/USDT:USDT"
 _DEFAULT_GATE = object()
 
 
 def second_level_gate_proof(config, account_scope="offline-test-account"):
-    import research_ledger
+    import core.research.research_ledger as research_ledger
 
     binding = expected_risk_gate_target_binding(account_scope, config)
     return {"research_id": "research-1", "event_id": "event-1",
@@ -669,7 +669,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.adapter.posts, [])
 
     def test_persisted_http_time_fields_survive_real_demo_payload_scrubber(self):
-        from demo_store import _payload
+        from core.demo.storage.demo_store import _payload
         result = self.run_session()
         ledger = self.ledgers["maker"]
         timing = next(value for stage, value in ledger.comparisons if stage == "submission_timing")

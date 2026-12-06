@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market_stream import (CollectorAlreadyRunning, CollectorInstanceLock, FileSpool, MarketCollector,
+from core.market.collection.market_stream import (CollectorAlreadyRunning, CollectorInstanceLock, FileSpool, MarketCollector,
                            StreamConfig, _disk_capacity, normalize_message, normalize_pair, parse_config)
 
 
@@ -178,14 +178,14 @@ class NormalizationTests(unittest.TestCase):
         config = StreamConfig(disk_warning_pct=20, disk_critical_pct=10,
                               disk_warning_bytes=300, disk_critical_bytes=200)
         usage = type("Usage", (), {"total": 1_000, "used": 850, "free": 150})()
-        with patch("market_stream.shutil.disk_usage", return_value=usage):
+        with patch("core.market.collection.market_stream.shutil.disk_usage", return_value=usage):
             result = _disk_capacity(Path("/tmp"), config)
         self.assertEqual(result["disk_alert_level"], "critical")
         self.assertEqual(result["disk_free_pct"], 15.0)
         self.assertIn("剩余 150 bytes", result["disk_alert_reason"])
 
     def test_disk_capacity_reports_unknown_when_check_fails(self):
-        with patch("market_stream.shutil.disk_usage", side_effect=OSError("不可用")):
+        with patch("core.market.collection.market_stream.shutil.disk_usage", side_effect=OSError("不可用")):
             result = _disk_capacity(Path("/tmp"), StreamConfig())
         self.assertEqual(result["disk_alert_level"], "unknown")
         self.assertIsNone(result["disk_free_bytes"])
@@ -218,7 +218,7 @@ class InstanceLockTests(unittest.TestCase):
         script = """
 from pathlib import Path
 import sys
-from market_stream import CollectorAlreadyRunning, CollectorInstanceLock
+from core.market.collection.market_stream import CollectorAlreadyRunning, CollectorInstanceLock
 try:
     with CollectorInstanceLock(Path(sys.argv[1])):
         print('独占锁已获取')
@@ -243,7 +243,7 @@ except CollectorAlreadyRunning as exc:
 from pathlib import Path
 import os
 import sys
-from market_stream import CollectorInstanceLock
+from core.market.collection.market_stream import CollectorInstanceLock
 with CollectorInstanceLock(Path(sys.argv[1])):
     os._exit(0)
 """
@@ -339,7 +339,7 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
         await self.collector.persist_batch([normalize_message(trade(), self.config, 100)])
         self.store.fail = True
         self.assertFalse(await self.collector.flush_spool())
-        with patch("market_stream.time.time", return_value=200):
+        with patch("core.market.collection.market_stream.time.time", return_value=200):
             self.collector.record_error("非法行情消息已拒绝：时间戳无效")
         error_at = self.collector.status["last_error_at"]
 
@@ -472,7 +472,7 @@ class CollectorTests(unittest.IsolatedAsyncioTestCase):
         self.store.fail = True
         await self.collector.receive(trade())
         usage = type("Usage", (), {"total": 1_000, "used": 700, "free": 300})()
-        with patch("market_stream.shutil.disk_usage", return_value=usage):
+        with patch("core.market.collection.market_stream.shutil.disk_usage", return_value=usage):
             await self.collector.publish_status()
         payload = json.loads((self.config.spool_dir.parent / "market_stream_status.json").read_text())
         self.assertEqual(payload["queue_length"], 1)

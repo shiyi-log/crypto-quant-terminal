@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from market_stream import MarketCollector, StreamConfig
+from core.market.collection.market_stream import MarketCollector, StreamConfig
 
 
 class StatusStore:
@@ -71,7 +71,7 @@ class StatusFailureTests(unittest.IsolatedAsyncioTestCase):
         def reject_write(path, *args, **kwargs):
             raise OSError("状态盘已满")
 
-        with patch("market_stream.Path.write_text", new=reject_write):
+        with patch("core.market.collection.market_stream.Path.write_text", new=reject_write):
             with self.assertRaisesRegex(OSError, "状态盘已满"):
                 await self.collector.status_loop()
         self.assertEqual(self.sidecar.read_bytes(), previous)
@@ -84,7 +84,7 @@ class StatusFailureTests(unittest.IsolatedAsyncioTestCase):
         await self.collector.publish_status()
         previous = self.sidecar.read_bytes()
         self.collector.status["received"] = 20
-        with patch("market_stream.os.replace", side_effect=OSError("状态重命名失败")):
+        with patch("core.market.collection.market_stream.os.replace", side_effect=OSError("状态重命名失败")):
             with self.assertRaisesRegex(OSError, "状态重命名失败"):
                 await self.collector.status_loop()
         self.assertEqual(self.sidecar.read_bytes(), previous)
@@ -119,7 +119,7 @@ class StatusFailureTests(unittest.IsolatedAsyncioTestCase):
              patch.object(self.collector, "writer", new=AsyncMock()), \
              patch.object(self.collector, "status_loop", new=wait_for_stop), \
              patch.object(self.collector, "connection", new=wait_for_stop), \
-             patch("market_stream.Path.write_text", side_effect=OSError("最终状态盘已满")):
+             patch("core.market.collection.market_stream.Path.write_text", side_effect=OSError("最终状态盘已满")):
             await asyncio.wait_for(self.collector._run(), timeout=1)
         self.assertEqual(self.sidecar.read_bytes(), previous)
         self.assertTrue(self.collector.stop.is_set())

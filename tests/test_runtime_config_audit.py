@@ -8,7 +8,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-import runtime_config_audit as audit
+from core.runtime import runtime_config_audit as audit
 
 
 class Result:

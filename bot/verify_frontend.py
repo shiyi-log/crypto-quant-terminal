@@ -2,7 +2,7 @@
 """验证前端页面是否真的渲染出了新卡片（DOM 文本提取，比截图可靠）"""
 import asyncio, json, os, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import shot
+from tools import shot
 
 KEYS = ["程序运行状况", "服务运行中", "任务进度", "因子健康度", "实盘策略与风控", "当前持仓"]
 

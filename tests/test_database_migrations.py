@@ -10,16 +10,16 @@ import uuid
 
 import pytest
 
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def capability():
-    assert importlib.util.find_spec('database_migrations') is not None, (
+    assert importlib.util.find_spec('core.storage.database_migrations') is not None, (
         'explicit global migration capability missing')
-    return importlib.import_module('database_migrations')
+    return importlib.import_module('core.storage.database_migrations')
 
 
 def test_frozen_migration_bundle_cannot_silently_lose_baseline(tmp_path):
@@ -81,7 +81,7 @@ def baseline(conn, schema):
     from psycopg import sql
     conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
     conn.execute(sql.SQL('SET LOCAL search_path TO {},pg_catalog').format(sql.Identifier(schema)))
-    conn.execute((ROOT / 'database/schema.sql').read_text(), prepare=False)
+    conn.execute((ROOT / 'core/storage/sql/migrations/0001_global_baseline.sql').read_text(), prepare=False)
 
 
 def test_check_missing_schema_is_readonly_and_creates_nothing(database):

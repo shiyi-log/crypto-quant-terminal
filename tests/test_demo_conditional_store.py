@@ -9,8 +9,8 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
-from runtime_config import load_environment
+from core.storage.data_store import DataStore
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 CLIENT = 'qd-' + 'a' * 32
@@ -19,9 +19,9 @@ BTC = 'BTC/USDT:USDT'
 
 
 def store_class():
-    assert importlib.util.find_spec('demo_conditional_store') is not None, (
+    assert importlib.util.find_spec('core.demo.storage.demo_conditional_store') is not None, (
         'missing native conditional ledger implementation')
-    return importlib.import_module('demo_conditional_store').DemoConditionalStore
+    return importlib.import_module('core.demo.storage.demo_conditional_store').DemoConditionalStore
 
 
 def intent(**changes):

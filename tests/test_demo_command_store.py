@@ -9,9 +9,9 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
-from demo_evidence_store import DemoEvidenceStore
-from runtime_config import load_environment
+from core.storage.data_store import DataStore
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 OWNER = 'writer-' + '1' * 32
@@ -19,8 +19,8 @@ OTHER = 'writer-' + '2' * 32
 
 
 def api():
-    assert importlib.util.find_spec('demo_command_store'), 'passive command store missing'
-    return importlib.import_module('demo_command_store')
+    assert importlib.util.find_spec('core.demo.storage.demo_command_store'), 'passive command store missing'
+    return importlib.import_module('core.demo.storage.demo_command_store')
 
 
 def scope(account='command-account'):

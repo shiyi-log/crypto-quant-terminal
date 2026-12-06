@@ -30,8 +30,8 @@ from tools.run_r11_vol_risk_premium import DAY_MS, END_MS, HEDGE_FEE_GRID_BPS, O
 from tools.run_r11_vol_risk_premium import VAR_NOTIONAL, finite_positive
 from tools.run_r11_portfolio import SOURCE_POSITIONS
 
-SPEC_PATH = ROOT / "research_multi_strategy/R11_CONDITIONAL_T031_20261025.md"
-T023_SPEC_PATH = ROOT / "research_multi_strategy/R11_VOL_RISK_PREMIUM_T023_20261024.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_CONDITIONAL_T031_20261025.md"
+T023_SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_VOL_RISK_PREMIUM_T023_20261024.md"
 OUTPUT_DEFAULT = ROOT / "artifacts/r11_conditional_20261025"
 TRAILING_DAYS = 252
 HOLDING_DAYS = 30

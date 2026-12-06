@@ -8,11 +8,11 @@ import unittest
 from unittest.mock import Mock
 import uuid
 
-from binance_demo_credentials import DemoCredentialStore
-from data_store import DataStore
-from demo_api import DemoApi, DemoApiError
-from demo_store import DemoStore
-from runtime_config import load_environment
+from core.demo.exchange.binance.binance_demo_credentials import DemoCredentialStore
+from core.storage.data_store import DataStore
+from core.demo.demo_api import DemoApi, DemoApiError
+from core.demo.storage.demo_store import DemoStore
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 

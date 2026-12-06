@@ -4,8 +4,8 @@ from decimal import Decimal
 from types import SimpleNamespace
 import unittest
 
-from demo_shared_account import SharedDemoAccount
-from demo_execution_service import DemoExecutionService
+from core.demo.runtime.demo_shared_account import SharedDemoAccount
+from core.demo.runtime.demo_execution_service import DemoExecutionService
 
 BTC, ETH = "BTC/USDT:USDT", "ETH/USDT:USDT"
 

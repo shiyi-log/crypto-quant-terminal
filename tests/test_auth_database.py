@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import psycopg
 
-from data_store import DataStore
+from core.storage.data_store import DataStore
 
 
 @unittest.skipUnless(os.environ.get("QUANT_TEST_DATABASE_URL"), "需要隔离 PostgreSQL 测试库")
@@ -29,7 +29,7 @@ class AuthDatabaseIntegrationTests(unittest.TestCase):
         cls.store.migrate_schema()
         cls.store.initialize()
         spec = importlib.util.spec_from_file_location(
-            "quant_auth_database_test", Path(__file__).resolve().parents[1] / "auth_service.py"
+            "quant_auth_database_test", Path(__file__).resolve().parents[1] / "core/api/auth_service.py"
         )
         cls.auth = importlib.util.module_from_spec(spec)
         with patch.dict(os.environ, {"QUANT_AUTH_DIR": cls.temp.name}):

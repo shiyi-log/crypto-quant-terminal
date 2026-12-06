@@ -119,7 +119,7 @@ def _row_hashes(conn, schema, name, columns):
 
 
 def _catalog(conn, schema):
-    from database_migrations import catalog_shape
+    from core.storage.database_migrations import catalog_shape
     result = catalog_shape(conn, schema=schema)
     # 原始函数体逐字参与哈希；绝不改写字面量中的 schema 名。
     result['routines'] = _rows(conn, '''SELECT p.proname AS name,
@@ -346,7 +346,7 @@ DEMO_PHYSICAL_ANCHORS['0009_research_holdout_claims'] = {
 }
 
 def _demo_physical_shape(conn, schema):
-    from database_migrations import catalog_shape
+    from core.storage.database_migrations import catalog_shape
     catalog = catalog_shape(conn, schema=schema)
     flags = _rows(conn, """SELECT c.relname AS table_name,a.attname AS name,
         a.attidentity AS identity,a.attgenerated AS generated,
@@ -403,7 +403,7 @@ def validate_database_invariants(conn, *, schema='quant', allow_legacy_baseline=
             WHERE n.nspname=%s AND (NOT i.indisvalid OR NOT i.indisready)''', (schema,))
         if invalid:
             raise VerificationError('invalid database constraint index')
-        import database_migrations
+        import core.storage.database_migrations as database_migrations
         try:
             present = _scalar(conn, '''SELECT EXISTS(SELECT 1 FROM pg_class c
                 JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -424,7 +424,7 @@ def validate_database_invariants(conn, *, schema='quant', allow_legacy_baseline=
             if demo_tables and not demo_present:
                 raise VerificationError('Demo migration history missing')
             if demo_present:
-                from demo_schema import migration_bundle, validate_migration_records
+                from core.demo.storage.demo_schema import migration_bundle, validate_migration_records
                 records = _rows(conn, sql.SQL('SELECT migration_id,checksum FROM {}.demo_schema_migrations ORDER BY migration_id')
                                 .format(sql.Identifier(schema)))
                 existing = {row['migration_id']: row['checksum'] for row in records}

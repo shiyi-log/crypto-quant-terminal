@@ -9,7 +9,7 @@ import unittest
 from decimal import Decimal
 from unittest.mock import patch
 
-from strategy_simulation import (BAR_MS, PAIRS, _mark, _tiered_liquidation_price,
+from core.research.strategies.strategy_simulation import (BAR_MS, PAIRS, _mark, _tiered_liquidation_price,
                                   apply_closed_batch, execution_identity, initial_state)
 
 
@@ -120,7 +120,7 @@ def _signal(spec: dict, timestamp: int, targets: tuple[int | None, int | None]) 
 class LeveragedTransitionTests(unittest.TestCase):
     def setUp(self):
         self.spec = _spec()
-        self.patch = patch("strategy_simulation._rule_hash", side_effect=_rule_hash)
+        self.patch = patch("core.research.strategies.strategy_simulation._rule_hash", side_effect=_rule_hash)
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.state = initial_state(self.spec, BAR_MS)
@@ -440,7 +440,7 @@ class LeveragedTransitionTests(unittest.TestCase):
                 "tier_rejection_reason": ("tier_leverage_exceeded" if rejected else None),
             }
 
-        with patch("strategy_simulation._tiered_liquidation_price", side_effect=tiered):
+        with patch("core.research.strategies.strategy_simulation._tiered_liquidation_price", side_effect=tiered):
             opened, events = self.step(2 * BAR_MS, state=pending)
         self.assertEqual(set(opened["positions"]), {PAIRS[0]})
         rejected = [item["payload"] for item in events
@@ -464,7 +464,7 @@ class LeveragedTransitionTests(unittest.TestCase):
         self.spec = spec
         pending, _ = self.step(BAR_MS, (1, None), state=initial_state(spec, BAR_MS))
         with patch(
-            "strategy_simulation._tiered_liquidation_price",
+            "core.research.strategies.strategy_simulation._tiered_liquidation_price",
             return_value=(99.0, {
                 "tier_max_leverage": 75,
                 "tier_leverage_exceeded": True,
@@ -495,7 +495,7 @@ class LeveragedTransitionTests(unittest.TestCase):
         spec["liquidation_model"] = "binance_tiered"
         self.spec = spec
         pending, _ = self.step(BAR_MS, (1, None), state=initial_state(spec, BAR_MS))
-        with patch("strategy_simulation._tier_provider_issue",
+        with patch("core.research.strategies.strategy_simulation._tier_provider_issue",
                    side_effect=[None, "tier_snapshot_hash_mismatch"]):
             refused, events = self.step(2 * BAR_MS, state=pending)
 

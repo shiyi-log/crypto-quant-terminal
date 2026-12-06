@@ -5,7 +5,7 @@ import copy
 from decimal import Decimal, localcontext
 import unittest
 
-from demo_evidence import DemoEvidenceError, build_demo_evidence
+from core.demo.evidence.demo_evidence import DemoEvidenceError, build_demo_evidence
 
 
 BINDING = {"strategy_id": "frozen_paper", "rule_hash": "rule", "execution_hash": "execution",

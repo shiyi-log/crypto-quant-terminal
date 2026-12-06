@@ -15,11 +15,11 @@ import uuid
 
 import ccxt
 
-from binance_demo_adapter import BinanceDemoAdapter
-from data_store import DataStore
-from demo_execution_service import DemoExecutionService, DemoRunnerConfig
-from demo_shared_account import SharedDemoAccount
-from demo_store import DemoPairOwnershipError, DemoStore
+from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
+from core.storage.data_store import DataStore
+from core.demo.runtime.demo_execution_service import DemoExecutionService, DemoRunnerConfig
+from core.demo.runtime.demo_shared_account import SharedDemoAccount
+from core.demo.storage.demo_store import DemoPairOwnershipError, DemoStore
 from tests.demo_gate_fixtures import demo_gate_registry
 from tests.test_demo_contract_integration import ExchangeStub, NOW, PaperStub
 from tests.test_demo_store import fill, intent, observation

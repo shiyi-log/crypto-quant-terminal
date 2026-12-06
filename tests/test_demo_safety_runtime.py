@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from demo_execution_service import DemoExecutionService, DemoRunnerConfig
-from demo_runner_controller import DemoRunnerController
+from core.demo.runtime.demo_execution_service import DemoExecutionService, DemoRunnerConfig
+from core.demo.runtime.demo_runner_controller import DemoRunnerController
 from tests.test_demo_entry_decision import proposal, BTC
 
 
@@ -29,8 +29,8 @@ def context(account):
 
 
 def runtime_class():
-    assert importlib.util.find_spec('demo_safety_runtime'), '生产安全运行时尚未实现'
-    return importlib.import_module('demo_safety_runtime').SafetyRuntime
+    assert importlib.util.find_spec('core.demo.runtime.demo_safety_runtime'), '生产安全运行时尚未实现'
+    return importlib.import_module('core.demo.runtime.demo_safety_runtime').SafetyRuntime
 
 
 class MemoryReservation:
@@ -47,7 +47,7 @@ class MemoryReservation:
         self.context = copy.deepcopy(value)
 
     def reserve_entry(self, source, intent, *, context_id):
-        from demo_entry_decision import propose_entry_decision
+        from core.demo.policy.demo_entry_decision import propose_entry_decision
         self.trace.append('reserve')
         decision = propose_entry_decision(source).to_dict()
         accepted = decision['verdict'] == 'eligible_proposal'

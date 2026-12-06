@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SPECS_PATH = ROOT / "research_multi_strategy" / "strategy_specs.json"
+SPECS_PATH = ROOT / "core/research/resources/strategy_specs.json"
 
 
 class ResearchSpecsTests(unittest.TestCase):

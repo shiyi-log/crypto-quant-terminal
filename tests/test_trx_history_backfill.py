@@ -323,7 +323,7 @@ class TrxBackfillTests(unittest.TestCase):
 
     def test_cli_default_dry_run_cannot_initialize_database(self):
         output = self.directory / "preview"
-        with patch("data_store.DataStore") as store, patch("psycopg.connect", side_effect=RuntimeError("redacted")), patch("sys.stdout", new_callable=io.StringIO):
+        with patch("core.storage.data_store.DataStore") as store, patch("psycopg.connect", side_effect=RuntimeError("redacted")), patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(main(["--output", str(output), "--end", "2024-01-01T00:10:00Z", "--timeframes", "5m"]), 1)
         report = json.loads((output / "report.json").read_text())
         self.assertFalse(report["apply"])
@@ -334,7 +334,7 @@ class TrxBackfillTests(unittest.TestCase):
         output = self.directory / "resume"
         complete = {"total": 2, "closed": 2, "misaligned": 0, "first": BASE,
                     "last": BASE + 300_000, "expected": 2, "complete": True}
-        with patch("data_store.DataStore") as store, patch("psycopg.connect"), \
+        with patch("core.storage.data_store.DataStore") as store, patch("psycopg.connect"), \
                 patch("tools.backfill_trx_history.coverage", return_value=complete), \
                 patch("tools.backfill_trx_history.source_rows") as download, \
                 patch("sys.stdout", new_callable=io.StringIO):
@@ -352,7 +352,7 @@ class TrxBackfillTests(unittest.TestCase):
         output = self.directory / "incomplete"
         incomplete = {"total": 1, "closed": 1, "misaligned": 0, "first": BASE,
                       "last": BASE, "expected": 2, "complete": False}
-        with patch("data_store.DataStore") as store, patch("psycopg.connect"), \
+        with patch("core.storage.data_store.DataStore") as store, patch("psycopg.connect"), \
                 patch("tools.backfill_trx_history.coverage", return_value=incomplete), \
                 patch("tools.backfill_trx_history.source_rows", return_value=(official(), [])), \
                 patch("tools.backfill_trx_history.apply_window", return_value={"counts": {"ohlcv_mismatch": 1}, "conflict_timestamps": [BASE]}), \
@@ -384,7 +384,7 @@ class TrxBackfillTests(unittest.TestCase):
             conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
             self.addCleanup(lambda: self.drop_schema(schema))
             conn.execute(sql.SQL("SET search_path TO {},pg_catalog").format(sql.Identifier(schema)))
-            from database_migrations import migrate_schema
+            from core.storage.database_migrations import migrate_schema
             migrate_schema(conn, schema=schema)
             rows = official(2)
             final = deepcopy(rows[0])
@@ -403,7 +403,7 @@ class TrxBackfillTests(unittest.TestCase):
             summary = conn.execute("SELECT rows,first_timestamp,last_timestamp FROM candle_datasets").fetchone()
             self.assertEqual(summary["rows"], 2)
             # 后续未版本化的文件不能覆盖带 live_event_timestamp 的 WS 事实或新历史行的官方 source/taker 证据
-            from data_store import DataStore
+            from core.storage.data_store import DataStore
             store = DataStore(dsn=os.environ["QUANT_TEST_DATABASE_URL"], schema=schema)
             self.addCleanup(store.close)
             # deep copy 并替换两字段：extras 改为 {"closed": True}，close 改为 9.0

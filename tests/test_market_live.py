@@ -13,11 +13,11 @@ import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from market_live import (
+from core.market.market_live import (
     Client, DEFAULT_INTERVALS, SERVICE_KEY, Subscription, create_app, normalize_kline,
     parse_subscriptions, timeframe_milliseconds, upstream_url,
 )
-from orderflow_detector import VolumeSurgeDetector
+from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
 
 
 FUTURE = {"pair": "BTC/USDT:USDT", "timeframe": "1m"}
@@ -640,7 +640,7 @@ class LocalWebSocketTests(unittest.IsolatedAsyncioTestCase):
     async def test_shared_official_capacity_rejects_without_mutating_active_subscription(self):
         ws = await self.connect()
         await self.subscribe(ws, [FUTURE])
-        with patch("market_live.MAX_UPSTREAM_STREAMS", 1):
+        with patch("core.market.market_live.MAX_UPSTREAM_STREAMS", 1):
             await ws.send_json({"type": "subscribe", "subscriptions": [
                 FUTURE, {"pair": "ETH/USDT:USDT", "timeframe": "1m"},
             ]})

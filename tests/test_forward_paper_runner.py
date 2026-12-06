@@ -34,12 +34,12 @@ class ForwardPaperRunnerTests(unittest.TestCase):
         """A manifest/database error must not leak the CLI's connection pool."""
         store = Mock()
         with patch("forward_paper_runner.paper.load_feather_1h", return_value={}), \
-                patch("research_ledger.require_closed_risk_gate", return_value={
+                patch("core.research.research_ledger.require_closed_risk_gate", return_value={
                     "research_id": "research-1", "event_id": "gate-id",
                     "risk_segment_status": "closed", "preflight_status": "pass",
                     "target_binding_hash": "c" * 64,
                 }), \
-                patch("data_store.DataStore", return_value=store), \
+                patch("core.storage.data_store.DataStore", return_value=store), \
                 patch("forward_paper_runner.ForwardPaperRunner",
                       side_effect=ValueError("immutable manifest conflict")):
             with self.assertRaisesRegex(ValueError, "immutable manifest conflict"):
@@ -79,7 +79,7 @@ class ForwardPaperRunnerTests(unittest.TestCase):
     def test_database_outbox_retries_after_store_failure(self):
         data = fixture()
         with tempfile.TemporaryDirectory() as tmp, \
-                patch("research_ledger.append_forward_paper_events",
+                patch("core.research.research_ledger.append_forward_paper_events",
                       side_effect=[RuntimeError("database offline"), None, None, None]) as append:
             runner = ForwardPaperRunner(
                 tmp, [{"variant_id": "base"}], top_n=1, max_open=1,

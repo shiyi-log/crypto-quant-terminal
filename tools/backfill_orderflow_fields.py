@@ -22,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from data_sync import candle_identity, derived_flow_imbalance, timestamp_ms
+from core.storage.data_sync import candle_identity, derived_flow_imbalance, timestamp_ms
 
 
 TARGET_FIELDS = (
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backup", type=Path)
     args = parser.parse_args(argv)
     try:
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         root = args.root.resolve()
         source_dir = (args.source_dir or root / "bot" / "user_data" / "data" / "orderflow").resolve()
         dsn = os.getenv("QUANT_DATABASE_URL", "")

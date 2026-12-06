@@ -11,10 +11,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from demo_command_store import DemoCommandStore, FrozenCommandBinding
-from demo_runner_controller import (DemoHandoffError, DemoRunnerController,
+from core.demo.storage.demo_command_store import DemoCommandStore, FrozenCommandBinding
+from core.demo.runtime.demo_runner_controller import (DemoHandoffError, DemoRunnerController,
                                     SHARED_STATE_KEY, STATE_KEY)
-from demo_risk_reservation_store import _hash as risk_hash
+from core.demo.storage.demo_risk_reservation_store import _hash as risk_hash
 
 
 class Documents:
@@ -171,8 +171,8 @@ def frozen_binding():
 
 
 def frozen_target():
-    assert importlib.util.find_spec('demo_writer'), '外部 writer 冻结目标尚未实现'
-    api = importlib.import_module('demo_writer')
+    assert importlib.util.find_spec('core.demo.runtime.demo_writer'), '外部 writer 冻结目标尚未实现'
+    api = importlib.import_module('core.demo.runtime.demo_writer')
     return api.FrozenWriterTarget(frozen_binding(), strategy_id='paper-1', rule_hash='1' * 64,
         execution_hash='2' * 64, demo_policy_hash='3' * 64)
 
@@ -213,7 +213,7 @@ def external(tmp_path, monkeypatch):
         service = PausedService(*args, **kwargs)
         created.append(service)
         return service
-    monkeypatch.setattr('demo_runner_controller.DemoExecutionService', service_factory)
+    monkeypatch.setattr('core.demo.runtime.demo_runner_controller.DemoExecutionService', service_factory)
     class Environment(SimpleNamespace):
         @property
         def controller(self):

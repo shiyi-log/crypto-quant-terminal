@@ -2,7 +2,7 @@
 from pathlib import Path
 import uuid
 
-from gate_registry import GateRegistry
+from core.runtime.gate_registry import GateRegistry
 
 
 def demo_gate_registry(root):

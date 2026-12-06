@@ -7,7 +7,7 @@ existing non-null value are never replaced, and no candle row is ever inserted.
 
 Three official sources are supported, all reconciled to the canonical
 ``flow_imbal`` = quote convention recorded in
-``research_multi_strategy/verified/DECISION_flow_imbal_semantics_20261012.md``:
+``core/research/resources/evidence/methods/DECISION_flow_imbal_semantics_20261012.md``:
 
 ``derived``
     Recompute ``flow_imbal`` / ``flow_imbal_base`` / ``flow_imbal_q`` from the
@@ -44,7 +44,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from data_sync import derived_flow_imbalance
+from core.storage.data_sync import derived_flow_imbalance
 from tools.backfill_orderflow_fields import Backup, merge_missing
 from tools.check_candle_integrity import (fetch_rest_klines, pair_to_symbol,
                                           timeframe_milliseconds)

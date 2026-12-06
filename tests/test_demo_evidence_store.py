@@ -12,17 +12,17 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
-from demo_store import DemoStore
-from runtime_config import load_environment
+from core.storage.data_store import DataStore
+from core.demo.storage.demo_store import DemoStore
+from core.runtime.runtime_config import load_environment
 from tests.test_demo_round_trip_costs import evidence
 
 load_environment()
 
 
 def cls():
-    assert importlib.util.find_spec("demo_evidence_store"), "immutable evidence archive missing"
-    return importlib.import_module("demo_evidence_store").DemoEvidenceStore
+    assert importlib.util.find_spec("core.demo.storage.demo_evidence_store"), "immutable evidence archive missing"
+    return importlib.import_module("core.demo.storage.demo_evidence_store").DemoEvidenceStore
 
 
 def scope(account="account-a", stage="stage-1000"):
@@ -224,7 +224,7 @@ def test_read_detects_hash_or_chain_damage_even_if_database_owner_disables_trigg
 
 
 def cost_bundle(archive, **changes):
-    from demo_round_trip_costs import reconcile_round_trip_costs
+    from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 
     source = evidence()
     source["account_id"] = archive.account_id
@@ -262,7 +262,7 @@ def test_cost_correction_is_a_new_audit_record_and_never_second_loss_event(archi
     new_receipt = archive.append(
         "equity_reconciliation", own(archive), {"cost_evidence": source}, {}
     )
-    from demo_round_trip_costs import reconcile_round_trip_costs
+    from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 
     revised = reconcile_round_trip_costs(source).to_dict()["trips"][0]
     correction = archive.append_completion(own(archive), revised, [new_receipt["ref"]])
@@ -357,7 +357,7 @@ def test_commit_failure_cannot_return_successful_receipt():
 
 
 def test_real_previous_aware_retry_and_correction_outputs_remain_compatible(archive):
-    from demo_round_trip_costs import reconcile_round_trip_costs
+    from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 
     receipt, trip, source = cost_bundle(archive)
     archive.append_completion(own(archive), trip, [receipt["ref"]])
@@ -457,7 +457,7 @@ def test_acceptance_requires_full_run_binding_before_connection():
 
 @pytest.mark.parametrize("scheme", ["postgresql+psycopg", "mongodb", "redis"])
 def test_custom_scheme_connection_string_values_are_scrubbed(scheme):
-    module = importlib.import_module("demo_evidence_store")
+    module = importlib.import_module("core.demo.storage.demo_evidence_store")
     secret = f"{scheme}://alice:synthetic-secret@invalid/db"
     cleaned = module._sanitize({"notice": secret})
     assert "synthetic-secret" not in str(cleaned)

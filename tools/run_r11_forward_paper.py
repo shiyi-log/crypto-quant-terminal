@@ -21,8 +21,8 @@ from statistics import mean
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_PATH = ROOT / "research_multi_strategy/R11_FORWARD_PAPER_T025_20261025.md"
-T023_SPEC_PATH = ROOT / "research_multi_strategy/R11_VOL_RISK_PREMIUM_T023_20261024.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_FORWARD_PAPER_T025_20261025.md"
+T023_SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_VOL_RISK_PREMIUM_T023_20261024.md"
 OUTPUT_DEFAULT = ROOT / "artifacts/r11_forward_paper_20261025"
 DAY_MS = 86_400_000
 TARGET_DAYS = 30

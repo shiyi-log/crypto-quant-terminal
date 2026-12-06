@@ -5,7 +5,7 @@ import json
 import unittest
 from collections import Counter
 
-from strategy_factorial import (
+from core.research.strategies.strategy_factorial import (
     ALLOWED_RESEARCH_PAIRS, BTC, ETH, RISK_BUDGETS, SPECS_PATH, STOP_WIDTHS,
     build_factorial_specs, load_factorial_specs, parse_factorial_identity,
 )
@@ -178,7 +178,7 @@ class FactorialDefinitionTests(unittest.TestCase):
                 build_factorial_specs(document)
 
     def test_actual_adapter_normalization_is_idempotent_for_all_261_and_preserves_metadata(self):
-        from strategy_factorial_signals import normalize_factorial_spec
+        from core.research.strategies.strategy_factorial_signals import normalize_factorial_spec
 
         document = copy.deepcopy(self.document)
         document["strategies"][0]["source_annotations"] = {"review": "preserve this evidence"}

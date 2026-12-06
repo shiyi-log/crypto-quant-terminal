@@ -2,12 +2,12 @@
 
 import unittest
 
-from strategy_fee_schedule import (
+from core.research.strategies.strategy_fee_schedule import (
     DEMO_FEE_MODEL_VERSION, MAKER_FEE_PER_SIDE, TAKER_FEE_PER_SIDE,
 )
-from strategy_lab_service import load_cost_adjusted_specs, load_specs, normalize_account_spec
-from strategy_simulation import execution_identity
-from strategy_signals import BTC, ETH, evaluate
+from core.research.strategy_lab_service import load_cost_adjusted_specs, load_specs, normalize_account_spec
+from core.research.strategies.strategy_simulation import execution_identity
+from core.research.strategies.strategy_signals import BTC, ETH, evaluate
 
 
 class CostAdjustedPopulationTests(unittest.TestCase):

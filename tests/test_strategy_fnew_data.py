@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from strategy_fnew_data import PAIR_MAP, fnew_data_status, load_fnew_candles
+from core.research.strategies.strategy_fnew_data import PAIR_MAP, fnew_data_status, load_fnew_candles
 
 HOUR = 3_600_000
 PERP = "BTC/USDT:USDT"
@@ -191,8 +191,8 @@ class FnewDataTests(unittest.TestCase):
         self.assertTrue(fnew_data_status(spec, result, as_of_ms=4 * 900_000)["ready"])
 
     def test_short_current_spot_tail_does_not_disable_existing_perpetual_atr_stop(self):
-        from strategy_fnew import load_fnew_specs
-        from strategy_fnew_signals import evaluate_fnew
+        from core.research.strategies.strategy_fnew import load_fnew_specs
+        from core.research.strategies.strategy_fnew_signals import evaluate_fnew
         spec = next(item for item in load_fnew_specs()
                     if item["canonical_strategy_id"] == "s33_basis_momentum_1h"
                     and item["max_loss_per_trade_usdt"] == 50

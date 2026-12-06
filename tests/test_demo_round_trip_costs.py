@@ -116,8 +116,8 @@ def evidence():
 
 @pytest.fixture
 def module():
-    assert importlib.util.find_spec("demo_round_trip_costs"), "actual roundtrip cost module missing"
-    return importlib.import_module("demo_round_trip_costs")
+    assert importlib.util.find_spec("core.demo.policy.demo_round_trip_costs"), "actual roundtrip cost module missing"
+    return importlib.import_module("core.demo.policy.demo_round_trip_costs")
 
 
 def result(module, data=None, previous=None):

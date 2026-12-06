@@ -89,15 +89,12 @@ pnpm dev
 │
 ◆  Select the app you need to run [dev]:
 │  ● @vben/web-antd
-│  ○ @vben/web-antdv-next
-│  ○ @vben/web-ele
-│  ○ @vben/web-naive
 │  ○ @vben/docs
-│  ● @vben/playground
+│  ○ @vben/playground
 └
 ```
 
-现在，你可以在浏览器访问 `http://localhost:5555` 查看项目。
+选择 `@vben/web-antd` 后，按终端提示打开开发地址，默认是 `http://localhost:5666`。
 
 #### 运行指定项目
 
@@ -105,8 +102,6 @@ pnpm dev
 
 ```bash
 pnpm run dev:antd
-pnpm run dev:ele
-pnpm run dev:naive
 pnpm run dev:docs
 pnpm run dev:play
 ```

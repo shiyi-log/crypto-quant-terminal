@@ -22,9 +22,9 @@
 
 ## apps/web-antd 能否独立运行
 
-**目前不支持。** 各个应用（`apps/web-antd`、`apps/web-ele`、`apps/web-naive`、`apps/web-tdesign`、`apps/web-antdv-next`）都必须保留在大仓目录内运行。
+**目前不支持。** `apps/web-antd` 必须保留在大仓目录内运行。
 
-原因是这些应用并非自包含的独立项目，它们依赖大量位于 `packages/` 与 `internal/` 下的 workspace 包。以 `apps/web-antd` 为例，它的 `dependencies` 里有 20 个依赖，其中 14 个是 workspace 包：
+这个应用依赖 `packages/` 与 `internal/` 下的 workspace 包。以 `apps/web-antd` 为例，它的 `dependencies` 里有 20 个依赖，其中 14 个是 workspace 包：
 
 ```bash
 @vben/access  @vben/common-ui  @vben/constants  @vben/hooks
@@ -42,12 +42,6 @@
 ```bash
 # 启动 antd 版本
 pnpm dev:antd
-
-# 启动其他版本
-pnpm dev:ele
-pnpm dev:naive
-pnpm dev:tdesign
-pnpm dev:antdv-next
 ```
 
 ::: tip 关于 dev:antd

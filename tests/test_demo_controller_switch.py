@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from demo_runner_controller import DemoHandoffError, DemoRunnerController, STATE_KEY
+from core.demo.runtime.demo_runner_controller import DemoHandoffError, DemoRunnerController, STATE_KEY
 
 
 class Documents:
@@ -120,7 +120,7 @@ class SwitchTests(unittest.TestCase):
             self.created.append(service)
             return service
 
-        patcher = patch("demo_runner_controller.DemoExecutionService", side_effect=service_factory)
+        patcher = patch("core.demo.runtime.demo_runner_controller.DemoExecutionService", side_effect=service_factory)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.controller = self.make_controller()
@@ -464,7 +464,7 @@ class SwitchTests(unittest.TestCase):
 class RiskGateTests(unittest.TestCase):
     @staticmethod
     def _binding(strategy_id="frozen", account_scope="acct-1"):
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         return research_ledger.build_risk_gate_target_binding(account_scope, [{
             "strategy_id": strategy_id, "rule_hash": "a" * 64,
             "execution_hash": "b" * 64,
@@ -472,7 +472,7 @@ class RiskGateTests(unittest.TestCase):
 
     @classmethod
     def _gate(cls, strategy_id="frozen", account_scope="acct-1", **fields):
-        import research_ledger
+        import core.research.research_ledger as research_ledger
         binding = cls._binding(strategy_id, account_scope)
         return {"research_id": "r1", "event_id": "e1", "risk_segment_status": "closed",
                 "preflight_status": "pass", "boundary_hash": "b1", "inputs_hash": "i1",
@@ -523,8 +523,8 @@ class RiskGateTests(unittest.TestCase):
         service = Service(adapter, ledger, Mock(), SimpleNamespace(
             strategy_id="frozen", virtual_account_key="demo_default", max_notional_usdt="1000"))
         with tempfile.TemporaryDirectory() as temp, patch(
-                "demo_runner_controller.DemoExecutionService", return_value=service), patch(
-                "research_ledger.require_closed_risk_gate", return_value=gate) as require_gate:
+                "core.demo.runtime.demo_runner_controller.DemoExecutionService", return_value=service), patch(
+                "core.research.research_ledger.require_closed_risk_gate", return_value=gate) as require_gate:
             controller = DemoRunnerController(
                 data, ledger, credentials, adapter_factory, paper_source=paper,
                 lock_path=Path(temp) / "demo.lock", risk_account_scope="acct-1",
@@ -544,7 +544,7 @@ class RiskGateTests(unittest.TestCase):
         ledger = Ledger("demo_default", binding={"strategy_id": "frozen"})
         data.put_document(STATE_KEY, {"selectedAccountId": "frozen", "virtualAccountKey": "demo_default"})
         with tempfile.TemporaryDirectory() as temp, patch(
-                "research_ledger.require_closed_risk_gate") as require_gate:
+                "core.research.research_ledger.require_closed_risk_gate") as require_gate:
             controller = DemoRunnerController(
                 data, ledger, Mock(), Mock(), paper_source=Mock(),
                 lock_path=Path(temp) / "demo.lock",
@@ -560,7 +560,7 @@ class RiskGateTests(unittest.TestCase):
         credentials = Mock(return_value=SimpleNamespace(api_key="key", secret="secret"))
         adapter_factory = Mock()
         with tempfile.TemporaryDirectory() as temp, patch(
-                "research_ledger.require_closed_risk_gate", return_value={
+                "core.research.research_ledger.require_closed_risk_gate", return_value={
                     "research_id": "r1", "event_id": "e1", "boundary_hash": "b1", "inputs_hash": "i1"}):
             controller = DemoRunnerController(
                 data, ledger, credentials, adapter_factory,
@@ -578,7 +578,7 @@ class RiskGateTests(unittest.TestCase):
         credentials = Mock(return_value=SimpleNamespace(api_key="key", secret="secret"))
         adapter_factory = Mock()
         with tempfile.TemporaryDirectory() as temp, patch(
-                "research_ledger.require_closed_risk_gate", side_effect=RuntimeError("open")):
+                "core.research.research_ledger.require_closed_risk_gate", side_effect=RuntimeError("open")):
             controller = DemoRunnerController(
                 data, ledger, credentials, adapter_factory,
                 paper_source=self._paper(), lock_path=Path(temp) / "demo.lock",
@@ -596,7 +596,7 @@ class RiskGateTests(unittest.TestCase):
         ledger = Ledger("demo_default")
         gate = self._gate()
         with tempfile.TemporaryDirectory() as temp, patch(
-                "research_ledger.require_closed_risk_gate", return_value=gate):
+                "core.research.research_ledger.require_closed_risk_gate", return_value=gate):
             controller = DemoRunnerController(
                 data, ledger, Mock(), Mock(), paper_source=self._paper(),
                 lock_path=Path(temp) / "demo.lock", risk_gate_required=True,
@@ -617,7 +617,7 @@ class RiskGateTests(unittest.TestCase):
         first = self._gate()
         second = {**first, "event_id": "e2"}
         with tempfile.TemporaryDirectory() as temp, patch(
-                "research_ledger.require_closed_risk_gate", side_effect=[first, second]):
+                "core.research.research_ledger.require_closed_risk_gate", side_effect=[first, second]):
             controller = DemoRunnerController(
                 data, ledger, Mock(), Mock(), paper_source=self._paper(),
                 lock_path=Path(temp) / "demo.lock", risk_gate_required=True,
@@ -633,7 +633,7 @@ class RiskGateTests(unittest.TestCase):
         ledger = Ledger("demo_default")
         gate = self._gate()
         with tempfile.TemporaryDirectory() as temp, patch(
-                "research_ledger.require_closed_risk_gate",
+                "core.research.research_ledger.require_closed_risk_gate",
                 side_effect=[gate, RuntimeError("temporary read failure"), gate]):
             controller = DemoRunnerController(
                 data, ledger, Mock(), Mock(), paper_source=self._paper(),

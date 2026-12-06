@@ -1,9 +1,9 @@
 """检查 v1 基础账户是否仍在实验室的加载清单里。只读。"""
 import sys
 sys.path.insert(0, '.')
-from strategy_lab_service import (load_specs, load_cost_adjusted_specs, load_2x2_specs,
+from core.research.strategy_lab_service import (load_specs, load_cost_adjusted_specs, load_2x2_specs,
                                   normalize_account_spec)
-from strategy_factorial import load_factorial_specs
+from core.research.strategies.strategy_factorial import load_factorial_specs
 
 V1 = ['s02_dual_thrust', 's07_surge_continuation', 's01_orb_breakout', 's04_btc_eth_pairs',
       's03_tsmom_vol_target', 's08_wick_rejection', 's10_lead_lag_btc_eth',

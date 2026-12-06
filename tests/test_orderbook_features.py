@@ -8,9 +8,9 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from orderbook_features import (HOUR_MS, compute_hour_features,
+from core.market.features.orderbook_features import (HOUR_MS, compute_hour_features,
                                load_published_feature, snapshot_features)
-from orderbook_feature_service import (FeatureInstanceLock, OrderbookFeatureService,
+from core.market.features.orderbook_feature_service import (FeatureInstanceLock, OrderbookFeatureService,
                                       fetch_hour_rows, publish_feature)
 
 PAIR = "BTC/USDT:USDT"
@@ -366,12 +366,12 @@ class FeatureServiceTests(unittest.TestCase):
 class FeaturePublicationDatabaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from runtime_config import load_environment
+        from core.runtime.runtime_config import load_environment
         load_environment()
         test_dsn = os.getenv("QUANT_TEST_DATABASE_URL")
         if not test_dsn or test_dsn == os.getenv("QUANT_DATABASE_URL"):
             raise unittest.SkipTest("an isolated QUANT_TEST_DATABASE_URL is required")
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
         from psycopg.conninfo import conninfo_to_dict
         test_config = conninfo_to_dict(test_dsn)
         production = conninfo_to_dict(os.getenv("QUANT_DATABASE_URL", ""))

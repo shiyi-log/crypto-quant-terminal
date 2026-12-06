@@ -5,16 +5,16 @@ from unittest.mock import patch
 
 import pytest
 
-import manage
+import core.runtime.manage as manage
 
 
 def test_manual_stop_is_persistent_and_supervisor_does_not_resume_it(tmp_path):
     # Break caught: supervisor starts a service after an explicit operator stop.
     spec = manage.services(tmp_path)["auth"]
-    with patch("manage.stop_service", return_value=True):
+    with patch("core.runtime.manage.stop_service", return_value=True):
         assert manage.run_lifecycle("stop", [spec], tmp_path) == 0
-    with patch("manage.start_service", side_effect=AssertionError("paused service restarted")), \
-            patch("manage.find_processes", return_value=[]):
+    with patch("core.runtime.manage.start_service", side_effect=AssertionError("paused service restarted")), \
+            patch("core.runtime.manage.find_processes", return_value=[]):
         record = manage.supervise_once([spec], tmp_path)[0]
     assert record["desired_state"] == "stopped"
     assert record["running"] is False
@@ -24,10 +24,10 @@ def test_manual_stop_is_persistent_and_supervisor_does_not_resume_it(tmp_path):
 def test_failed_stop_still_prevents_supervisor_from_starting_replacement(tmp_path):
     # Break caught: a timed-out stop accidentally clears the operator's intent.
     spec = manage.services(tmp_path)["sync"]
-    with patch("manage.stop_service", return_value=False):
+    with patch("core.runtime.manage.stop_service", return_value=False):
         assert manage.run_lifecycle("stop", [spec], tmp_path) == 1
-    with patch("manage.find_processes", return_value=[]), \
-            patch("manage.start_service", side_effect=AssertionError("replacement started")):
+    with patch("core.runtime.manage.find_processes", return_value=[]), \
+            patch("core.runtime.manage.start_service", side_effect=AssertionError("replacement started")):
         record = manage.supervise_once([spec], tmp_path)[0]
     assert record["desired_state"] == "stopped"
 
@@ -38,14 +38,14 @@ def test_explicit_start_resumes_paused_service_without_modifying_gates(tmp_path)
     gates = tmp_path / "auth/gates.json"
     gates.parent.mkdir()
     gates.write_text('{"fixture":"unchanged"}')
-    with patch("manage.stop_service", return_value=True), \
-            patch("manage.start_service", return_value=True), \
-            patch("manage.ensure_local_postgres"), \
-            patch("service_supervision.check_service_schema", return_value=True):
+    with patch("core.runtime.manage.stop_service", return_value=True), \
+            patch("core.runtime.manage.start_service", return_value=True), \
+            patch("core.runtime.manage.ensure_local_postgres"), \
+            patch("core.runtime.service_supervision.check_service_schema", return_value=True):
         assert manage.run_lifecycle("stop", [spec], tmp_path) == 0
         assert manage.run_lifecycle("start", [spec], tmp_path) == 0
-    with patch("manage.find_processes", return_value=[87]), \
-            patch("manage.health", return_value="HTTP 200"):
+    with patch("core.runtime.manage.find_processes", return_value=[87]), \
+            patch("core.runtime.manage.health", return_value="HTTP 200"):
         record = manage.service_snapshot(tmp_path, [spec])[0]
     assert record["desired_state"] == "running"
     assert record["pids"] == [87]
@@ -58,8 +58,8 @@ def test_corrupt_desired_state_fails_closed_and_reports_error(tmp_path):
     state.parent.mkdir(parents=True)
     state.write_text('{broken')
     spec = manage.services(tmp_path)["sync"]
-    with patch("manage.start_service", side_effect=AssertionError("corrupt state restarted")), \
-            patch("manage.find_processes", return_value=[]):
+    with patch("core.runtime.manage.start_service", side_effect=AssertionError("corrupt state restarted")), \
+            patch("core.runtime.manage.find_processes", return_value=[]):
         record = manage.supervise_once([spec], tmp_path)[0]
     assert record["desired_state"] == "unknown"
     assert record["health_reason"] == "service_control_invalid"
@@ -74,9 +74,9 @@ def test_supervision_continues_after_one_service_start_fails(tmp_path):
         if spec.name == "sync":
             raise RuntimeError("private error text")
         return True
-    with patch("manage.start_service", side_effect=start), \
-            patch("manage.find_processes", return_value=[]), \
-            patch("service_supervision.check_service_schema", return_value=True):
+    with patch("core.runtime.manage.start_service", side_effect=start), \
+            patch("core.runtime.manage.find_processes", return_value=[]), \
+            patch("core.runtime.service_supervision.check_service_schema", return_value=True):
         records = manage.supervise_once(selected, tmp_path)
     assert [row["key"] for row in records] == ["sync", "auth"]
     assert records[0]["last_error"] == "service_start_failed"

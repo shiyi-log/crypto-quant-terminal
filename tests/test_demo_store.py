@@ -11,11 +11,11 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
-from data_store import DataStore
-from demo_schema import apply_migrations
-from demo_store import (DemoStore, binance_fill, binance_order,
+from core.storage.data_store import DataStore
+from core.demo.storage.demo_schema import apply_migrations
+from core.demo.storage.demo_store import (DemoStore, binance_fill, binance_order,
                         scrub_exchange_raw, scrub_payload)
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 
@@ -70,9 +70,9 @@ class DemoStoreUnitTests(unittest.TestCase):
                     self.applied.append({"migration_id": params[0], "checksum": params[1]})
                 return Cursor()
 
-        migration_dir = Path(__file__).resolve().parents[1] / "database" / "demo_migrations"
+        migration_dir = Path(__file__).resolve().parents[1] / "core/demo/storage/sql/migrations"
         connection = Connection()
-        applied = apply_migrations(connection, migration_dir=migration_dir)
+        applied = apply_migrations(connection)
         self.assertEqual(applied, sorted(path.stem for path in migration_dir.glob("*.sql")))
         self.assertEqual(applied[:3], ["0001_demo_risk_events", "0002_risk_event_integrity",
                                       "0003_native_conditional_orders"])
@@ -650,7 +650,7 @@ class DemoStoreIntegrationTests(unittest.TestCase):
         self.assertIsNone(metrics["median_latency_ms"])
 
     def test_adapter_native_order_and_fill_contract_roundtrips(self):
-        from binance_demo_adapter import normalize_fill, normalize_order
+        from core.demo.exchange.binance.binance_demo_adapter import normalize_fill, normalize_order
         self.reserve()
         order_raw = observation("PARTIALLY_FILLED", "1")["raw"]
         order = self.demo.record_order_observation("client_1", normalize_order(order_raw, "BTC/USDT:USDT"))

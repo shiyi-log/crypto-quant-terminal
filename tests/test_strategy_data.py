@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock
 
-from strategy_data import (
+from core.research.strategies.strategy_data import (
     BREADTH_PAIRS,
     closed_candles,
     load_spec_candles,
@@ -11,8 +11,8 @@ from strategy_data import (
     strategy_pairs,
     timeframe_milliseconds,
 )
-from strategy_lab_service import StrategyLabService
-from strategy_signals import _history
+from core.research.strategy_lab_service import StrategyLabService
+from core.research.strategies.strategy_signals import _history
 
 
 def candle(timestamp, close=100.0, *, closed=True, extras=None):

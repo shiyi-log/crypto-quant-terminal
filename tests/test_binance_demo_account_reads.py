@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from binance_demo_adapter import (
+from core.demo.exchange.binance.binance_demo_adapter import (
     BinanceDemoAdapter, DemoSafetyError, _build_client, _request_allowed,
 )
 from tests.test_binance_demo_adapter import FakeClient

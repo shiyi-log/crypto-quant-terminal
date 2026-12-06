@@ -8,9 +8,9 @@ import uuid
 
 import pytest
 
-from data_store import DataStore
-import database_migrations
-import manage
+from core.storage.data_store import DataStore
+import core.storage.database_migrations as database_migrations
+import core.runtime.manage as manage
 
 
 class Connection:
@@ -70,7 +70,7 @@ def test_initialize_checks_schema_without_ddl_advisory_lock_or_legacy_import():
         return {'status': 'compatible'}
 
     with patch('psycopg_pool.ConnectionPool', side_effect=pool_factory), \
-            patch('database_migrations.check_schema', side_effect=readonly_check) as check, \
+            patch('core.storage.database_migrations.check_schema', side_effect=readonly_check) as check, \
             patch.object(store, '_migrate_orderflow_surges',
                          side_effect=AssertionError('implicit business import')):
         assert store.initialize() is store
@@ -95,7 +95,7 @@ def test_failed_initialize_closes_pool_and_hides_backend_details(error):
     store = DataStore(dsn='postgresql://user:do-not-leak@host/private')
     pool = Pool(configure=lambda conn: None)
     with patch('psycopg_pool.ConnectionPool', return_value=pool), \
-            patch('database_migrations.check_schema', side_effect=error):
+            patch('core.storage.database_migrations.check_schema', side_effect=error):
         with pytest.raises(RuntimeError) as result:
             store.initialize()
     assert pool.closed
@@ -138,8 +138,8 @@ def test_direct_operations_do_not_return_receipt_when_commit_fails(operation):
 
     with patch('psycopg.connect', return_value=conn), \
             patch.object(conn, 'transaction', side_effect=failed_commit), \
-            patch('database_migrations.check_schema', return_value={'status': 'compatible'}), \
-            patch('database_migrations.migrate_schema', return_value={'status': 'migrated'}):
+            patch('core.storage.database_migrations.check_schema', return_value={'status': 'compatible'}), \
+            patch('core.storage.database_migrations.migrate_schema', return_value={'status': 'migrated'}):
         with pytest.raises(RuntimeError) as result:
             getattr(store, operation + '_schema')()
     assert 'do-not-leak' not in str(result.value)
@@ -161,7 +161,7 @@ def test_explicit_migrate_uses_direct_transaction_and_supplies_legacy_import():
         return {'status': 'migrated', 'adopted': True, 'applied': ['0001_global_baseline']}
 
     with patch('psycopg.connect', return_value=conn) as connect, \
-            patch('database_migrations.migrate_schema', side_effect=migrate), \
+            patch('core.storage.database_migrations.migrate_schema', side_effect=migrate), \
             patch.object(store, 'initialize', side_effect=AssertionError('bootstrap recursion')):
         result = store.migrate_schema(adopt=True, backup_evidence=evidence)
     assert result['adopted'] is True
@@ -174,8 +174,8 @@ def test_explicit_check_is_readonly_direct_connection_and_never_bootstraps():
     conn = Connection()
     with patch('psycopg.connect', return_value=conn), \
             patch.object(store, 'initialize', side_effect=AssertionError('implicit pool')), \
-            patch('database_migrations.migrate_schema', side_effect=AssertionError('implicit migration')), \
-            patch('database_migrations.check_schema', return_value={'status': 'compatible'}) as check:
+            patch('core.storage.database_migrations.migrate_schema', side_effect=AssertionError('implicit migration')), \
+            patch('core.storage.database_migrations.check_schema', return_value={'status': 'compatible'}) as check:
         assert store.check_schema() == {'status': 'compatible'}
     check.assert_called_once_with(conn, schema='test schema')
     assert conn.statements[0] == 'SET TRANSACTION READ ONLY'
@@ -197,10 +197,10 @@ def test_direct_database_operations_sanitize_connection_errors(operation):
 def test_manage_explicit_commands_never_change_service_lifecycle(operation, method, capsys):
     store = MagicMock()
     getattr(store, method).return_value = {'status': 'compatible' if operation == 'check' else 'migrated'}
-    with patch('manage.load_environment'), patch('data_store.DataStore', return_value=store), \
-            patch('manage.postgres_start', side_effect=AssertionError('database start')), \
-            patch('manage.postgres_initialize', side_effect=AssertionError('database init')), \
-            patch('manage.run_lifecycle', side_effect=AssertionError('application restart')):
+    with patch('core.runtime.manage.load_environment'), patch('core.storage.data_store.DataStore', return_value=store), \
+            patch('core.runtime.manage.postgres_start', side_effect=AssertionError('database start')), \
+            patch('core.runtime.manage.postgres_initialize', side_effect=AssertionError('database init')), \
+            patch('core.runtime.manage.run_lifecycle', side_effect=AssertionError('application restart')):
         assert manage.main(['db', operation]) == 0
     assert json.loads(capsys.readouterr().out)['status'] in {'compatible', 'migrated'}
     if operation == 'migrate':
@@ -222,8 +222,8 @@ def test_adopt_rejects_missing_unverified_or_incomplete_receipt_before_database(
         receipt = tmp_path / 'receipt.json'
         receipt.write_text(json.dumps(document))
         args += ['--backup-receipt', str(receipt)]
-    with patch('manage.load_environment'), \
-            patch('data_store.DataStore', side_effect=AssertionError('unverified database adoption')):
+    with patch('core.runtime.manage.load_environment'), \
+            patch('core.storage.data_store.DataStore', side_effect=AssertionError('unverified database adoption')):
         assert manage.main(args) == 1
 
 
@@ -233,7 +233,7 @@ def test_adopt_reads_local_verified_receipt_and_normalizes_audit_evidence(tmp_pa
         'archive_sha256': 'a' * 64, 'business_validation': 'passed', 'unrelated': 'not forwarded'}))
     store = MagicMock()
     store.migrate_schema.return_value = {'status': 'migrated', 'adopted': True}
-    with patch('manage.load_environment'), patch('data_store.DataStore', return_value=store):
+    with patch('core.runtime.manage.load_environment'), patch('core.storage.data_store.DataStore', return_value=store):
         assert manage.main(['db', 'migrate', '--adopt', '--backup-receipt', str(receipt)]) == 0
     store.migrate_schema.assert_called_once_with(adopt=True, backup_evidence={
         'reference': 'drill/verified-20261116', 'archive_sha256': 'a' * 64,
@@ -244,8 +244,8 @@ def test_adopt_reads_local_verified_receipt_and_normalizes_audit_evidence(tmp_pa
 def test_adopt_rejects_malformed_or_oversized_receipt_without_file_contents_in_error(tmp_path, content, capsys):
     receipt = tmp_path / 'receipt.json'
     receipt.write_text(content)
-    with patch('manage.load_environment'), \
-            patch('data_store.DataStore', side_effect=AssertionError('invalid receipt')):
+    with patch('core.runtime.manage.load_environment'), \
+            patch('core.storage.data_store.DataStore', side_effect=AssertionError('invalid receipt')):
         assert manage.main(['db', 'migrate', '--adopt', '--backup-receipt', str(receipt)]) == 1
     assert content not in capsys.readouterr().err
 
@@ -255,15 +255,15 @@ def test_adopt_rejects_malformed_or_oversized_receipt_without_file_contents_in_e
     ['db', 'migrate', '--backup-receipt', 'untrusted.json'],
 ])
 def test_adoption_flags_cannot_be_silently_ignored_on_other_commands(args):
-    with patch('manage.load_environment'), \
-            patch('data_store.DataStore', side_effect=AssertionError('invalid operation')), \
-            patch('manage.postgres_initialize', side_effect=AssertionError('invalid operation')):
+    with patch('core.runtime.manage.load_environment'), \
+            patch('core.storage.data_store.DataStore', side_effect=AssertionError('invalid operation')), \
+            patch('core.runtime.manage.postgres_initialize', side_effect=AssertionError('invalid operation')):
         assert manage.main(args) == 1
 
 
 def test_database_init_remains_cluster_only():
-    with patch('manage.load_environment'), patch('manage.postgres_initialize', return_value=0) as init, \
-            patch('data_store.DataStore', side_effect=AssertionError('implicit schema migration')):
+    with patch('core.runtime.manage.load_environment'), patch('core.runtime.manage.postgres_initialize', return_value=0) as init, \
+            patch('core.storage.data_store.DataStore', side_effect=AssertionError('implicit schema migration')):
         assert manage.main(['db', 'init']) == 0
     init.assert_called_once_with()
 
@@ -271,12 +271,12 @@ def test_database_init_remains_cluster_only():
 def test_database_status_missing_schema_fails_without_installing_anything(capsys):
     store = DataStore(dsn='postgresql://invalid/offline')
     pool = Pool(configure=lambda conn: None)
-    with patch('manage.load_environment'), patch('manage.uses_local_postgres', return_value=False), \
-            patch('data_store.DataStore', return_value=store), \
+    with patch('core.runtime.manage.load_environment'), patch('core.runtime.manage.uses_local_postgres', return_value=False), \
+            patch('core.storage.data_store.DataStore', return_value=store), \
             patch('psycopg_pool.ConnectionPool', return_value=pool), \
-            patch('database_migrations.check_schema', side_effect=database_migrations.MigrationError(
+            patch('core.storage.database_migrations.check_schema', side_effect=database_migrations.MigrationError(
                 'global migrations missing; explicit migrate required')), \
-            patch('database_migrations.migrate_schema', side_effect=AssertionError('status migrated')):
+            patch('core.storage.database_migrations.migrate_schema', side_effect=AssertionError('status migrated')):
         assert manage.main(['db', 'status']) == 1
     assert pool.closed and store._pool is None
     assert all(text.startswith(('SET ', 'SELECT ')) for text in pool.conn.statements)
@@ -288,7 +288,7 @@ def isolated_postgres_store():
     import psycopg
     from psycopg import sql
     from psycopg.conninfo import conninfo_to_dict
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
 
     load_environment()
     dsn = os.getenv('QUANT_TEST_DATABASE_URL')

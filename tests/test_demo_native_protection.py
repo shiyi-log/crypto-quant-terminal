@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from binance_demo_adapter import DemoSubmissionUnknown, stable_client_order_id
-from demo_conditional_store import DemoConditionalStore
+from core.demo.exchange.binance.binance_demo_adapter import DemoSubmissionUnknown, stable_client_order_id
+from core.demo.storage.demo_conditional_store import DemoConditionalStore
 
 BTC = 'BTC/USDT:USDT'
 PARENT = stable_client_order_id('coordinator-test', 'entry-1', BTC, 'buy')
@@ -58,7 +58,7 @@ class MemoryLedger(DemoConditionalStore):
         return copy.deepcopy(self._replay(self.intents[client], self.journal[client]))
 
     def _event(self, client, kind, payload, stamp):
-        from demo_store import _digest
+        from core.demo.storage.demo_store import _digest
         event = {'event_type': kind, 'payload': copy.deepcopy(payload), 'observed_ms': stamp}
         event['payload_hash'] = _digest({'client_algo_id': client, 'event_type': kind,
                                         'observed_ms': stamp, 'payload': payload})
@@ -66,7 +66,7 @@ class MemoryLedger(DemoConditionalStore):
         return self._row(client)
 
     def reserve_conditional(self, value):
-        from demo_store import _digest
+        from core.demo.storage.demo_store import _digest
         fixed = self._intent(value)
         client = fixed['client_algo_id']
         if client in self.intents:
@@ -174,8 +174,8 @@ def setup():
 
 
 def coordinator(setup):
-    assert importlib.util.find_spec('demo_native_protection'), 'native protection coordinator missing'
-    module = importlib.import_module('demo_native_protection')
+    assert importlib.util.find_spec('core.demo.runtime.demo_native_protection'), 'native protection coordinator missing'
+    module = importlib.import_module('core.demo.runtime.demo_native_protection')
     trace, ledger, exchange = setup
     return module.NativeProtectionCoordinator(
         ledger, exchange, account_id='account-1', account_lock=RLock(),
@@ -531,7 +531,7 @@ def test_regressing_get_is_not_fresh_coverage(setup):
 
 
 def test_io_completion_time_advances_and_does_not_use_stale_entry_snapshot(setup):
-    from demo_native_protection import NativeProtectionCoordinator
+    from core.demo.runtime.demo_native_protection import NativeProtectionCoordinator
     trace, ledger, exchange = setup
     clock = [0]
     original = exchange.fetch_conditional_order
@@ -552,7 +552,7 @@ def test_io_completion_time_advances_and_does_not_use_stale_entry_snapshot(setup
 
 
 def test_slow_unknown_submit_requests_fallback_with_mandatory_position_refresh(setup):
-    from demo_native_protection import NativeProtectionCoordinator
+    from core.demo.runtime.demo_native_protection import NativeProtectionCoordinator
     trace, ledger, exchange = setup
     clock = [0]
     captured = []
@@ -610,7 +610,7 @@ def test_later_partial_fill_has_distinct_fallback_key_but_restart_reuses_it(setu
 
 
 def test_market_which_expires_during_gets_cannot_move_stop(setup):
-    from demo_native_protection import NativeProtectionCoordinator
+    from core.demo.runtime.demo_native_protection import NativeProtectionCoordinator
     coordinator(setup).protect(plan(), position(), now_ms=1100)
     trace, ledger, exchange = setup
     trace.clear()

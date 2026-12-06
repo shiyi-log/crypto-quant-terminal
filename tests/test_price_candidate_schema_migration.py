@@ -3,8 +3,8 @@ import os
 import unittest
 import uuid
 
-from data_store import DataStore
-from runtime_config import load_environment
+from core.storage.data_store import DataStore
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 

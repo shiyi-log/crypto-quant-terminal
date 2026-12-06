@@ -5,19 +5,20 @@ import json
 import unittest
 from pathlib import Path
 
-from strategy_2x2_experiment import (build_2x2_candidates,
+from core.research.strategies.strategy_2x2_experiment import (build_2x2_candidates,
                                      materialize_2x2_execution_spec,
                                      risk_capped_margin, risk_capped_notional)
-from strategy_signals import LEGACY_LEVERAGE_CONVENTION, leverage_convention_for
-from strategy_simulation import (LEGACY_BUDGET_RULE, RISK_CAP_BUDGET_RULE,
+from core.research.strategies.strategy_signals import LEGACY_LEVERAGE_CONVENTION, leverage_convention_for
+from core.research.strategies import strategy_simulation
+from core.research.strategies.strategy_simulation import (LEGACY_BUDGET_RULE, RISK_CAP_BUDGET_RULE,
                                   execution_identity)
-from strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
+from core.research.strategies.strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
 
 
 class Strategy2x2FactoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = Path(__file__).resolve().parents[1] / "research_multi_strategy" / "strategy_specs.json"
+        path = Path(__file__).resolve().parents[1] / "core/research/resources/strategy_specs.json"
         cls.document = json.loads(path.read_text(encoding="utf-8"))
         cls.source = cls.document["strategies"]
 
@@ -70,7 +71,7 @@ class Strategy2x2FactoryTests(unittest.TestCase):
     def test_validation_rejects_changed_signal_parameters(self):
         candidates = build_2x2_candidates(self.source)
         candidates[1]["params"]["N"] = 999
-        from strategy_2x2_experiment import validate_2x2_candidates
+        from core.research.strategies.strategy_2x2_experiment import validate_2x2_candidates
 
         with self.assertRaisesRegex(ValueError, "invariant params"):
             validate_2x2_candidates(candidates)
@@ -133,7 +134,7 @@ class Strategy2x2FactoryTests(unittest.TestCase):
                                  legacy_identity["execution_hash"])
                 self.assertEqual(
                     corrected_identity["execution_hash"],
-                    __import__("strategy_simulation")._hash(
+                    strategy_simulation._hash(
                         {**corrected_identity["execution"], "budget_rule": LEGACY_BUDGET_RULE}))
 
     def test_materializer_does_not_mutate_candidate(self):

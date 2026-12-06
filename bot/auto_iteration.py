@@ -36,7 +36,7 @@ for import_root in (PROJECT_ROOT, BASE):
         sys.path.insert(0, str(import_root))
 
 import model_registry as registry  # noqa: E402
-from gate_registry import GateRegistry  # noqa: E402
+from core.runtime.gate_registry import GateRegistry  # noqa: E402
 from bot.iteration_evidence import (  # noqa: E402
     GATE as GATE, append_history as _append_history, build_gate, finish_evaluation, research_verdict,
     resume_registration, safe_run_id, write_status as _write_status,

@@ -2,9 +2,9 @@
 """Capture actual maker/taker fees on BTC/ETH/TRX in Binance Demo only.
 
 Before execution, pause the default Demo runner, confirm its account is flat,
-and stop auth_service.py: ``uv run python manage.py stop auth``. This command
+and stop auth_service.py: ``uv run python run.py stop auth``. This command
 holds the same account-level flock; it never stops or restarts any service.
-Restore auth with ``uv run python manage.py start auth`` after all orders and
+Restore auth with ``uv run python run.py start auth`` after all orders and
 positions are reconciled. Its strategy entry gate remains paused.
 
 Credentials are loaded only through the encrypted provider. An interrupted
@@ -28,12 +28,12 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from binance_demo_adapter import ALLOWED_PAIRS, BinanceDemoAdapter, DEMO_HOST  # noqa: E402
-from data_store import DataStore  # noqa: E402
-from demo_api import create_demo_api  # noqa: E402
-from demo_fee_capture import expected_risk_gate_target_binding, run_fee_capture  # noqa: E402
-from demo_store import DemoStore  # noqa: E402
-from runtime_config import load_environment  # noqa: E402
+from core.demo.exchange.binance.binance_demo_adapter import ALLOWED_PAIRS, BinanceDemoAdapter, DEMO_HOST  # noqa: E402
+from core.storage.data_store import DataStore  # noqa: E402
+from core.demo.demo_api import create_demo_api  # noqa: E402
+from core.demo.experiments.demo_fee_capture import expected_risk_gate_target_binding, run_fee_capture  # noqa: E402
+from core.demo.storage.demo_store import DemoStore  # noqa: E402
+from core.runtime.runtime_config import load_environment  # noqa: E402
 from tools.run_binance_demo_second_level import (  # noqa: E402
     OperatorPreflightError, ledger_preflight,
 )
@@ -147,7 +147,7 @@ def _run_operator(args, data, *, auth_dir, clock_ms=None, api_factory=None,
             raise OperatorPreflightError("risk_gate_not_closed")
         else:
             try:
-                import research_ledger
+                import core.research.research_ledger as research_ledger
                 risk_gate = research_ledger.require_closed_risk_gate(
                     data, research_id, expected_binding=expected_binding)
             except Exception:

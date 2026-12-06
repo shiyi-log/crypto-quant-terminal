@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from statistics import stdev
 
-from strategy_signals import (
+from core.research.strategies.strategy_signals import (
     ALGORITHM_VERSION,
     BAR_MS,
     BTC,
@@ -17,7 +17,7 @@ from strategy_signals import (
     normalize_spec,
     strategy_rule_hash,
 )
-from strategy_fee_schedule import DEMO_FEE_MODEL_VERSION, LEGACY_FEE_MODEL_VERSION
+from core.research.strategies.strategy_fee_schedule import DEMO_FEE_MODEL_VERSION, LEGACY_FEE_MODEL_VERSION
 
 START = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
 
@@ -97,12 +97,12 @@ class StrategyRuleIdentityTests(unittest.TestCase):
         rows = candles(400)
         rows = [dict(row, timestamp=START + index * 900_000)
                 for index, row in enumerate(rows)]
-        from strategy_2x2_experiment import (build_2x2_candidates,
+        from core.research.strategies.strategy_2x2_experiment import (build_2x2_candidates,
                                               materialize_2x2_execution_spec)
         import json
         from pathlib import Path
         source = json.loads((Path(__file__).resolve().parents[1]
-                             / "research_multi_strategy" / "strategy_specs.json")
+                             / "core/research/resources/strategy_specs.json")
                             .read_text(encoding="utf-8"))["strategies"]
         candidates = build_2x2_candidates(source)
         for arm in ("A_L100_close", "B_L30_close", "C_L100_intrabar", "D_L30_intrabar"):

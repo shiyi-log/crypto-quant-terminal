@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from strategy_signals import BTC, ETH, LEGACY_DEFAULTS as DEFAULTS, _single, evaluate, normalize_spec
+from core.research.strategies.strategy_signals import BTC, ETH, LEGACY_DEFAULTS as DEFAULTS, _single, evaluate, normalize_spec
 
 
 DAY = 86_400_000

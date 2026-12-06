@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime
 
-from strategy_signals import LEGACY_DEFAULTS as DEFAULTS, _single
+from core.research.strategies.strategy_signals import LEGACY_DEFAULTS as DEFAULTS, _single
 
 
 def rows(count, *, start="2025-01-06T00:00:00+00:00", step_ms=900_000,

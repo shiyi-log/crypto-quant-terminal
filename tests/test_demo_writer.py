@@ -9,9 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from demo_command_store import DemoCommandStore, FrozenCommandBinding
-from demo_evidence_store import DemoEvidenceStore
-from demo_runner_controller import DemoRunnerController, SHARED_STATE_KEY, STATE_KEY
+from core.demo.storage.demo_command_store import DemoCommandStore, FrozenCommandBinding
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
+from core.demo.runtime.demo_runner_controller import DemoRunnerController, SHARED_STATE_KEY, STATE_KEY
 from tests.test_demo_archive_providers import MemorySQL, Result
 
 SCOPE = {'environment': 'binance_demo', 'account_id': 'writer-account', 'stage_id': 'stage-1000',
@@ -21,7 +21,7 @@ HASHES = dict(zip(('code_hash', 'strategy_hash', 'execution_hash', 'risk_policy_
 
 
 def api():
-    return importlib.import_module('demo_writer')
+    return importlib.import_module('core.demo.runtime.demo_writer')
 
 
 class One(Result):
@@ -268,9 +268,9 @@ def test_preflight_rejects_paper_strategy_identity_mismatch_before_activation():
 
 
 def test_composition_builds_paused_demo_writer_without_io_or_credentials(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
-    module = importlib.import_module('demo_writer_composition')
+    module = importlib.import_module('core.demo.runtime.demo_writer_composition')
     binding = FrozenCommandBinding('binding-1', SCOPE, HASHES, 'demo_default')
     target = api().FrozenWriterTarget(binding, strategy_id='paper-1', rule_hash='1' * 64,
         execution_hash='2' * 64, demo_policy_hash='3' * 64)
@@ -301,9 +301,9 @@ def test_composition_builds_paused_demo_writer_without_io_or_credentials(tmp_pat
 
 
 def test_composition_rejects_missing_frozen_target_before_construction(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
-    module = importlib.import_module('demo_writer_composition')
+    module = importlib.import_module('core.demo.runtime.demo_writer_composition')
     store = DataStore(root=tmp_path, dsn='')
     with pytest.raises(ValueError, match='explicit frozen writer target'):
         module.create_demo_writer_driver(store, None, credential_provider=lambda: None,
@@ -312,9 +312,9 @@ def test_composition_rejects_missing_frozen_target_before_construction(tmp_path)
 
 
 def test_composition_requires_explicit_matching_risk_account_scope(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
-    module = importlib.import_module('demo_writer_composition')
+    module = importlib.import_module('core.demo.runtime.demo_writer_composition')
     binding = FrozenCommandBinding('binding-1', SCOPE, HASHES, 'demo_default')
     target = api().FrozenWriterTarget(binding, strategy_id='paper-1', rule_hash='1' * 64,
         execution_hash='2' * 64, demo_policy_hash='3' * 64)
@@ -328,9 +328,9 @@ def test_composition_requires_explicit_matching_risk_account_scope(tmp_path):
 
 
 def test_composition_only_foreground_refuses_before_database_preflight(tmp_path):
-    from data_store import DataStore
+    from core.storage.data_store import DataStore
 
-    module = importlib.import_module('demo_writer_composition')
+    module = importlib.import_module('core.demo.runtime.demo_writer_composition')
     binding = FrozenCommandBinding('binding-1', SCOPE, HASHES, 'demo_default')
     target = api().FrozenWriterTarget(binding, strategy_id='paper-1', rule_hash='1' * 64,
         execution_hash='2' * 64, demo_policy_hash='3' * 64)

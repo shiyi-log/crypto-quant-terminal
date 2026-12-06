@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market_stream import MarketCollector, StreamConfig, normalize_message
+from core.market.collection.market_stream import MarketCollector, StreamConfig, normalize_message
 from tests.test_market_stream import MemoryStore, trade
 
 

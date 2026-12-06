@@ -4,9 +4,9 @@ import copy
 import json
 import unittest
 
-import strategy_signals as core
-from strategy_factorial import ALLOWED_RESEARCH_PAIRS, BTC
-from strategy_microstructure import (
+import core.research.strategies.strategy_signals as core
+from core.research.strategies.strategy_factorial import ALLOWED_RESEARCH_PAIRS, BTC
+from core.research.strategies.strategy_microstructure import (
     BAR_MS,
     EXPERIMENT_VERSION,
     FEATURE_METHOD_VERSION,
@@ -298,7 +298,7 @@ class MicrostructureSignalTests(unittest.TestCase):
                               if key != "orderbook"}, reference["evidence"])
 
     def test_actual_hourly_feature_computation_contract_is_consumed(self):
-        from orderbook_features import compute_hour_features
+        from core.market.features.orderbook_features import compute_hour_features
         rows = candles()
         stamp, cutoff = rows[-1]["timestamp"], rows[-1]["timestamp"] + BAR_MS
         snapshots = [{"timestamp": t, "last_update_id": str(t),

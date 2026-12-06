@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tools import check_frozen_strategy_identities as gate
-from strategy_lab_service import normalize_account_spec
-from strategy_simulation import execution_identity
+from core.research.strategy_lab_service import normalize_account_spec
+from core.research.strategies.strategy_simulation import execution_identity
 from tests.test_strategy_frozen_resume import FROZEN_S07, stored_account
 
 
@@ -89,7 +89,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
                "execution_hash": execution_identity(fixture)["execution_hash"]}
         request = {**fixture, **normalized}
         self.assertTrue(gate.audit_frozen_rows([request], [row])["ok"])
-        from strategy_factorial_signals import core
+        from core.research.strategies.strategy_factorial_signals import core
         original = core.normalize_spec
         def changed_inner(spec):
             return {**original(spec), "rule_hash": "a-new-incompatible-canonical-hash"}
@@ -110,7 +110,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
             if spec["strategy_id"].startswith("s14_"):
                 identity["execution_hash"] = "incompatible-s14-execution"
             return identity
-        with patch("strategy_simulation.execution_identity", side_effect=changed_s14):
+        with patch("core.research.strategies.strategy_simulation.execution_identity", side_effect=changed_s14):
             anchors = gate.check_ci_population_anchors()
         self.assertFalse(anchors["factorial"]["passed"])
         self.assertFalse(anchors["risk_execution_2x2"]["passed"])
@@ -126,7 +126,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
         connection.__enter__.return_value = connection
         connection.execute.return_value.fetchall.return_value = []
         with patch.object(psycopg, "connect", return_value=connection), \
-                patch("data_store.DataStore.initialize", side_effect=AssertionError("DDL forbidden")):
+                patch("core.storage.data_store.DataStore.initialize", side_effect=AssertionError("DDL forbidden")):
             self.assertEqual(gate.read_frozen_rows("postgresql://private"), [])
         commands = [call.args[0] for call in connection.execute.call_args_list]
         self.assertEqual(commands[0], "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -146,7 +146,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
     def test_ci_entry_point_never_opens_database_or_loads_environment(self):
         output = io.StringIO()
         with patch.object(gate, "read_frozen_rows", side_effect=AssertionError("DB forbidden")), \
-                patch("runtime_config.load_environment", side_effect=AssertionError("env forbidden")), \
+                patch("core.runtime.runtime_config.load_environment", side_effect=AssertionError("env forbidden")), \
                 redirect_stdout(output):
             code = gate.main(["--ci", "--json"])
         self.assertEqual(code, 0)

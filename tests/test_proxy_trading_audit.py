@@ -13,7 +13,7 @@ import unittest
 import urllib.error
 from unittest.mock import Mock, patch
 
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,14 +27,14 @@ class _AuthContractCase(unittest.TestCase):
         temp_root = Path(cls.temp.name)
         (temp_root / ".env").write_text("QUANT_BOOTSTRAP_PASSWORD=test-only\n", encoding="utf-8")
         spec = importlib.util.spec_from_file_location(
-            "quant_proxy_audit_contract_test", ROOT / "auth_service.py"
+            "quant_proxy_audit_contract_test", ROOT / "core/api/auth_service.py"
         )
         assert spec is not None and spec.loader is not None
         cls.auth = importlib.util.module_from_spec(spec)
         # auth_service prepares its signing key on import. Redirect both the
         # environment loader and AUTH_DIR before importing; never load real .env.
         with patch.dict(os.environ, {"QUANT_AUTH_DIR": str(temp_root / "auth")}), \
-             patch("runtime_config.load_environment", side_effect=lambda: load_environment(temp_root)):
+             patch("core.runtime.runtime_config.load_environment", side_effect=lambda: load_environment(temp_root)):
             spec.loader.exec_module(cls.auth)
 
     def setUp(self):

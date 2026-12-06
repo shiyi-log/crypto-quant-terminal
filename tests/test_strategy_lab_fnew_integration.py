@@ -11,9 +11,9 @@ import os
 import unittest
 import uuid
 
-from strategy_fnew import load_fnew_specs
-from strategy_lab_service import load_specs
-from strategy_simulation import StrategySimulation, execution_identity
+from core.research.strategies.strategy_fnew import load_fnew_specs
+from core.research.strategy_lab_service import load_specs
+from core.research.strategies.strategy_simulation import StrategySimulation, execution_identity
 
 TEST_URL = os.getenv("QUANT_TEST_DATABASE_URL")
 BOUNDARY_MS = 1_791_796_500_000
@@ -24,7 +24,7 @@ class FnewAccountCreationTests(unittest.TestCase):
     def setUp(self):
         from psycopg.conninfo import conninfo_to_dict
 
-        from data_store import DataStore
+        from core.storage.data_store import DataStore
 
         test = conninfo_to_dict(TEST_URL)
         production = conninfo_to_dict(os.environ["QUANT_DATABASE_URL"]) \

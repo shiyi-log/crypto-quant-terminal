@@ -6,8 +6,8 @@ import importlib.util
 
 import pytest
 
-from demo_account_collector import CollectionError, DemoAccountCollector
-from demo_evidence_store import DemoEvidenceStore, HASHES
+from core.demo.evidence.demo_account_collector import CollectionError, DemoAccountCollector
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES
 from tests.test_demo_account_collector import Adapter, SCOPE as LEGACY_SCOPE, envelope, row
 from tests.test_demo_archive_providers import MemorySQL
 
@@ -16,8 +16,8 @@ IDENTITY = dict(zip(HASHES, (str(i) * 64 for i in range(1, 6))))
 
 
 def api():
-    assert importlib.util.find_spec('demo_collection_run'), '冻结采集运行及持久清单尚未实现'
-    return importlib.import_module('demo_collection_run')
+    assert importlib.util.find_spec('core.demo.evidence.demo_collection_run'), '冻结采集运行及持久清单尚未实现'
+    return importlib.import_module('core.demo.evidence.demo_collection_run')
 
 
 class EvidenceAdapter(Adapter):

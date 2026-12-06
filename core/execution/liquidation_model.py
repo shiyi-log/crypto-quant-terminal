@@ -24,6 +24,7 @@ from .tier_math import (
     fraction_to_decimal,
     maintenance_margin,
     require_decimal,
+    solve_isolated_liquidation,
 )
 
 
@@ -282,42 +283,21 @@ class LiquidationModel:
         else:
             # Verified callers may inject account bands; otherwise use research defaults.
             schedule = tiers if tiers is not None else MaintenanceMarginTier.get_tiers(position.symbol)
-        # Validate continuous, ordered bands before solving across tier transitions.
-        self._validate_tiers(schedule)
-        direction = Fraction(1 if position.side == 'long' else -1)
+        is_long = position.side == 'long'
+        direction = 1 if is_long else -1
         # Isolated initial collateral is entry notional / actual leverage.
         margin = Fraction(position.entry_notional) / Fraction(position.leverage)
         # Bankruptcy is zero equity: margin + direction * qty * (price - entry) = 0.
         bankruptcy = entry - direction * margin / quantity
-        # Liquidation is equity = price * qty * mmr - cum, not bankruptcy itself.
-        liquidation = None
-        selected = None
-        for tier in schedule:
-            rate = Fraction(tier.mm_rate)
-            cumulative = Fraction(tier.maintenance_amount)
-            # Solve each linear band exactly, then test its candidate notional membership.
-            candidate = (direction * quantity * entry - margin - cumulative) / (
-                quantity * (direction - rate))
-            if candidate >= 0:
-                notional = candidate * quantity
-                if tier.notional_lower <= notional < tier.notional_upper:
-                    liquidation, selected = candidate, tier
-                    break
-        # A fully collateralized long can have no positive liquidation price.
-        if liquidation is None:
-            if position.side == 'long' and margin >= entry * quantity:
-                liquidation, selected = Fraction(0), schedule[0]
-            else:
-                raise ValueError('no liquidation price is covered by the maintenance tiers')
+        liquidation, selected = solve_isolated_liquidation(
+            schedule, signed_quantity=direction * quantity, bankruptcy_price=bankruptcy,
+        )
         # Compare exact rational values: a repeating displayed price is never rounded first.
-        mark_extreme = bar.mark_low if position.side == 'long' else bar.mark_high
-        trade_extreme = bar.trade_low if position.side == 'long' else bar.trade_high
-        if position.side == 'long':
-            by_mark = Fraction(mark_extreme) <= liquidation
-            by_trade = Fraction(trade_extreme) <= liquidation
-        else:
-            by_mark = Fraction(mark_extreme) >= liquidation
-            by_trade = Fraction(trade_extreme) >= liquidation
+        mark_extreme = bar.mark_low if is_long else bar.mark_high
+        trade_extreme = bar.trade_low if is_long else bar.trade_high
+        adverse_threshold = direction * liquidation
+        by_mark = direction * Fraction(mark_extreme) <= adverse_threshold
+        by_trade = direction * Fraction(trade_extreme) <= adverse_threshold
         fill = loss = None
         if by_mark or by_trade:
             # Both trigger paths must produce a complete, identically defined fill event.
@@ -339,35 +319,6 @@ class LiquidationModel:
             initial_margin=fraction_to_decimal(margin), slippage_scenario=scenario,
             tick_size=resolved_tick,
         )
-
-    @staticmethod
-    def _validate_tiers(tiers: tuple[MaintenanceMarginTier, ...]) -> None:
-        """Reject gaps, decreasing rates and discontinuous maintenance requirements."""
-        if not tiers:
-            raise ValueError('maintenance tiers must not be empty')
-        previous = None
-        for tier in tiers:
-            # Floors, rates and cum are finite Decimals; only the last cap may be infinity.
-            require_decimal(tier.notional_lower, 'notional_lower')
-            require_decimal(tier.mm_rate, 'mm_rate')
-            require_decimal(tier.maintenance_amount, 'maintenance_amount')
-            if (not isinstance(tier.notional_upper, Decimal) or tier.notional_upper.is_nan()
-                    or tier.notional_upper <= tier.notional_lower or tier.mm_rate >= 1):
-                raise ValueError('invalid maintenance band')
-            if previous is None:
-                # Zero notional must require zero maintenance collateral.
-                if tier.notional_lower != 0 or tier.maintenance_amount != 0:
-                    raise ValueError('first maintenance band must start at zero with zero cum')
-            else:
-                # Adjacent rates cannot decrease, and their floors/caps must touch.
-                if previous.notional_upper != tier.notional_lower or previous.mm_rate > tier.mm_rate:
-                    raise ValueError('maintenance tiers must be contiguous and nondecreasing')
-                # Continuity prevents artificial jumps in equity requirements at a floor.
-                expected = (Fraction(previous.maintenance_amount) + Fraction(tier.notional_lower)
-                            * (Fraction(tier.mm_rate) - Fraction(previous.mm_rate)))
-                if Fraction(tier.maintenance_amount) != expected:
-                    raise ValueError('maintenance tiers have discontinuous cumulative amounts')
-            previous = tier
 
     @classmethod
     def _tick_size(cls, symbol: str | None, tick_size: Decimal | None) -> Decimal:

@@ -6,13 +6,15 @@ complete statistics. No network, worker start, or production authorization.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from decimal import Decimal
 import hashlib
 import json
 import re
 from urllib.parse import urlsplit
 
-from demo_store import DemoStore, _scrub_text
+from demo_schema import check_demo_schema, ensure_demo_schema
+from evidence_redaction import scrub_text
 from research_protocol import FrozenResearchEvidence, freeze_experiment_family, evaluate_candidate
 
 ID = re.compile(r"[A-Za-z0-9_.:/-]{1,200}\Z")
@@ -43,7 +45,7 @@ def _time(value):
 def _uri(value):
     if not isinstance(value, str) or not 1 <= len(value) <= 1000 or any(ord(c) < 33 for c in value):
         raise ValueError("invalid artifact/source URI")
-    if _scrub_text(value) != value:
+    if scrub_text(value) != value:
         raise ValueError("credential-bearing URI forbidden")
     parsed = urlsplit(value)
     if (
@@ -69,7 +71,7 @@ def _clean(value, depth=0):
                 not isinstance(key, str)
                 or len(key) > 200
                 or any(ord(c) < 32 for c in key)
-                or _scrub_text(key) != key
+                or scrub_text(key) != key
                 or "://" in key
             ):
                 raise ValueError("invalid registry JSON key")
@@ -89,7 +91,7 @@ def _clean(value, depth=0):
         result = format(value, "f")
         return result.rstrip("0").rstrip(".") if "." in result else result
     if isinstance(value, str):
-        if len(value) > 1000000 or any(ord(c) < 32 for c in value) or _scrub_text(value) != value:
+        if len(value) > 1000000 or any(ord(c) < 32 for c in value) or scrub_text(value) != value:
             raise ValueError("invalid registry string")
         if "://" in value:
             _uri(value)
@@ -111,33 +113,61 @@ def _hash(value):
     return hashlib.sha256(_canonical(value).encode()).hexdigest()
 
 
-class ResearchRegistryStore(DemoStore):
+def _verified(row):
+    if row is None:
+        return None
+    payload = row["payload"]
+    if _hash(payload) != row["payload_sha256"]:
+        raise RuntimeError("research registry fact integrity failure")
+    return payload
+
+
+def _load_family(conn, account_id, family_id):
+    """Read a frozen family without opening or committing a caller transaction."""
+    row = conn.execute(
+        "SELECT * FROM refactor_research_families WHERE account_id=%s AND family_id=%s",
+        (account_id, family_id),
+    ).fetchone()
+    value = _verified(row)
+    if value and (
+        _hash(value["frozen"]) != value["family_sha256"]
+        or row["family_sha256"] != value["family_sha256"]
+    ):
+        raise RuntimeError("frozen family integrity failure")
+    return value
+
+
+class ResearchRegistryStore:
     """One account lock serializes registrations, attempts and final consumption."""
 
     def __init__(self, data_store, account_id):
         self.account_id = _id(account_id)
-        super().__init__(data_store, "research-registry")
+        self.store = data_store
 
-    def _lock(self, conn):
-        conn.execute(
-            "SELECT pg_advisory_xact_lock(hashtext(%s))", ("research-registry:" + self.account_id,)
-        )
+    def ensure_schema(self):
+        """Explicitly install the shared migration bundle, including the registry tables."""
+        return ensure_demo_schema(self.store)
 
-    @staticmethod
-    def _verified(row):
-        if row is None:
-            return None
-        payload = row["payload"]
-        if _hash(payload) != row["payload_sha256"]:
-            raise RuntimeError("research registry fact integrity failure")
-        return payload
+    def check_schema(self):
+        """Check the shared migration bundle without installing it."""
+        return check_demo_schema(self.store)
+
+    @contextmanager
+    def _account_transaction(self):
+        """Serialize account-scoped operations inside the committed store transaction."""
+        with self.store._connection() as conn:
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s))",
+                ("research-registry:" + self.account_id,),
+            )
+            yield conn
 
     def _version(self, conn, kind, version_id):
         row = conn.execute(
             "SELECT * FROM refactor_research_versions WHERE account_id=%s AND kind=%s AND version_id=%s",
             (self.account_id, kind, version_id),
         ).fetchone()
-        value = self._verified(row)
+        value = _verified(row)
         if value is None:
             raise ValueError("registered version reference missing")
         return value
@@ -173,14 +203,13 @@ class ResearchRegistryStore(DemoStore):
                 definition["start_ms"]
             ):
                 raise ValueError("dataset version time range required")
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM refactor_research_versions WHERE account_id=%s AND kind=%s AND version_id=%s",
                 (self.account_id, kind, value["version_id"]),
             ).fetchone()
             if row:
-                if self._verified(row) != value:
+                if _verified(row) != value:
                     raise ValueError("immutable research version conflict")
             else:
                 conn.execute(
@@ -196,22 +225,9 @@ class ResearchRegistryStore(DemoStore):
                 )
         return value
 
-    def _family(self, conn, family_id):
-        row = conn.execute(
-            "SELECT * FROM refactor_research_families WHERE account_id=%s AND family_id=%s",
-            (self.account_id, family_id),
-        ).fetchone()
-        value = self._verified(row)
-        if value and (
-            _hash(value["frozen"]) != value["family_sha256"]
-            or row["family_sha256"] != value["family_sha256"]
-        ):
-            raise RuntimeError("frozen family integrity failure")
-        return value
-
     def get_family(self, family_id):
         with self.store._connection() as conn:
-            return self._family(conn, _id(family_id))
+            return _load_family(conn, self.account_id, _id(family_id))
 
     def register_family(self, spec, *, dataset_version_id, strategy_version_id):
         spec = _clean(spec)
@@ -224,8 +240,7 @@ class ResearchRegistryStore(DemoStore):
             "strategy_version_id": strategy_version_id,
             "source_authenticity_verified": False,
         }
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             dataset = self._version(conn, "dataset", dataset_version_id)
             strategy = self._version(conn, "strategy", strategy_version_id)
             if (
@@ -240,7 +255,7 @@ class ResearchRegistryStore(DemoStore):
                 for reference in spec[axis]:
                     if self._version(conn, kind, reference["id"])["sha256"] != reference["sha256"]:
                         raise ValueError("family frozen version identity mismatch")
-            old = self._family(conn, spec["family_id"])
+            old = _load_family(conn, self.account_id, spec["family_id"])
             if old:
                 if old != value:
                     raise ValueError("immutable research family conflict")
@@ -263,7 +278,7 @@ class ResearchRegistryStore(DemoStore):
             "SELECT * FROM refactor_research_attempts WHERE account_id=%s AND attempt_id=%s",
             (self.account_id, attempt_id),
         ).fetchone()
-        value = self._verified(row)
+        value = _verified(row)
         if value is None:
             raise ValueError("registered attempt missing")
         events = conn.execute(
@@ -273,7 +288,7 @@ class ResearchRegistryStore(DemoStore):
         ).fetchall()
         status, last = "registered", value["registered_ms"]
         for event in events:
-            data = self._verified(event)
+            data = _verified(event)
             kind = data["event_type"]
             if (
                 data["attempt_id"] != attempt_id
@@ -291,7 +306,7 @@ class ResearchRegistryStore(DemoStore):
             **value,
             "status": status,
             "last_ms": last,
-            "events": [self._verified(event) for event in events],
+            "events": [_verified(event) for event in events],
         }
 
     def _insert_attempt(self, conn, value):
@@ -300,7 +315,7 @@ class ResearchRegistryStore(DemoStore):
             (self.account_id, value["attempt_id"]),
         ).fetchone()
         if old:
-            if self._verified(old) != value:
+            if _verified(old) != value:
                 raise ValueError("immutable attempt identity conflict")
             return self._attempt(conn, value["attempt_id"])
         conn.execute(
@@ -322,9 +337,8 @@ class ResearchRegistryStore(DemoStore):
         family_id, attempt_id, producer_id = _id(family_id), _id(attempt_id), _id(producer_id)
         _sha(config_id)
         _time(registered_ms)
-        with self.store._connection() as conn:
-            self._lock(conn)
-            family = self._family(conn, family_id)
+        with self._account_transaction() as conn:
+            family = _load_family(conn, self.account_id, family_id)
             if not family or config_id not in {
                 row["config_id"] for row in family["frozen"]["configurations"]
             }:
@@ -363,7 +377,7 @@ class ResearchRegistryStore(DemoStore):
             (self.account_id, event_id),
         ).fetchone()
         if old:
-            if self._verified(old) != value:
+            if _verified(old) != value:
                 raise ValueError("immutable attempt event conflict")
             return value
         current = self._attempt(conn, attempt_id)
@@ -393,16 +407,14 @@ class ResearchRegistryStore(DemoStore):
     def record_attempt_event(
         self, attempt_id, event_type, *, event_id, observed_ms, error_code=None
     ):
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             result = self._attempt_event(
                 conn, attempt_id, event_type, event_id, observed_ms, error_code
             )
         return result
 
     def attempts(self, family_id):
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             rows = conn.execute(
                 "SELECT attempt_id FROM refactor_research_attempts WHERE account_id=%s AND family_id=%s "
                 "ORDER BY sequence_id",
@@ -428,8 +440,7 @@ class ResearchRegistryStore(DemoStore):
             "application/pdf",
         }:
             raise ValueError("unsupported artifact media type")
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             attempt = self._attempt(conn, value["attempt_id"])
             if attempt["status"] != "completed" or value["created_ms"] < attempt["last_ms"]:
                 raise ValueError("artifact requires completed attempt and later timestamp")
@@ -438,7 +449,7 @@ class ResearchRegistryStore(DemoStore):
                 (self.account_id, value["artifact_id"]),
             ).fetchone()
             if row:
-                if self._verified(row) != value:
+                if _verified(row) != value:
                     raise ValueError("immutable artifact identity conflict")
             else:
                 conn.execute(
@@ -459,7 +470,7 @@ class ResearchRegistryStore(DemoStore):
             "SELECT * FROM refactor_research_holdout_claims WHERE account_id=%s AND family_id=%s",
             (self.account_id, family_id),
         ).fetchone()
-        value = self._verified(row)
+        value = _verified(row)
         if value is None:
             return None
         events = conn.execute(
@@ -470,7 +481,7 @@ class ResearchRegistryStore(DemoStore):
         status = "consumed"
         last = value["claimed_ms"]
         for event in events:
-            payload = self._verified(event)
+            payload = _verified(event)
             if (
                 payload["event_id"] != event["event_id"]
                 or payload["event_type"] != event["event_type"]
@@ -487,20 +498,19 @@ class ResearchRegistryStore(DemoStore):
             (self.account_id, value["claim_id"]),
         ).fetchone()
         if result:
-            payload = self._verified(result)
+            payload = _verified(result)
             if payload["claim_id"] != value["claim_id"]:
                 raise RuntimeError("candidate result claim mismatch")
             status = "completed"
         return {
             "claim": value,
             "state": status,
-            "events": [self._verified(event) for event in events],
-            "result": None if result is None else self._verified(result),
+            "events": [_verified(event) for event in events],
+            "result": None if result is None else _verified(result),
         }
 
     def get_holdout(self, family_id):
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             return self._claim(conn, _id(family_id))
 
     def claim_holdout(
@@ -523,10 +533,9 @@ class ResearchRegistryStore(DemoStore):
         if base_attempt_id == stress_attempt_id:
             raise ValueError("base and stress attempts need distinct identities")
         receipt = None
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             old = self._claim(conn, family_id)
-            family = self._family(conn, family_id)
+            family = _load_family(conn, self.account_id, family_id)
             if family is None:
                 raise ValueError("registered family required")
             frozen = family["frozen"]
@@ -641,8 +650,7 @@ class ResearchRegistryStore(DemoStore):
             "observed_ms": observed_ms,
             "error_code": error_code,
         }
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             query = conn.execute(
                 "SELECT family_id FROM refactor_research_holdout_claims WHERE account_id=%s AND claim_id=%s",
                 (self.account_id, claim_id),
@@ -655,7 +663,7 @@ class ResearchRegistryStore(DemoStore):
                 (self.account_id, event_id),
             ).fetchone()
             if old:
-                if self._verified(old) != value:
+                if _verified(old) != value:
                     raise ValueError("immutable holdout event conflict")
                 return value
             if current["state"] in HOLDOUT_CLOSED:
@@ -702,13 +710,12 @@ class ResearchRegistryStore(DemoStore):
         )
         observed_ms = _time(observed_ms)
         facts = _clean(facts)
-        with self.store._connection() as conn:
-            self._lock(conn)
+        with self._account_transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM refactor_research_holdout_claims WHERE account_id=%s AND claim_id=%s",
                 (self.account_id, claim_id),
             ).fetchone()
-            claim = self._verified(row)
+            claim = _verified(row)
             if claim is None:
                 raise ValueError("committed holdout claim required")
             old = conn.execute(
@@ -716,7 +723,7 @@ class ResearchRegistryStore(DemoStore):
                 (self.account_id, claim_id),
             ).fetchone()
             if old:
-                previous = self._verified(old)
+                previous = _verified(old)
                 supplied = {
                     "claim_id": claim_id,
                     "facts": facts,
@@ -737,7 +744,7 @@ class ResearchRegistryStore(DemoStore):
             state = self._claim(conn, claim["family_id"])
             if state["state"] in HOLDOUT_RESULT_BLOCKED:
                 raise ValueError("candidate result cannot follow terminal holdout outcome")
-            family = self._family(conn, claim["family_id"])
+            family = _load_family(conn, self.account_id, claim["family_id"])
             base = self._attempt_for_claim(
                 conn, claim, claim["base_attempt_id"], claim["base_config_id"]
             )
@@ -754,7 +761,7 @@ class ResearchRegistryStore(DemoStore):
                 "SELECT * FROM refactor_research_artifacts WHERE account_id=%s AND artifact_id=%s",
                 (self.account_id, stress_artifact_id),
             ).fetchone()
-            base_artifact, stress_artifact = self._verified(base_row), self._verified(stress_row)
+            base_artifact, stress_artifact = _verified(base_row), _verified(stress_row)
             if (
                 base_artifact is None
                 or stress_artifact is None

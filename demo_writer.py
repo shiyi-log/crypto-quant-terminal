@@ -324,7 +324,8 @@ class DemoWriterDriver:
             reason = 'command_clock_unavailable'
         elif command_id is not None:
             try:
-                state = self.commands.get(command_id)
+                snapshot = self.commands.get_command_snapshot(command_id)
+                state = snapshot['command']
                 if state is None:
                     reason = 'command_unavailable'
                 elif not self._matches(state):
@@ -342,7 +343,7 @@ class DemoWriterDriver:
                     elif state['status'] == 'unknown':
                         # 每实例固定事件只记录首次恢复观察，精确重试不改时间。
                         event_key = 'observed-' + _hash({'intent': state['intent_sha256'], 'owner': self._capability.owner_id})
-                        if not any(row['event_id'] == event_key for row in self.commands.events(command_id)):
+                        if not any(row['event_id'] == event_key for row in snapshot['events']):
                             self._event(state, 'observed', 'recovery_observed', now)
                         self._observed_unresolved.add(command_id)
                         reason = 'command_outcome_unknown'

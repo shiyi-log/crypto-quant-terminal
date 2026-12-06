@@ -22,6 +22,7 @@ STATS_PATHS = (
     "/api/locals/orderflow/surge-stats",
     "/api/locals/database/orderflow-surges/stats",
 )
+VERSIONED_STATS_PATH = "/api/quant/v1/market/orderflow/surge-stats"
 EVENT_ID = "volume-surge:test"
 PRICE_SPIKE_PATH = "/api/locals/orderflow/price-spikes"
 
@@ -46,13 +47,16 @@ class OrderflowApiContractTests(unittest.TestCase):
         handler.headers = {}
         handler._read_body = Mock(return_value=b"")
         handler._bearer = Mock(return_value="test-only-token")
-        handler._send = Mock(side_effect=lambda code, payload: (code, payload))
+        handler._send = Mock(side_effect=lambda code, payload=None, **headers: (code, payload))
         return handler
 
     def _get(self, path, store=None, *, authenticated=True, error=None):
         handler = self._handler(path)
         with patch.object(self.auth, "verify_token", return_value=("admin" if authenticated else None)), \
              patch.object(self.auth, "get_store", return_value=store, side_effect=error) as get_store:
+            if path.startswith("/api/quant/"):
+                with patch.object(handler, "_proxy", return_value=(502, {})):
+                    return handler.do_GET(), get_store
             result = handler.do_GET()
         return result, get_store
 
@@ -179,7 +183,7 @@ class OrderflowApiContractTests(unittest.TestCase):
         raw = {"total": 3, "unknown": 2, "matured": 1, "known": 1,
                "statistics_horizon": "1h", "gross_return_mean": 0.02,
                "actual_fee_rate": None, "by_pair": [bucket]}
-        for path in STATS_PATHS:
+        for path in (*STATS_PATHS, VERSIONED_STATS_PATH):
             with self.subTest(path=path):
                 stats = Mock(return_value=raw)
                 (code, payload), _get_store = self._get(path, SimpleNamespace(surge_stats=stats))
@@ -193,6 +197,37 @@ class OrderflowApiContractTests(unittest.TestCase):
                 stats.assert_called_once_with(
                     pair=None, timeframe="5m", method_version=SURGE_METHOD_VERSION
                 )
+
+    def test_versioned_stats_authenticates_before_reading_the_store(self):
+        handler = self._handler(VERSIONED_STATS_PATH)
+        with (
+            patch.object(self.auth, "verify_token", return_value=None),
+            patch.object(self.auth, "get_store") as store,
+            patch.object(handler, "_proxy") as upstream,
+        ):
+            self.assertEqual(handler.do_GET()[0], 401)
+        store.assert_not_called()
+        upstream.assert_not_called()
+
+    def test_quant_namespace_never_falls_through_to_freqtrade(self):
+        for method, path, expected in (
+            ("GET", VERSIONED_STATS_PATH + "/unknown", 404),
+            ("POST", VERSIONED_STATS_PATH, 405),
+            ("PUT", VERSIONED_STATS_PATH, 405),
+            ("PATCH", VERSIONED_STATS_PATH, 405),
+            ("DELETE", VERSIONED_STATS_PATH, 405),
+            ("POST", "/api/quant/v2/unsupported", 404),
+        ):
+            with self.subTest(method=method, path=path):
+                handler = self._handler(path)
+                handler.close_connection = False
+                with (
+                    patch.object(handler, "_proxy", return_value=(502, {})) as upstream,
+                    patch.object(self.auth, "get_store") as store,
+                ):
+                    self.assertEqual(getattr(handler, f"do_{method}")()[0], expected)
+                upstream.assert_not_called()
+                store.assert_not_called()
 
     def test_fallback_stats_excludes_unknown_and_invalid_from_known_samples(self):
         rows = [self._observation(status=status) for status in ("unknown", "unknown", "matured", "invalid")]

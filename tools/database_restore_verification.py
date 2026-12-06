@@ -424,14 +424,14 @@ def validate_database_invariants(conn, *, schema='quant', allow_legacy_baseline=
             if demo_tables and not demo_present:
                 raise VerificationError('Demo migration history missing')
             if demo_present:
-                from demo_store import _demo_migration_bundle, _validate_demo_migration_records
+                from demo_schema import migration_bundle, validate_migration_records
                 records = _rows(conn, sql.SQL('SELECT migration_id,checksum FROM {}.demo_schema_migrations ORDER BY migration_id')
                                 .format(sql.Identifier(schema)))
                 existing = {row['migration_id']: row['checksum'] for row in records}
                 if len(existing) != len(records):
                     raise VerificationError('duplicate Demo migration history')
-                bundle = _demo_migration_bundle()
-                _validate_demo_migration_records(existing, bundle, require_current=not allow_legacy_baseline)
+                bundle = migration_bundle()
+                validate_migration_records(existing, bundle, require_current=not allow_legacy_baseline)
                 demo_physical_sha256 = _validate_demo_physical(conn, schema, existing)
                 demo_mode = ('current' if set(existing) == set(bundle) else
                              'known_prefix_pending_explicit_migration')

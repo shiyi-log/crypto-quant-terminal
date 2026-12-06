@@ -8,6 +8,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from unittest.mock import patch
 
 from data_store import DataStore, _json_text
 from orderflow_detector import VolumeSurgeDetector
@@ -417,6 +418,45 @@ class OrderflowStorageIntegrationTests(unittest.TestCase):
         self.assertEqual(after["horizons"]["5m"]["sample_count"], 1)
         self.assertEqual(self.store.surge_stats(pair=btc["pair"])["sample_count"], 0)
         json.dumps(after, allow_nan=False)
+
+    def test_statistics_use_one_snapshot_when_a_maturity_revision_arrives(self):
+        event = observation()
+        self.store.append_orderflow_surge(event)
+        for horizon in DEFAULT_HORIZONS:
+            self.store.append_orderflow_surge_result(event["event_id"], maturity(event, horizon))
+
+        connect = self.store._connection
+        correction_written = False
+
+        class InterleavedConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def execute(self, query, params=None):
+                nonlocal correction_written
+                result = self.connection.execute(query, params)
+                if not correction_written and "FROM orderflow_surge_events" in query:
+                    correction_written = True
+                    # Publish a correction using a separate PostgreSQL transaction.
+                    self_store.append_orderflow_surge_result(
+                        event["event_id"], {**maturity(event), "status": "invalid"}
+                    )
+                return result
+
+        self_store = self.store
+
+        @contextmanager
+        def interleaved_connection():
+            with connect() as conn:
+                yield InterleavedConnection(conn)
+
+        with patch.object(self.store, "_connection", interleaved_connection):
+            snapshot = self.store.surge_stats()
+
+        self.assertTrue(correction_written)
+        self.assertEqual((snapshot["matured"], snapshot["sample_count"]), (1, 1))
+        latest = self.store.surge_stats()
+        self.assertEqual((latest["invalid"], latest["sample_count"]), (1, 0))
 
     def test_legacy_adapters_share_the_revision_store_and_boolean_retry_contract(self):
         event = observation()

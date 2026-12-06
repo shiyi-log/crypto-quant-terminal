@@ -5,7 +5,16 @@ internally so rounding cannot turn a just-safe position into a liquidation.
 """
 from __future__ import annotations
 
-from decimal import Decimal, localcontext
+from decimal import (
+    MAX_EMAX,
+    MIN_EMIN,
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+)
 from fractions import Fraction
 from typing import Protocol, Sequence, TypeVar
 
@@ -33,7 +42,7 @@ def require_decimal(value: Decimal, name: str, *, positive: bool = False) -> Non
 
 
 def fraction_to_decimal(value: Fraction) -> Decimal:
-    """Return finite decimals exactly; round repeating ratios to >=80 digits."""
+    """Return finite decimals exactly and round repeating ratios half-even."""
     # A reduced denominator containing only 2 and 5 has a finite decimal expansion.
     denominator = value.denominator
     twos = fives = 0
@@ -51,10 +60,70 @@ def fraction_to_decimal(value: Fraction) -> Decimal:
         coefficient = value.numerator * 2 ** (scale - twos) * 5 ** (scale - fives)
         digits = tuple(int(digit) for digit in str(abs(coefficient)))
         return Decimal((int(coefficient < 0), digits, -scale))
-    # Repeating prices are for reporting only; comparisons retain the exact ratio.
-    with localcontext() as context:
-        context.prec = max(80, len(str(abs(value.numerator))) + len(str(value.denominator)))
-        return Decimal(value.numerator) / Decimal(value.denominator)
+    # Reporting precision, rounding and traps are independent of caller settings.
+    context = Context(
+        prec=max(80, len(str(abs(value.numerator))) + len(str(value.denominator))),
+        rounding=ROUND_HALF_EVEN,
+        Emin=MIN_EMIN,
+        Emax=MAX_EMAX,
+        clamp=0,
+        flags=[],
+        traps=[InvalidOperation, DivisionByZero, Overflow],
+    )
+    return context.divide(Decimal(value.numerator), Decimal(value.denominator))
+
+
+def _contains_notional(tier: MarginTier, notional: Decimal | Fraction) -> bool:
+    return tier.notional_lower <= notional < tier.notional_upper
+
+
+def _validate_maintenance_tiers(tiers: Sequence[MarginTier]) -> None:
+    """Require contiguous bands with an unbroken maintenance margin function."""
+    if not tiers:
+        raise ValueError('maintenance tiers must not be empty')
+    previous = None
+    for tier in tiers:
+        require_decimal(tier.notional_lower, 'notional_lower')
+        require_decimal(tier.mm_rate, 'mm_rate')
+        require_decimal(tier.maintenance_amount, 'maintenance_amount')
+        if (not isinstance(tier.notional_upper, Decimal) or tier.notional_upper.is_nan()
+                or tier.notional_upper <= tier.notional_lower or tier.mm_rate >= 1):
+            raise ValueError('invalid maintenance band')
+        if previous is None:
+            if tier.notional_lower != 0 or tier.maintenance_amount != 0:
+                raise ValueError('first maintenance band must start at zero with zero cum')
+        else:
+            if previous.notional_upper != tier.notional_lower or previous.mm_rate > tier.mm_rate:
+                raise ValueError('maintenance tiers must be contiguous and nondecreasing')
+            expected = (Fraction(previous.maintenance_amount) + Fraction(tier.notional_lower)
+                        * (Fraction(tier.mm_rate) - Fraction(previous.mm_rate)))
+            if Fraction(tier.maintenance_amount) != expected:
+                raise ValueError('maintenance tiers have discontinuous cumulative amounts')
+        previous = tier
+
+
+def solve_isolated_liquidation(
+    tiers: Sequence[Tier], *, signed_quantity: Fraction, bankruptcy_price: Fraction,
+) -> tuple[Fraction, Tier]:
+    """Solve the exact isolated threshold and identify its maintenance band.
+
+    The caller supplies validated position inputs. Equity at price p is
+    signed_quantity × (p - bankruptcy_price). Maintenance uses the notional
+    at p and the chosen band's cumulative deduction.
+    """
+    _validate_maintenance_tiers(tiers)
+    quantity = abs(signed_quantity)
+    for tier in tiers:
+        candidate = (
+            signed_quantity * bankruptcy_price - Fraction(tier.maintenance_amount)
+        ) / (signed_quantity - quantity * Fraction(tier.mm_rate))
+        if _contains_notional(tier, candidate * quantity):
+            return candidate, tier
+
+    # Fully collateralized longs can have no positive liquidation price.
+    if signed_quantity > 0 and bankruptcy_price <= 0:
+        return Fraction(0), tiers[0]
+    raise ValueError('no liquidation price is covered by the maintenance tiers')
 
 
 def exact_margin_offset(
@@ -118,7 +187,7 @@ def find_tier(tiers: Sequence[Tier], notional: Decimal | Fraction) -> Tier:
         else:
             low = middle + 1
     # The preceding floor is valid only while the cap has not been reached.
-    if low and notional < tiers[low - 1].notional_upper:
+    if low and _contains_notional(tiers[low - 1], notional):
         return tiers[low - 1]
     raise ValueError('notional is outside the maintenance tiers')
 

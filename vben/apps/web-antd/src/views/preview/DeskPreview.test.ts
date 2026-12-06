@@ -38,6 +38,16 @@ describe('演示交易台本地交互', () => {
     expect(view.get('[data-timeframe="1h"]').getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('切换交易对后，图表末端标记随该样本的价格走势更新', async () => {
+    const view = open();
+    view.get('[data-symbol="TRXUSDT"]').click();
+    await nextTick();
+
+    const chart = view.get('[role="img"][aria-label="TRX / USDT 本地样本价格走势"]');
+    expect(chart.querySelector('polyline')?.getAttribute('points')).toMatch(/242,48$/);
+    expect(chart.querySelector('circle')?.getAttribute('cy')).toBe('48');
+  });
+
   it('暂停操作只在确认后改变本地演练状态，取消不改变', async () => {
     const view = open();
     view.get('[data-action="pause"]').click();

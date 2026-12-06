@@ -13,7 +13,8 @@ import hashlib
 import json
 import re
 
-from demo_store import DemoStore, _scrub_text
+from demo_store import DemoStore
+from evidence_redaction import scrub_text
 
 KINDS = frozenset(
     {
@@ -152,7 +153,7 @@ def _sanitize(value, depth=0):
                 or len(key) > 256
                 or "://" in key
                 or any(ord(char) < 32 for char in key)
-                or _scrub_text(key) != key
+                or scrub_text(key) != key
             ):
                 raise ValueError("invalid evidence key")
             if not SECRET.search(re.sub(r"[^a-zA-Z0-9]", "", key)):
@@ -167,7 +168,7 @@ def _sanitize(value, depth=0):
     if isinstance(value, str):
         if len(value) > MAX_BYTES:
             raise ValueError("evidence string too large")
-        text = _scrub_text(value)
+        text = scrub_text(value)
         return re.sub(
             r"(?i)\b(?!https?://)[a-z][a-z0-9+.-]*://[^\s]+", "[redacted-connection]", text
         )

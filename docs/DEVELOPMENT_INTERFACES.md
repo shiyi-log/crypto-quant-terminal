@@ -7,13 +7,13 @@
 | 入口 | 当前职责和合同 | 演进方式 |
 | --- | --- | --- |
 | `serve_web.py` | 供应前端静态文件，按路径转发 `/auth/*` 和 `/api/*` 到 `auth_service.py`。当前静态代理处理 GET、HEAD、POST、PUT、DELETE 和 OPTIONS。 | 保留同源浏览器入口。新接口沿既有代理链验证，新增 HTTP 方法时同时核对代理和后端。WebSocket 使用独立入口。见[静态服务](../serve_web.py)。 |
-| `auth_service.py` 的 `/auth/*` 和 `/api/locals/*` | 认证以及本地业务路由共用 `Handler`。部分入口按路径前缀分派。现有迭代查询使用 Bearer，返回裸 JSON。Demo 路由先于通用代理分派，并经专用 guard。 | 用精确方法和路径匹配切出领域路由。把原认证、方法、参数、响应及错误状态保留在兼容层。陌生的新量化路由在自己的命名空间结束分派。见[认证和本地路由](../auth_service.py)、[迭代投影](../iterations_api.py)及[Demo 路由](../demo_api.py)。 |
+| `auth_service.py` 的 `/auth/*` 和 `/api/locals/*` | 认证以及本地业务路由共用 `Handler`。部分入口按路径前缀分派。现有迭代查询使用 Bearer，返回裸 JSON。Demo 路由先于通用代理分派，并经专用 guard。 | 用精确方法和路径匹配切出领域路由。把原认证、方法、参数、响应及错误状态保留在兼容层。陌生的新量化路由在自己的命名空间结束分派。见[认证和本地路由](../auth_service.py)、[迭代投影](../core/api/iterations_api.py)及[Demo 路由](../core/demo/demo_api.py)。 |
 | 订单流读取 | 登录后的 `/market/orderflow-stats` 页面经[订单流客户端](../vben/apps/web-antd/src/api/orderflow/index.ts)读取 `GET /api/quant/v1/market/orderflow/surge-stats`。统计归行情数据域，由认证入口验会话，读取 PostgreSQL 的订单流观测与成熟结果。 | 两个旧统计 URL 复用同一校验和投影；列表和详情保留原路由。见下方合同及[订单流 HTTP 测试](../tests/test_orderflow_api.py)。 |
 | Freqtrade `/api/v1/*`、`/api/web/v1/*` | 分别供交易引擎和研究实例访问。第二条路径转发前去除 `/web`。Freqtrade 使用裸 JSON，`ftClient` 也承担部分已有 `/locals/*` 请求。认证代理代持上游凭据，受控交易写入按门禁和审计处理。 | 保留在上游适配器，维护两类实例的请求范围。新增量化用例通过领域客户端访问。见[代理实现](../auth_service.py)、[Freqtrade 客户端](../vben/apps/web-antd/src/api/freqtrade/client.ts)及[现有 API 调用](../vben/apps/web-antd/src/api/freqtrade/index.ts)。 |
 | 前端通用 `requestClient` | `request.ts` 按 Vben 的 `{code,data}` 信封和成功码 `0` 解包。应用会话的失效处理会核对请求发出时的令牌。 | 量化 API 客户端单独声明裸 JSON 的请求和响应类型，复用认证与传输机制。Vben 和 Freqtrade 的解包规则在各自的适配器处理。见[Vben 请求层](../vben/apps/web-antd/src/api/request.ts)。 |
 | `core/market/market_live.py` | `/ws/market` 提供图表行情，`/health` 提供进程内部状态；图表用历史快照加增量更新。`core/market/collection/market_stream.py` 负责独立的市场采集与持久化。 | 图表推送、历史读和入库只能通过约定的事件或查询数据交接。保持已有订阅、首帧鉴权及恢复行为。见[实时行情实现](../core/market/market_live.py)与[行情采集说明](MARKET_STREAM.md)。 |
 | `manage.py`、回测包装器 | `manage.py` 管理服务生命周期和数据库操作。`bot/run_backtest_task.py` 启动隔离回测并产出运行证据。 | 保留命令名、参数、退出码和机器可读结果。调度完成后通过已有证据入口报告验收。见[本机运维](OPERATIONS.md)与[回测证据](BACKTEST_RUN_EVIDENCE.md)。 |
-| Demo 命令账本及 writer | `DemoCommandStore` 已实现被动命令入账、读取和单次领取。仓库有 writer 实现与组合入口。当前 Demo HTTP 的控制路径沿用原控制器，账本提交与查询的 HTTP 合同尚未接线。 | 接线前明确账户所有权、冻结绑定和旧入口的迁移顺序。见[命令账本](DEMO_WRITER_COMMANDS.md)、[writer 组成](../demo_writer_composition.py)和[旧 HTTP 控制器](../demo_api.py)。 |
+| Demo 命令账本及 writer | `DemoCommandStore` 已实现被动命令入账、读取和单次领取。仓库有 writer 实现与组合入口。当前 Demo HTTP 的控制路径沿用原控制器，账本提交与查询的 HTTP 合同尚未接线。 | 接线前明确账户所有权、冻结绑定和旧入口的迁移顺序。见[命令账本](DEMO_WRITER_COMMANDS.md)、[writer 组成](../core/demo/runtime/demo_writer_composition.py)和[旧 HTTP 控制器](../core/demo/demo_api.py)。 |
 
 现有读取示例是 `GET /api/locals/iterations?limit=20`。认证成功返回 `200`，裸 JSON 对象包含 `generated_at`、`total` 和 `items`。`limit` 接受 1 到 100，省略为 50。详细查询使用 `/api/locals/iterations/{run_id}`，身份不存在时返回 `404`，无会话返回 `401`。接口通过已同步的迭代事实生成受限视图，请求给出的 `run_id` 只用于受校验的身份查询。此例用于迁移前后兼容对照。见[迭代路由测试](../tests/test_iterations_api.py)。
 

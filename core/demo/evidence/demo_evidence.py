@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation, localcontext
 
-from demo_execution_service import derive_round_trips
+from core.demo.runtime.demo_execution_service import derive_round_trips
 
 ENVIRONMENT = "binance_demo"
 ENDPOINT = "demo-fapi.binance.com"

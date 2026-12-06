@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
 from core.demo.exchange.binance.binance_demo_credentials import DemoCredentialError, DemoCredentialStore
-from demo_runner_controller import DemoHandoffError
+from core.demo.runtime.demo_runner_controller import DemoHandoffError
 from core.demo.storage.demo_store import COMPARISON_VIEWS
 
 PREFIX = "/api/locals/binance-demo"
@@ -291,7 +291,7 @@ class DemoApi:
                 "lastRejectionKind": native.get("last_rejection_kind")}
 
     def _strategy_summaries(self, limit):
-        from demo_execution_service import derive_round_trips
+        from core.demo.runtime.demo_execution_service import derive_round_trips
 
         status = self.controller.status()
         members = {item["virtualAccountKey"]: item
@@ -376,7 +376,7 @@ class DemoApi:
                      for item in ledger.list_strategy_sessions(limit=limit)]
             return {"environment": "binance_demo", "items": items, "limit": limit}
         if suffix == "/evidence":
-            from demo_evidence import read_demo_evidence
+            from core.demo.evidence.demo_evidence import read_demo_evidence
             return read_demo_evidence(self.data_store,
                                       virtual_account_key=ledger.virtual_account_key)
         if suffix == "/accounts":
@@ -430,7 +430,7 @@ class DemoApi:
             if existing["configured"]:
                 import hashlib
                 proposed_fingerprint = hashlib.sha256(body["apiKey"].encode()).hexdigest()[:16]
-                from demo_runner_controller import STATE_KEY
+                from core.demo.runtime.demo_runner_controller import STATE_KEY
                 controller_state = self.data_store.get_document(STATE_KEY, {}) or {}
                 saved_fingerprint = controller_state.get("credentialFingerprint")
                 if saved_fingerprint and proposed_fingerprint != saved_fingerprint:
@@ -629,12 +629,12 @@ def _read_acceptance_approval(data_store, account_scope):
 
 def create_demo_api(data_store, *, auth_dir, gate_registry=None):
     from core.demo.storage.demo_store import DemoStore
-    from demo_runner_controller import DemoRunnerController
-    from demo_signal_sources import DemoSignalSources
+    from core.demo.runtime.demo_runner_controller import DemoRunnerController
+    from core.demo.runtime.demo_signal_sources import DemoSignalSources
     from core.runtime.gate_registry import GateRegistry
 
     credentials = DemoCredentialStore(data_store, master_key_path=auth_dir / "demo_master.key")
-    from demo_runner_controller import STATE_KEY
+    from core.demo.runtime.demo_runner_controller import STATE_KEY
     saved = data_store.get_document(STATE_KEY, {}) or {}
     namespace = saved.get("virtualAccountKey") or "demo_default"
     if not isinstance(namespace, str) or not _SESSION_KEY.fullmatch(namespace):

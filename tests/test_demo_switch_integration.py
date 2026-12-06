@@ -19,8 +19,8 @@ from unittest.mock import Mock
 
 from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
 from core.storage.data_store import DataStore
-from demo_api import DemoApi, DemoApiError
-from demo_runner_controller import DemoRunnerController
+from core.demo.demo_api import DemoApi, DemoApiError
+from core.demo.runtime.demo_runner_controller import DemoRunnerController
 from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry

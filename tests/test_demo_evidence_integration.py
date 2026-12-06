@@ -9,7 +9,7 @@ from unittest.mock import patch
 import uuid
 
 from core.storage.data_store import DataStore
-from demo_evidence import DemoEvidenceError, read_demo_evidence
+from core.demo.evidence.demo_evidence import DemoEvidenceError, read_demo_evidence
 from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry
@@ -204,7 +204,7 @@ class DemoEvidenceIntegrationTests(unittest.TestCase):
     def test_real_runner_rejection_classification_comes_from_persisted_signal_comparison(self):
         import ccxt
         from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
-        from demo_execution_service import DemoExecutionService, DemoRunnerConfig
+        from core.demo.runtime.demo_execution_service import DemoExecutionService, DemoRunnerConfig
         from tests.test_demo_contract_integration import ExchangeStub, NOW, PaperStub
         class RejectingClient(ExchangeStub):
             def request(self, path, api, method, params, *, config=None):

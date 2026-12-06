@@ -16,7 +16,7 @@ import ccxt
 
 from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
 from core.storage.data_store import DataStore
-from demo_execution_service import DemoExecutionService, DemoRunnerConfig
+from core.demo.runtime.demo_execution_service import DemoExecutionService, DemoRunnerConfig
 from core.demo.storage.demo_store import DemoStore, binance_fill, binance_order
 from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry
@@ -570,7 +570,7 @@ class DemoContractIntegrationTests(unittest.TestCase):
         self.assertEqual(Decimal(self.ledger.net_fill_positions()[BTC]), Decimal(row["quantity"]))
 
     def test_real_frozen_paper_account_and_event_source_are_read_only(self):
-        from demo_execution_service import PaperEventSource
+        from core.demo.runtime.demo_execution_service import PaperEventSource
         from strategy_factorial import load_factorial_specs
         from strategy_simulation import StrategySimulation
         definition = next(row for row in load_factorial_specs()

@@ -14,8 +14,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from core.demo.exchange.binance.binance_demo_credentials import DemoCredentials
-from demo_api import DemoApi, DemoApiError, MAX_BODY_BYTES, PREFIX, handle_demo_request
-from demo_runner_controller import DemoHandoffError
+from core.demo.demo_api import DemoApi, DemoApiError, MAX_BODY_BYTES, PREFIX, handle_demo_request
+from core.demo.runtime.demo_runner_controller import DemoHandoffError
 
 
 ORIGIN = "http://127.0.0.1:8888"
@@ -62,7 +62,7 @@ def acceptance_approval_event(**updates):
 
 class AcceptanceApprovalAuthorityTests(unittest.TestCase):
     def test_only_matching_human_approval_from_the_immutable_ledger_can_enable_a_round(self):
-        from demo_api import _read_acceptance_approval
+        from core.demo.demo_api import _read_acceptance_approval
         store = AcceptanceAuthorityStore([acceptance_approval_event()])
         self.assertEqual(_read_acceptance_approval(store, "verified-account"), {
             "round_id": "round-1", "environment": "binance_demo",
@@ -75,7 +75,7 @@ class AcceptanceApprovalAuthorityTests(unittest.TestCase):
             "demo-acceptance/" + hashlib.sha256(b"verified-account").hexdigest()))
 
     def test_revocation_takes_effect_on_the_next_provider_read(self):
-        from demo_api import _read_acceptance_approval
+        from core.demo.demo_api import _read_acceptance_approval
         first = acceptance_approval_event()
         store = AcceptanceAuthorityStore([first])
         self.assertEqual(_read_acceptance_approval(store, "verified-account")["status"], "active")
@@ -85,7 +85,7 @@ class AcceptanceApprovalAuthorityTests(unittest.TestCase):
         self.assertIsNone(_read_acceptance_approval(store, "verified-account"))
 
     def test_malformed_automatic_mismatched_or_broken_chain_cannot_authorize_entries(self):
-        from demo_api import _read_acceptance_approval
+        from core.demo.demo_api import _read_acceptance_approval
         for updates in ({"human_confirmed": False}, {"environment": "live"},
                         {"account_scope": "other-account"}, {"rule_hash": "bad"},
                         {"previous_event_id": "unknown"}, {"approved_by": ""},
@@ -99,7 +99,7 @@ class AcceptanceApprovalAuthorityTests(unittest.TestCase):
                                                    "verified-account"))
 
     def test_missing_account_scope_never_looks_up_an_unscoped_approval(self):
-        from demo_api import _read_acceptance_approval
+        from core.demo.demo_api import _read_acceptance_approval
         store = AcceptanceAuthorityStore([acceptance_approval_event()])
         for scope in (None, "", " padded " ):
             self.assertIsNone(_read_acceptance_approval(store, scope))
@@ -315,7 +315,7 @@ class DemoApiTests(unittest.TestCase):
     def test_evidence_get_reads_database_evidence_without_network_or_credentials(self):
         reader = Mock(return_value={"environment": "binance_demo", "questions": {"live": "unknown"}})
         self.ledger.virtual_account_key = "selected-demo-ledger"
-        with patch.dict("sys.modules", {"demo_evidence": Mock(read_demo_evidence=reader)}):
+        with patch.dict("sys.modules", {"core.demo.evidence.demo_evidence": Mock(read_demo_evidence=reader)}):
             result = self.api.get("/evidence")
         reader.assert_called_once_with(self.data, virtual_account_key="selected-demo-ledger")
         self.assertEqual(result["questions"]["live"], "unknown")
@@ -627,7 +627,7 @@ class DemoApiTests(unittest.TestCase):
         self.api.session_factory = Mock()
         self.assertEqual(self.api.get("/fills", session="demo_default")["items"], [])
         reader = Mock(return_value={"environment": "binance_demo", "binding": None})
-        with patch.dict("sys.modules", {"demo_evidence": Mock(read_demo_evidence=reader)}):
+        with patch.dict("sys.modules", {"core.demo.evidence.demo_evidence": Mock(read_demo_evidence=reader)}):
             self.api.get("/evidence", session="demo_default")
         reader.assert_called_once_with(self.data, virtual_account_key="demo_default")
         self.api.session_factory.assert_not_called()
@@ -635,7 +635,7 @@ class DemoApiTests(unittest.TestCase):
         self.credentials.load_credentials.assert_not_called()
 
     def test_saved_account_fingerprint_blocks_key_rotation_through_an_empty_new_ledger(self):
-        from demo_runner_controller import STATE_KEY
+        from core.demo.runtime.demo_runner_controller import STATE_KEY
         self.credentials.status.return_value = {"configured": True,
             "fingerprint": hashlib.sha256(b"new-key").hexdigest()[:16]}
         self.data.get_document.side_effect = lambda key, default=None: (
@@ -646,21 +646,21 @@ class DemoApiTests(unittest.TestCase):
         self.credentials.save_credentials.assert_not_called()
 
     def test_api_factory_restores_active_namespace_instead_of_returning_to_default(self):
-        from demo_api import create_demo_api
-        from demo_runner_controller import STATE_KEY
+        from core.demo.demo_api import create_demo_api
+        from core.demo.runtime.demo_runner_controller import STATE_KEY
         key = "demo_strategy_" + "d" * 32
         self.data.get_document.side_effect = lambda name, default=None: (
             {"virtualAccountKey": key, "selectedAccountId": "selected"} if name == STATE_KEY else default)
-        with patch("demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore") as factory, \
-                patch("demo_runner_controller.DemoRunnerController") as controller_factory:
+        with patch("core.demo.demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore") as factory, \
+                patch("core.demo.runtime.demo_runner_controller.DemoRunnerController") as controller_factory:
             api = create_demo_api(self.data, auth_dir=Path("/unused-offline-auth"))
         factory.assert_called_once_with(self.data, virtual_account_key=key)
         self.assertIs(api.demo_store, controller_factory.return_value.demo_store)
 
     def test_production_factory_requires_server_side_acceptance_approval(self):
-        from demo_api import create_demo_api
-        with patch("demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore"), \
-                patch("demo_runner_controller.DemoRunnerController") as factory, \
+        from core.demo.demo_api import create_demo_api
+        with patch("core.demo.demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore"), \
+                patch("core.demo.runtime.demo_runner_controller.DemoRunnerController") as factory, \
                 patch.dict(os.environ, {"QUANT_DEMO_RISK_ACCOUNT_SCOPE": "verified-account"}):
             create_demo_api(self.data, auth_dir=Path("/unused-offline-auth"))
         options = factory.call_args.kwargs
@@ -669,8 +669,8 @@ class DemoApiTests(unittest.TestCase):
         self.assertEqual(options["risk_account_scope"], "verified-account")
         # 没有批准证据时返回空值；HTTP 请求不能自己批准自己。
         empty_store = AcceptanceAuthorityStore([])
-        with patch("demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore"), \
-                patch("demo_runner_controller.DemoRunnerController") as empty_factory, \
+        with patch("core.demo.demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore"), \
+                patch("core.demo.runtime.demo_runner_controller.DemoRunnerController") as empty_factory, \
                 patch.dict(os.environ, {"QUANT_DEMO_RISK_ACCOUNT_SCOPE": "verified-account"}):
             create_demo_api(empty_store, auth_dir=Path("/unused-offline-auth"))
         self.assertIsNone(empty_factory.call_args.kwargs["acceptance_round_provider"]())

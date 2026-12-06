@@ -10,9 +10,9 @@ import time
 
 from core.demo.storage.demo_command_store import DemoCommandStore, FrozenCommandBinding, _hash, _id, _stamp, SHA
 from core.demo.storage.demo_evidence_store import DemoEvidenceStore
-from demo_runner_controller import DemoRunnerController
+from core.demo.runtime.demo_runner_controller import DemoRunnerController
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("demo_writer")
 FALSE_FLAGS = {'execution_complete': False, 'source_authenticated': False,
                'acceptance_eligible': False, 'production_authorized': False}
 
@@ -161,7 +161,7 @@ class DemoWriterDriver:
                     if not identity_matches:
                         reason = 'writer_identity_mismatch'
                     else:
-                        from demo_runner_controller import SHARED_STATE_KEY, STATE_KEY
+                        from core.demo.runtime.demo_runner_controller import SHARED_STATE_KEY, STATE_KEY
 
                         phase = '全局数据库结构'
                         data_schema = self.controller.data_store.check_schema()

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 import unittest
 
-from demo_candle_source import closed_demo_candle
+from core.demo.runtime.demo_candle_source import closed_demo_candle
 
 
 PAIR = "BTC/USDT:USDT"

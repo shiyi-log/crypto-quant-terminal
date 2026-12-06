@@ -22,8 +22,8 @@ from core.demo.exchange.binance.binance_demo_adapter import (
     DemoRequestError, DemoSafetyError, DemoSubmissionUnknown,
     stable_client_order_id, summarize_fill_fees, normalize_order,
 )
-from demo_execution_service import derive_round_trips
-from demo_second_level_signals import POLICY_HASH, SecondLevelPaperControl, frozen_policy
+from core.demo.runtime.demo_execution_service import derive_round_trips
+from core.demo.experiments.demo_second_level_signals import POLICY_HASH, SecondLevelPaperControl, frozen_policy
 
 VERSION = "finite-second-level-demo-v1"
 STRATEGY = "second_level_obi_research"

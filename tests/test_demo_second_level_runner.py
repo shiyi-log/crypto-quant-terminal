@@ -6,11 +6,11 @@ import json
 import unittest
 
 from core.demo.exchange.binance.binance_demo_adapter import DemoExchangeRejected, DemoSafetyError, DemoSubmissionUnknown
-from demo_second_level_runner import (
+from core.demo.experiments.demo_second_level_runner import (
     SecondLevelConfig, build_entry_plan, recover_second_level_session,
     expected_risk_gate_target_binding, run_second_level_session, _Session,
 )
-from demo_second_level_signals import POLICY_HASH, frozen_policy
+from core.demo.experiments.demo_second_level_signals import POLICY_HASH, frozen_policy
 
 PAIR = "BTC/USDT:USDT"
 _DEFAULT_GATE = object()

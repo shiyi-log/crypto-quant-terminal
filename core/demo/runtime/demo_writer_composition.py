@@ -8,11 +8,11 @@ from pathlib import Path
 from core.storage.data_store import DataStore
 from core.demo.storage.demo_command_store import DemoCommandStore
 from core.demo.storage.demo_evidence_store import DemoEvidenceStore
-from demo_runner_controller import DemoRunnerController
+from core.demo.runtime.demo_runner_controller import DemoRunnerController
 from core.demo.storage.demo_store import DemoStore
-from demo_writer import DemoWriterDriver, FrozenWriterTarget
+from core.demo.runtime.demo_writer import DemoWriterDriver, FrozenWriterTarget
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("demo_writer_composition")
 
 
 def create_demo_writer_driver(data_store, target, *, credential_provider, lock_path=None,

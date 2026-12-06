@@ -23,7 +23,7 @@ from core.runtime.gate_registry import GateRegistry
 
 DEMO_POLICY_VERSION = "binance-demo-single-paper-v1"
 HOST = "demo-fapi.binance.com"
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("__main__" if __name__ == "__main__" else "demo_execution_service")
 TERMINAL = {"filled", "canceled", "cancelled", "rejected", "expired",
             ABSENT_LOOKUP_TERMINAL_STATUS}
 ACTUAL_STOP_EXECUTION_MODE = "close_confirmed_closed_candle_poll_reduce_only_market"
@@ -313,7 +313,7 @@ class PaperEventSource:
         return rows
 
     def closed_candle(self, pair, timeframe, candle_ms=None):
-        from demo_candle_source import closed_demo_candle
+        from core.demo.runtime.demo_candle_source import closed_demo_candle
         return closed_demo_candle(self.store, pair, timeframe, now_ms=self.clock_ms(),
                                   candle_ms=candle_ms)
 

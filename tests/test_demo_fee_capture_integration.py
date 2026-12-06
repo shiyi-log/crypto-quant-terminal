@@ -17,7 +17,7 @@ import ccxt
 
 from core.demo.exchange.binance.binance_demo_adapter import ALLOWED_PAIRS, PAIR_SYMBOLS, BinanceDemoAdapter
 from core.storage.data_store import DataStore
-from demo_fee_capture import expected_risk_gate_target_binding
+from core.demo.experiments.demo_fee_capture import expected_risk_gate_target_binding
 from core.demo.storage.demo_store import DemoStore
 from tests.test_demo_contract_integration import ExchangeStub
 

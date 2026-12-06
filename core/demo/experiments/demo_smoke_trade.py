@@ -17,7 +17,7 @@ from core.demo.exchange.binance.binance_demo_adapter import (
     DemoRequestError, DemoSafetyError, DemoSubmissionUnknown,
     stable_client_order_id, summarize_fill_fees,
 )
-from demo_execution_service import derive_round_trips
+from core.demo.runtime.demo_execution_service import derive_round_trips
 
 VERSION = "manual-demo-open-close-v1"
 TERMINAL = {"FILLED", "CANCELED", "EXPIRED", "REJECTED", "EXPIRED_IN_MATCH"}

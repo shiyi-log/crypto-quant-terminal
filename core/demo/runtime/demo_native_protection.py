@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, local
 
 from core.demo.exchange.binance.binance_demo_adapter import stable_client_order_id
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("demo_native_protection")
 SAFE_ID = re.compile(r'[A-Za-z0-9_.:/@-]{1,160}\Z')
 CLIENT_ID = re.compile(r'qd-[a-f0-9]{32}\Z')
 PAIRS = {'BTC/USDT:USDT', 'ETH/USDT:USDT', 'TRX/USDT:USDT'}

@@ -4,7 +4,7 @@ from decimal import Decimal
 import unittest
 
 from core.demo.exchange.binance.binance_demo_adapter import DemoSafetyError, DemoSubmissionUnknown
-from demo_fee_capture import expected_risk_gate_target_binding
+from core.demo.experiments.demo_fee_capture import expected_risk_gate_target_binding
 
 
 PAIR = "BTC/USDT:USDT"
@@ -368,7 +368,7 @@ class FeeCaptureTests(unittest.TestCase):
                 "target_binding": binding,
                 "target_binding_hash": research_ledger.risk_gate_target_binding_hash(binding),
             }
-        from demo_fee_capture import run_fee_capture
+        from core.demo.experiments.demo_fee_capture import run_fee_capture
         return run_fee_capture(self.adapter, self.ledger, **options)
 
     def assert_protected_flat(self, report):

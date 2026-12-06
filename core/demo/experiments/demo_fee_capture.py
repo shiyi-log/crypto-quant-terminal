@@ -17,7 +17,7 @@ from core.demo.exchange.binance.binance_demo_adapter import (
     ALLOWED_PAIRS, DEMO_HOST, DemoExchangeRejected, DemoRequestError,
     DemoSafetyError, DemoSubmissionUnknown, stable_client_order_id,
 )
-from demo_execution_service import derive_round_trips
+from core.demo.runtime.demo_execution_service import derive_round_trips
 
 VERSION = "binance-demo-fee-capture-v1"
 STRATEGY_ID = "manual_fee_capture"

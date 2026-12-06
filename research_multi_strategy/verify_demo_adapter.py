@@ -17,7 +17,7 @@ SELF = Path(__file__).resolve()
 SOURCE_PATHS = (
     "core/demo/exchange/binance/binance_demo_adapter.py", "core/demo/exchange/binance/binance_demo_credentials.py",
     "core/demo/storage/demo_store.py",
-    "demo_execution_service.py", "demo_runner_controller.py", "demo_api.py",
+    "core/demo/runtime/demo_execution_service.py", "core/demo/runtime/demo_runner_controller.py", "core/demo/demo_api.py",
     "database/demo_schema.sql", "database/demo_credentials_schema.sql",
 )
 

@@ -12,13 +12,13 @@ import threading
 import time
 import uuid
 
-from demo_execution_service import DemoExecutionService, DemoRunnerConfig, PaperEventSource
+from core.demo.runtime.demo_execution_service import DemoExecutionService, DemoRunnerConfig, PaperEventSource
 
 STATE_KEY = "binance_demo_runner_controller.json"
 SHARED_STATE_KEY = "binance_demo_shared_sessions.json"
 SHARED_POLICY = "one_way_dynamic_pair_exclusive_v1"
 MAX_SHARED_SESSIONS = 6
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("demo_runner_controller")
 
 
 class DemoHandoffError(RuntimeError):
@@ -64,7 +64,7 @@ class DemoRunnerController:
             adapter_factory = BinanceDemoAdapter
         self.adapter_factory = adapter_factory
         self.paper = paper_source or PaperEventSource(data_store, clock_ms=clock_ms)
-        self.lock_path = Path(lock_path or Path(__file__).parent / "database/runtime/binance_demo_runner.lock")
+        self.lock_path = Path(lock_path or Path(__file__).parents[3] / "database/runtime/binance_demo_runner.lock")
         self.clock_ms = clock_ms
         if ledger_factory is None:
             from core.demo.storage.demo_store import DemoStore
@@ -263,7 +263,7 @@ class DemoRunnerController:
         # invert service/coordinator locking during the first attachment.
         with self._account_cycle_lock:
             if self._account_coordinator is None:
-                from demo_shared_account import SharedDemoAccount
+                from core.demo.runtime.demo_shared_account import SharedDemoAccount
                 coordinator = SharedDemoAccount(self.demo_store)
                 coordinator.lock = self._account_cycle_lock
                 self._account_coordinator = coordinator
@@ -393,7 +393,7 @@ class DemoRunnerController:
             self._external_operation_lock.release()
 
     def _activate_external_locked(self, target, *, command_store):
-        from demo_writer import FrozenWriterTarget
+        from core.demo.runtime.demo_writer import FrozenWriterTarget
         if self.driver_mode != 'external_paused' or type(target) is not FrozenWriterTarget:
             raise DemoHandoffError('demo_external_driver_required', 'external writer mode is required')
         target = FrozenWriterTarget(target.binding, strategy_id=target.strategy_id,
@@ -785,7 +785,7 @@ class DemoRunnerController:
                 runtime = self.safety_runtime_factory(account_scope=scope, ledger=ledger,
                     adapter=adapter, account_lock=self._account_cycle_lock,
                     strategy_id=str(account_id), acceptance_round=copy.deepcopy(self._acceptance_round))
-                from demo_safety_runtime import SafetyRuntime
+                from core.demo.runtime.demo_safety_runtime import SafetyRuntime
                 if not isinstance(runtime, SafetyRuntime):
                     raise ValueError("内部安全工厂未返回 SafetyRuntime")
                 runtime.bind(service)

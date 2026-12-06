@@ -11,6 +11,10 @@
 | `core/market/orderflow/` | 订单流检测、成熟度、查询与投影 |
 | `core/market/storage/` | K 线、订单流写入、归档及存储值对象 |
 | `core/demo/policy/` | Demo 账户政策、风险、准入、对账和成本规则 |
+| `core/demo/evidence/` | Demo 证据采集、验收与只读查询 |
+| `core/demo/runtime/` | Demo 执行、原生保护、账户协调和 writer |
+| `core/demo/experiments/` | Demo 手续费、秒级信号与冒烟实验实现 |
+| `core/demo/demo_api.py` | Demo HTTP 路由及其权限适配 |
 | `core/demo/storage/` | Demo 表结构与订单、证据、命令和风险预占仓储 |
 | `core/demo/exchange/binance/` | Binance Demo 交易和专用凭据适配 |
 | `core/execution/` | 强平、费用、滑点、档位与执行预检计算 |
@@ -31,7 +35,6 @@
 | --- | --- |
 | `core/api/` | 认证、HTTP 路由和代理适配 |
 | `core/runtime/` | 运行配置、服务监督、端口选择、健康检查和日志 |
-| `core/demo/` | 逐步归位 Demo 运行、证据接线与实验；政策、仓储和交易所适配分别维护 |
 | `core/research/` | 尚未迁移的策略和模拟实现 |
 | `tools/` | 截图等独立操作工具，例如 `tools/shot.py`，由 `manage.py shot` 调用 |
 

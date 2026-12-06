@@ -12,9 +12,9 @@ import re
 import time
 
 from core.demo.policy.demo_entry_decision import propose_entry_decision
-from demo_native_protection import NativeProtectionCoordinator
+from core.demo.runtime.demo_native_protection import NativeProtectionCoordinator
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("demo_safety_runtime")
 
 
 class SafetyRuntime:

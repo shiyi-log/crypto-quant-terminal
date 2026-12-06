@@ -4,7 +4,7 @@ import unittest
 import uuid
 
 from core.storage.data_store import DataStore
-from demo_second_level_runner import (
+from core.demo.experiments.demo_second_level_runner import (
     SecondLevelConfig, expected_risk_gate_target_binding,
     recover_second_level_session, run_second_level_session,
 )

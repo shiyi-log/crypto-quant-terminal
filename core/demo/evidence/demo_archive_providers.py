@@ -278,7 +278,7 @@ def archive_runtime_factory(bridge):
                     or acceptance_round['status'] != 'active'):
                 raise ValueError('acceptance binding mismatch')
         from core.demo.storage.demo_risk_reservation_store import DemoRiskReservationStore
-        from demo_safety_runtime import SafetyRuntime
+        from core.demo.runtime.demo_safety_runtime import SafetyRuntime
         reservations = DemoRiskReservationStore(ledger.store, account_scope, ledger.virtual_account_key)
         return SafetyRuntime(reservations, account_scope=account_scope, account_lock=account_lock,
             context_provider=bridge.context_provider, entry_source_provider=bridge.entry_source_provider,

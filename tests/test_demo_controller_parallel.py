@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from demo_runner_controller import (
+from core.demo.runtime.demo_runner_controller import (
     DemoHandoffError, DemoRunnerController, MAX_SHARED_SESSIONS, SHARED_STATE_KEY, STATE_KEY,
 )
 
@@ -133,7 +133,7 @@ class ParallelTests(unittest.TestCase):
         self.adapter.fetch_position_mode.return_value = {"hedged": False}
         self.created = []
         self.start_hook = None
-        self.patcher = patch("demo_runner_controller.DemoExecutionService", side_effect=self.make_service)
+        self.patcher = patch("core.demo.runtime.demo_runner_controller.DemoExecutionService", side_effect=self.make_service)
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
         self.controller = self.make_controller()

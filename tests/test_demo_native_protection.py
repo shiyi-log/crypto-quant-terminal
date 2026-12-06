@@ -174,8 +174,8 @@ def setup():
 
 
 def coordinator(setup):
-    assert importlib.util.find_spec('demo_native_protection'), 'native protection coordinator missing'
-    module = importlib.import_module('demo_native_protection')
+    assert importlib.util.find_spec('core.demo.runtime.demo_native_protection'), 'native protection coordinator missing'
+    module = importlib.import_module('core.demo.runtime.demo_native_protection')
     trace, ledger, exchange = setup
     return module.NativeProtectionCoordinator(
         ledger, exchange, account_id='account-1', account_lock=RLock(),
@@ -531,7 +531,7 @@ def test_regressing_get_is_not_fresh_coverage(setup):
 
 
 def test_io_completion_time_advances_and_does_not_use_stale_entry_snapshot(setup):
-    from demo_native_protection import NativeProtectionCoordinator
+    from core.demo.runtime.demo_native_protection import NativeProtectionCoordinator
     trace, ledger, exchange = setup
     clock = [0]
     original = exchange.fetch_conditional_order
@@ -552,7 +552,7 @@ def test_io_completion_time_advances_and_does_not_use_stale_entry_snapshot(setup
 
 
 def test_slow_unknown_submit_requests_fallback_with_mandatory_position_refresh(setup):
-    from demo_native_protection import NativeProtectionCoordinator
+    from core.demo.runtime.demo_native_protection import NativeProtectionCoordinator
     trace, ledger, exchange = setup
     clock = [0]
     captured = []
@@ -610,7 +610,7 @@ def test_later_partial_fill_has_distinct_fallback_key_but_restart_reuses_it(setu
 
 
 def test_market_which_expires_during_gets_cannot_move_stop(setup):
-    from demo_native_protection import NativeProtectionCoordinator
+    from core.demo.runtime.demo_native_protection import NativeProtectionCoordinator
     coordinator(setup).protect(plan(), position(), now_ms=1100)
     trace, ledger, exchange = setup
     trace.clear()

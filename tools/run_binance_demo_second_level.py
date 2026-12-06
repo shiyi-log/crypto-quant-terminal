@@ -27,12 +27,12 @@ sys.path.insert(0, str(ROOT))
 
 from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter, DEMO_HOST  # noqa: E402
 from core.storage.data_store import DataStore  # noqa: E402
-from demo_api import create_demo_api  # noqa: E402
-from demo_second_level_runner import (  # noqa: E402
+from core.demo.demo_api import create_demo_api  # noqa: E402
+from core.demo.experiments.demo_second_level_runner import (  # noqa: E402
     SecondLevelConfig, expected_risk_gate_target_binding,
     recover_second_level_session, run_second_level_session,
 )
-from demo_second_level_signals import (  # noqa: E402
+from core.demo.experiments.demo_second_level_signals import (  # noqa: E402
     FrozenSecondLevelSignalSource, POLICY_HASH, latest_closed_snapshot,
 )
 from core.demo.storage.demo_store import DemoStore  # noqa: E402

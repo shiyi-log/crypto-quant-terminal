@@ -10,7 +10,7 @@ import uuid
 
 from core.demo.exchange.binance.binance_demo_credentials import DemoCredentialStore
 from core.storage.data_store import DataStore
-from demo_api import DemoApi, DemoApiError
+from core.demo.demo_api import DemoApi, DemoApiError
 from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 

@@ -466,7 +466,7 @@ Demo 是前向研究假设与准入证据的一项；不自动上线、不宣称
 只读账户预检：
 
 ```bash
-uv run python demo_execution_service.py --account YOUR_FROZEN_PAPER_ACCOUNT
+uv run python -m core.demo.runtime.demo_execution_service --account YOUR_FROZEN_PAPER_ACCOUNT
 ```
 
 此命令不读取 Demo 密钥、不连接交易所、不下单。离线测试覆盖幂等提交、未知结果恢复、

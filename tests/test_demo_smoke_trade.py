@@ -3,7 +3,7 @@ import unittest
 from decimal import Decimal
 
 from core.demo.exchange.binance.binance_demo_adapter import DemoSubmissionUnknown, DemoSafetyError
-from demo_smoke_trade import run_smoke_trade, _common_step, VERSION, _hash
+from core.demo.experiments.demo_smoke_trade import run_smoke_trade, _common_step, VERSION, _hash
 
 
 def smoke_gate_proof(*, account_scope="offline-test-account", max_notional_usdt="75",

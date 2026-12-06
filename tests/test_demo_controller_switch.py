@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from demo_runner_controller import DemoHandoffError, DemoRunnerController, STATE_KEY
+from core.demo.runtime.demo_runner_controller import DemoHandoffError, DemoRunnerController, STATE_KEY
 
 
 class Documents:
@@ -120,7 +120,7 @@ class SwitchTests(unittest.TestCase):
             self.created.append(service)
             return service
 
-        patcher = patch("demo_runner_controller.DemoExecutionService", side_effect=service_factory)
+        patcher = patch("core.demo.runtime.demo_runner_controller.DemoExecutionService", side_effect=service_factory)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.controller = self.make_controller()
@@ -523,7 +523,7 @@ class RiskGateTests(unittest.TestCase):
         service = Service(adapter, ledger, Mock(), SimpleNamespace(
             strategy_id="frozen", virtual_account_key="demo_default", max_notional_usdt="1000"))
         with tempfile.TemporaryDirectory() as temp, patch(
-                "demo_runner_controller.DemoExecutionService", return_value=service), patch(
+                "core.demo.runtime.demo_runner_controller.DemoExecutionService", return_value=service), patch(
                 "core.research.research_ledger.require_closed_risk_gate", return_value=gate) as require_gate:
             controller = DemoRunnerController(
                 data, ledger, credentials, adapter_factory, paper_source=paper,

@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest.mock import Mock
 
-from demo_runner_controller import DemoHandoffError, DemoRunnerController, STATE_KEY
+from core.demo.runtime.demo_runner_controller import DemoHandoffError, DemoRunnerController, STATE_KEY
 
 
 class Documents:

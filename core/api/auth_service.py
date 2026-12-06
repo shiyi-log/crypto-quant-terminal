@@ -187,7 +187,7 @@ def get_demo_api():
     if _demo_api is None:
         with _demo_api_lock:
             if _demo_api is None:
-                from demo_api import create_demo_api
+                from core.demo.demo_api import create_demo_api
                 _demo_api = create_demo_api(get_store(), auth_dir=Path(AUTH_DIR),
                                             gate_registry=get_gate_registry())
     return _demo_api
@@ -656,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._local_orderflow_stats()
 
     def _local_binance_demo(self, method):
-        from demo_api import handle_demo_request
+        from core.demo.demo_api import handle_demo_request
         return handle_demo_request(self, method=method, verify_token=verify_token,
                                    allowed_origins=browser_origins(), api_provider=get_demo_api)
 

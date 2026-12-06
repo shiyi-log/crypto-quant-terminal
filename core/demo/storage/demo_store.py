@@ -723,7 +723,7 @@ class DemoStore:
         conflicts = sum(row["commission_conflict_count"] for row in fees)
         # Keep the runner status and account-level metrics on one population
         # definition. Import lazily to avoid a module import cycle at startup.
-        from demo_execution_service import attempted_entry_outcomes
+        from core.demo.runtime.demo_execution_service import attempted_entry_outcomes
         entry_metrics = attempted_entry_outcomes(_serializable(order_rows),
                                                  _serializable(rejection_records))
         return {"environment": self.environment, "virtual_account_key": self.virtual_account_key,

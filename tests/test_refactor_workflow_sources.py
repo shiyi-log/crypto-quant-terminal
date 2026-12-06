@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_refactor_backend_modules_are_compiled_and_linted_in_ci_and_cd(workflow, command):
     required = {
         "core/runtime/manage.py",
-        "demo_acceptance_service.py",
+        "core/demo/evidence/demo_acceptance_service.py",
         "core/demo/evidence/demo_account_collector.py",
         "core/demo/evidence/demo_collection_run.py",
         "core/demo/exchange/binance/binance_demo_adapter.py",
@@ -25,7 +25,7 @@ def test_refactor_backend_modules_are_compiled_and_linted_in_ci_and_cd(workflow,
         "core/demo/storage/demo_schema.py",
         "core/demo/storage/demo_store.py",
         "core/demo/evidence/demo_equity_observation.py",
-        "demo_safety_runtime.py",
+        "core/demo/runtime/demo_safety_runtime.py",
         "core/demo/evidence/demo_archive_providers.py",
         "core/research/research_artifact_verifier.py",
         "core/research/research_ledger.py",

@@ -262,15 +262,63 @@ class ProxyTradingAuditContractTests(_AuthContractCase):
         self.assertEqual(result["upstream_status"], 403)
         self.assertEqual(self.urlopen.call_count, 2)
 
-    def test_read_only_trade_query_does_not_write_audit(self):
+    def test_read_only_get_routes_use_their_own_upstream_and_preserve_query(self):
         self.handler.command = "GET"
-        self.handler.path = "/api/v1/trade/7"
-        self.handler._read_body.return_value = b""
+        self.handler.headers = {"Authorization": "Bearer test-only-ui-token"}
+        del self.handler._bearer  # Exercise the real Authorization header parser.
         self.handler._read_body.side_effect = None
-        self.assertEqual(self.proxy()[0], 200)
+        self.handler._read_body.return_value = b""
+        self.upstream_response = self._response({"trade_id": 7})
+        cases = (
+            ("/api/v1/trade/7?pair=BTC%2FUSDT%3AUSDT&offset=0",
+             "http://bot.invalid/api/v1/trade/7?pair=BTC%2FUSDT%3AUSDT&offset=0",
+             "test-only-bot-token"),
+            ("/api/web/v1/backtest/history?file=sample%2B1&limit=2",
+             "http://web.invalid/api/v1/backtest/history?file=sample%2B1&limit=2",
+             "test-only-web-token"),
+        )
+        with (
+            patch.object(self.auth, "FT_BASE", "http://bot.invalid"),
+            patch.object(self.auth, "FT_WEB_BASE", "http://web.invalid"),
+            patch.object(self.auth, "ft_token", return_value="test-only-bot-token"),
+            patch.object(self.auth, "ft_web_token", return_value="test-only-web-token"),
+        ):
+            for path, upstream_url, token in cases:
+                with self.subTest(path=path):
+                    self.handler.path = path
+                    self.verify.reset_mock()
+                    self.urlopen.reset_mock()
+                    self.assertEqual(self.handler.do_GET(), (200, {"trade_id": 7}))
+                    self.verify.assert_called_once_with("test-only-ui-token")
+                    self.urlopen.assert_called_once()
+                    request = self.urlopen.call_args.args[0]
+                    self.assertEqual(request.full_url, upstream_url)
+                    self.assertEqual(request.get_method(), "GET")
+                    self.assertEqual(request.get_header("Authorization"), f"Bearer {token}")
+                    self.assertIsNone(request.data)
         self.append.assert_not_called()
         self.store_patch.assert_not_called()
-        self.urlopen.assert_called_once()
+
+    def test_unauthenticated_get_does_not_fetch_either_upstream_token_or_dispatch(self):
+        self.handler.command = "GET"
+        self.handler.headers = {}
+        del self.handler._bearer
+        self.handler._read_body.side_effect = None
+        self.handler._read_body.return_value = b""
+        self.verify.return_value = None
+        with (
+            patch.object(self.auth, "ft_token") as bot_token,
+            patch.object(self.auth, "ft_web_token") as web_token,
+        ):
+            for path in ("/api/v1/trade/7", "/api/web/v1/backtest/history"):
+                with self.subTest(path=path):
+                    self.handler.path = path
+                    self.verify.reset_mock()
+                    self.assertEqual(self.handler.do_GET()[0], 401)
+                    self.verify.assert_called_once_with(None)
+        bot_token.assert_not_called()
+        web_token.assert_not_called()
+        self.urlopen.assert_not_called()
 
     def test_only_allowlisted_target_is_persisted_not_tokens_or_payload_secrets(self):
         self.body.update({

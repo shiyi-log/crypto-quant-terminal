@@ -23,6 +23,12 @@ def api():
         pytest.fail("durable research registry implementation missing")
 
 
+def test_research_registry_exposes_no_demo_order_write_capability():
+    registry = api().ResearchRegistryStore(object(), "research-only")
+    assert not callable(getattr(registry, "reserve_order", None))
+    assert not callable(getattr(registry, "claim_submission", None))
+
+
 @pytest.fixture(scope="module")
 def data():
     dsn = os.getenv("QUANT_TEST_DATABASE_URL")
@@ -139,6 +145,13 @@ def test_family_uses_real_pure_freeze_and_resolves_all_registered_versions(regis
         registry.register_family(
             changed, dataset_version_id="dataset-v1", strategy_version_id="strategy-v1"
         )
+
+
+def test_family_reads_stay_within_the_research_account(registry):
+    other = api().ResearchRegistryStore(registry.store, "empty-research-account")
+    assert other.check_schema() is True
+    assert other.get_family(family_spec()["family_id"]) is None
+    assert frozen(registry)["dataset_version_id"] == "dataset-v1"
 
 
 def test_version_exact_retry_conflict_and_missing_family_reference(registry):

@@ -1,6 +1,6 @@
 # Demo 账户与全类型资金流采集
 
-`demo_account_collector.py` 是只读编排模块，没有线程、定时服务、数据库连接或
+`core/demo/evidence/demo_account_collector.py` 是只读编排模块，没有线程、定时服务、数据库连接或
 交易命令。调用者注入受守卫的 Demo 适配器和不可变归档接口。归档方法返回
 确认提交的回执后，采集结果才能引用该事实；归档失败不当作空响应。
 

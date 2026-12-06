@@ -60,8 +60,8 @@ class MemorySQL:
 
 
 def module():
-    assert importlib.util.find_spec('demo_archive_providers'), '内部归档安全 provider 桥接尚未实现'
-    return importlib.import_module('demo_archive_providers')
+    assert importlib.util.find_spec('core.demo.evidence.demo_archive_providers'), '内部归档安全 provider 桥接尚未实现'
+    return importlib.import_module('core.demo.evidence.demo_archive_providers')
 
 
 def semantic(proof, sources, *, purpose, binding):

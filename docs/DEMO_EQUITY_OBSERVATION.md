@@ -11,7 +11,7 @@
 固定；观察政策另绑定该摘要。政策没有隐式默认值：
 
 ```python
-from demo_equity_observation import DemoEquityObservation, FrozenObservationPolicy
+from core.demo.evidence.demo_equity_observation import DemoEquityObservation, FrozenObservationPolicy
 
 policy = FrozenObservationPolicy(binding, {
     'schema': 'demo-equity-observation-policy-v1',

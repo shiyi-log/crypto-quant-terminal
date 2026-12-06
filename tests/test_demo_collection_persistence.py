@@ -7,8 +7,8 @@ import uuid
 import pytest
 
 from core.storage.data_store import DataStore
-from demo_account_collector import CollectionError
-from demo_collection_run import DemoCollectionRun, FrozenCollectionBinding
+from core.demo.evidence.demo_account_collector import CollectionError
+from core.demo.evidence.demo_collection_run import DemoCollectionRun, FrozenCollectionBinding
 from demo_evidence_store import DemoEvidenceStore, HASHES
 from demo_store import DemoStore
 from runtime_config import load_environment

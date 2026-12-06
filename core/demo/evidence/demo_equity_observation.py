@@ -7,11 +7,12 @@ from datetime import datetime, timezone
 import logging
 import re
 
-from demo_account_collector import _digest, _receipt
-from demo_collection_run import DemoCollectionRun, FrozenCollectionBinding, SCHEMA as COLLECTION_SCHEMA
+from core.demo.evidence.demo_account_collector import _digest, _receipt
+from core.demo.evidence.demo_collection_run import DemoCollectionRun, FrozenCollectionBinding, SCHEMA as COLLECTION_SCHEMA
 from demo_evidence_store import DemoEvidenceStore
 
-LOGGER = logging.getLogger(__name__)
+# 保留迁移前的日志名称，既有过滤规则仍可匹配。
+LOGGER = logging.getLogger('demo_equity_observation')
 SCHEMA = 'demo-equity-observation-v1'
 DECIMAL = re.compile(r'-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?\Z')
 SYMBOL = re.compile(r'[A-Z0-9]{1,40}USDT\Z')

@@ -7,7 +7,7 @@ import logging
 
 import pytest
 
-from demo_collection_run import FrozenCollectionBinding
+from core.demo.evidence.demo_collection_run import FrozenCollectionBinding
 from demo_evidence_store import DemoEvidenceStore
 from tests.test_demo_archive_providers import MemorySQL
 from tests.test_demo_collection_run import EvidenceAdapter, IDENTITY, SCOPE, setup
@@ -16,8 +16,8 @@ from tests.test_demo_account_collector import envelope
 
 
 def module():
-    assert importlib.util.find_spec('demo_equity_observation'), '账户观察生产器尚未实现'
-    return importlib.import_module('demo_equity_observation')
+    assert importlib.util.find_spec('core.demo.evidence.demo_equity_observation'), '账户观察生产器尚未实现'
+    return importlib.import_module('core.demo.evidence.demo_equity_observation')
 
 
 def policy_spec(**changes):

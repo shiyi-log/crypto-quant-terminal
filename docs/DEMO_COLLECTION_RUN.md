@@ -1,6 +1,6 @@
 # Demo 冻结运行与持久采集清单
 
-`demo_collection_run.py` 提供内部只读编排。它不启动线程或服务，不读取凭据，
+`core/demo/evidence/demo_collection_run.py` 提供内部只读编排。它不启动线程或服务，不读取凭据，
 没有 HTTP 路由，也不连接生产 writer。组合根必须显式提供受守卫适配器、
 真实 `DemoEvidenceStore` 和 `FrozenCollectionBinding`。
 

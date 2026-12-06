@@ -16,7 +16,8 @@ import time
 from core.demo.policy.demo_account_reconciliation import EXTERNAL_TYPES, INTERNAL_TYPES, reconcile_account_risk_evidence
 from demo_evidence_store import _request
 
-LOGGER = logging.getLogger(__name__)
+# 保留迁移前的日志名称，既有过滤规则仍可匹配。
+LOGGER = logging.getLogger('demo_account_collector')
 DAY_MS = 86_400_000
 WINDOW_MS = 7 * DAY_MS
 IDENTITY = re.compile(r'[A-Za-z0-9_./:@+-]{1,256}\Z')
@@ -148,7 +149,7 @@ class DemoAccountCollector:
         self._identity_hashes = None
         if run_binding is not None:
             # 显式内部类型绑定；三字段旧归档不会推断或补写运行身份。
-            from demo_collection_run import FrozenCollectionBinding
+            from core.demo.evidence.demo_collection_run import FrozenCollectionBinding
             if (not isinstance(run_binding, FrozenCollectionBinding)
                     or any(run_binding.scope[key] != value for key, value in self.scope.items())):
                 raise ValueError('invalid frozen collection binding')

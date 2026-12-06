@@ -7,11 +7,12 @@ import logging
 import re
 import time
 
-from demo_account_collector import (ARCHIVE_REASONS, CollectionError, DemoAccountCollector,
+from core.demo.evidence.demo_account_collector import (ARCHIVE_REASONS, CollectionError, DemoAccountCollector,
                                     _digest, _receipt, _stamp)
 from demo_evidence_store import DemoEvidenceStore, HASHES, _id, _request
 
-LOGGER = logging.getLogger(__name__)
+# 保留迁移前的日志名称，既有过滤规则仍可匹配。
+LOGGER = logging.getLogger('demo_collection_run')
 SCHEMA = 'demo-collection-manifest-v1'
 SCOPE_FIELDS = ('environment', 'account_id', 'stage_id', 'strategy_version_id', 'run_id')
 COMPONENTS = ('clock_before', 'account_snapshot', 'positions', 'mode',

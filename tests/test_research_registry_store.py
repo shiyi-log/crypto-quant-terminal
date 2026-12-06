@@ -20,7 +20,7 @@ load_environment()
 
 def api():
     try:
-        return importlib.import_module("research_registry_store")
+        return importlib.import_module("core.research.research_registry_store")
     except ModuleNotFoundError:
         pytest.fail("durable research registry implementation missing")
 

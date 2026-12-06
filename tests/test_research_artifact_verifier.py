@@ -11,12 +11,13 @@ import pytest
 
 HOUR = 3_600_000
 YEAR = 365 * 24 * HOUR
+MODULE = 'core.research.research_artifact_verifier'
 
 
 @pytest.fixture
 def verifier():
-    assert importlib.util.find_spec('research_artifact_verifier'), '缺少实际文件核验器'
-    return importlib.import_module('research_artifact_verifier')
+    assert importlib.util.find_spec(MODULE), '缺少实际文件核验器'
+    return importlib.import_module(MODULE)
 
 
 def spec(**changes):
@@ -243,7 +244,7 @@ def test_cli_emits_only_safe_codes_and_deterministic_output(verifier, tmp_path):
     source = write_rows(tmp_path / 'a.jsonl', [candle()])
     frozen = tmp_path / 'spec.json'
     frozen.write_text(json.dumps(spec()))
-    command = [sys.executable, '-m', 'research_artifact_verifier', 'snapshot',
+    command = [sys.executable, '-m', MODULE, 'snapshot',
                '--source', str(source), '--spec', str(frozen), '--output-dir', str(tmp_path),
                '--allow-root', str(tmp_path)]
     first = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -291,7 +292,7 @@ def test_written_bytes_can_be_reverified_for_registry_metadata(verifier, tmp_pat
 
 
 def test_unknown_cli_arguments_do_not_echo_secrets(verifier):
-    result = subprocess.run([sys.executable, '-m', 'research_artifact_verifier',
+    result = subprocess.run([sys.executable, '-m', MODULE,
                              'snapshot', '--SECRET=VERY_PRIVATE'],
                             capture_output=True, text=True, check=False)
     assert result.returncode == 2
@@ -375,7 +376,7 @@ def test_verify_cli_is_real_byte_verification(verifier, tmp_path):
     source = tmp_path / 'artifact.json'
     source.write_bytes(b'{}')
     result = subprocess.run([
-        sys.executable, '-m', 'research_artifact_verifier', 'verify', '--source', str(source),
+        sys.executable, '-m', MODULE, 'verify', '--source', str(source),
         '--allow-root', str(tmp_path), '--expected-sha256', hashlib.sha256(b'{}').hexdigest(),
         '--media-type', 'application/json', '--reference', 'artifact:quality-v1',
     ], capture_output=True, text=True, check=False)
@@ -421,7 +422,7 @@ def test_cli_snapshot_summary_includes_actual_gap_reasons(verifier, tmp_path):
     frozen = tmp_path / 'spec.json'
     frozen.write_text(json.dumps(spec()))
     result = subprocess.run([
-        sys.executable, '-m', 'research_artifact_verifier', 'snapshot', '--source', str(source),
+        sys.executable, '-m', MODULE, 'snapshot', '--source', str(source),
         '--spec', str(frozen), '--output-dir', str(tmp_path), '--allow-root', str(tmp_path),
     ], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr

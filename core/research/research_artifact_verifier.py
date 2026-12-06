@@ -19,7 +19,8 @@ from core.research.research_protocol import (
     assess_candle_coverage,
 )
 
-LOGGER = logging.getLogger(__name__)
+# 模块迁移不改变既有日志分类；通过命令行执行时仍使用 __main__。
+LOGGER = logging.getLogger('__main__' if __name__ == '__main__' else 'research_artifact_verifier')
 MAX_BYTES = 256 * 1024 * 1024
 MAX_LINE_BYTES = 64 * 1024
 MAX_ROWS = 600_000

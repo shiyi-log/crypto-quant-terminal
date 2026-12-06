@@ -38,7 +38,7 @@ JSONL 每行是一个对象，必须显式包含八个字段：
 ## Python 使用
 
 ~~~python
-from research_artifact_verifier import (
+from core.research.research_artifact_verifier import (
     build_candle_snapshot,
     verify_local_artifact,
     write_snapshot,
@@ -74,14 +74,14 @@ metadata = verify_local_artifact(
 项目 Python 环境示例：
 
 ~~~sh
-.venv/bin/python -m research_artifact_verifier snapshot \
+.venv/bin/python -m core.research.research_artifact_verifier snapshot \
   --source /private/tmp/research-input/candles.jsonl \
   --spec /private/tmp/research-input/spec.json \
   --output-dir /private/tmp/research-output \
   --allow-root /private/tmp/research-input \
   --allow-root /private/tmp/research-output
 
-.venv/bin/python -m research_artifact_verifier verify \
+.venv/bin/python -m core.research.research_artifact_verifier verify \
   --source /private/tmp/research-output/实际SHA.json \
   --expected-sha256 实际SHA \
   --media-type application/json \

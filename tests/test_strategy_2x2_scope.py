@@ -5,7 +5,7 @@ import json
 import unittest
 from pathlib import Path
 
-from strategy_2x2_scope import (
+from core.research.strategies.strategy_2x2_scope import (
     ARMS,
     EXPERIMENT_ID,
     EXPERIMENT_STATUS,
@@ -14,7 +14,7 @@ from strategy_2x2_scope import (
     candidate_strategy_id,
     select_focus_specs,
 )
-from strategy_2x2_experiment import build_2x2_candidates
+from core.research.strategies.strategy_2x2_experiment import build_2x2_candidates
 
 
 ROOT = Path(__file__).resolve().parents[1]

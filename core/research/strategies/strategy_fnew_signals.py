@@ -370,7 +370,7 @@ def evaluate_fnew(spec: Mapping[str, Any], candles_by_pair: Mapping[str, Any],
     mapping is required, keyed by the actual spot pairs in ``data_feeds``.
     A stale, gapped or shifted spot sequence cannot be forward-filled.
     """
-    from strategy_fnew import normalize_fnew_spec
+    from core.research.strategies.strategy_fnew import normalize_fnew_spec
 
     normalized = normalize_fnew_spec(spec)
     as_of_ms = _as_of_ms(as_of_utc)
@@ -397,7 +397,7 @@ def evaluate_fnew(spec: Mapping[str, Any], candles_by_pair: Mapping[str, Any],
         reason = normalized["blocked_execution_reason"] or "execution_disabled_by_definition"
         result = _result(normalized, histories, errors)
         if canonical not in SINGLE_STRATEGIES:
-            from strategy_pair_signals import evaluate_pair_fnew
+            from core.research.strategies.strategy_pair_signals import evaluate_pair_fnew
 
             result = evaluate_pair_fnew(normalized, histories, positions or {}, as_of_ms)
             for signal in result["signals"].values():
@@ -411,7 +411,7 @@ def evaluate_fnew(spec: Mapping[str, Any], candles_by_pair: Mapping[str, Any],
                       execution_blockers=list(normalized["execution_blockers"]))
         return _unready(result, reason)
     if canonical not in SINGLE_STRATEGIES:
-        from strategy_pair_signals import evaluate_pair_fnew
+        from core.research.strategies.strategy_pair_signals import evaluate_pair_fnew
 
         # Its frozen selected pair, rather than every eligible research coin,
         # controls the history requirement of an existing atomic position.

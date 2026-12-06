@@ -19,7 +19,7 @@
 | `core/demo/exchange/binance/` | Binance Demo 交易和专用凭据适配 |
 | `core/execution/` | 强平、费用、滑点、档位与执行预检计算 |
 | `core/research/` | 研究协议、统计、两阶段研究合同、登记仓、产物核验、研究账本与策略实验室 |
-| `core/research/strategies/` | 策略数据、费率与基差策略 |
+| `core/research/strategies/` | 策略数据、费率、策略规格、信号和执行模拟 |
 | `core/storage/` | 通用数据仓储与全局迁移器 |
 | `database/migrations/`、`database/demo_migrations/` | 主数据库与 Demo 的独立迁移域，既有 SQL 和校验和随代码保留 |
 | `bot/` | Freqtrade 策略及适配，独立运行环境和私有数据按运维流程管理 |
@@ -35,7 +35,6 @@
 | --- | --- |
 | `core/api/` | 认证、HTTP 路由和代理适配 |
 | `core/runtime/` | 运行配置、服务监督、端口选择、健康检查和日志 |
-| `core/research/` | 尚未迁移的策略和模拟实现 |
 | `tools/` | 截图等独立操作工具，例如 `tools/shot.py`，由 `manage.py shot` 调用 |
 
 新增业务代码放在所属域，测试跟随被测模块组织。跨域调用通过明确接口；业务规则和写入由各自所属域负责，迁移期间只保留一份实现。

@@ -396,22 +396,22 @@ def _rule_hash(spec: dict) -> str:
     # assumptions have an additional independent immutable hash below.
     strategy_id = str(spec.get("strategy_id", ""))
     if strategy_id.startswith(("s32_", "s33_", "s34_", "s35_", "s36_")):
-        from strategy_fnew import fnew_rule_hash, parse_fnew_identity
+        from core.research.strategies.strategy_fnew import fnew_rule_hash, parse_fnew_identity
 
         if parse_fnew_identity(strategy_id) is not None:
             return fnew_rule_hash(spec)
     if strategy_id.startswith("s37_"):
-        from strategy_microstructure import microstructure_rule_hash, parse_microstructure_identity
+        from core.research.strategies.strategy_microstructure import microstructure_rule_hash, parse_microstructure_identity
 
         if parse_microstructure_identity(strategy_id) is not None:
             return microstructure_rule_hash(spec)
-    from strategy_factorial import parse_factorial_identity
+    from core.research.strategies.strategy_factorial import parse_factorial_identity
 
     if parse_factorial_identity(spec.get("strategy_id")) is not None:
-        from strategy_factorial_signals import factorial_rule_hash
+        from core.research.strategies.strategy_factorial_signals import factorial_rule_hash
 
         return factorial_rule_hash(spec)
-    from strategy_signals import strategy_rule_hash
+    from core.research.strategies.strategy_signals import strategy_rule_hash
 
     return strategy_rule_hash(spec)
 
@@ -429,7 +429,7 @@ def _atr_execution_risk(spec: dict, fee: float, exit_fee: float) -> dict | None:
         window = _ms(params.get("atr_window", 14), "atr_window")
         if window < 1:
             raise ValueError("pair atr_window must be positive")
-        from strategy_fnew import LEGACY_PAIRED_NOTIONAL_FORMULA
+        from core.research.strategies.strategy_fnew import LEGACY_PAIRED_NOTIONAL_FORMULA
 
         legacy_paired_formula = (
             spec.get("paired_notional_formula") == LEGACY_PAIRED_NOTIONAL_FORMULA
@@ -1239,7 +1239,6 @@ def apply_closed_batch(state: dict, spec: dict, candles_by_pair: dict, signal: d
                                         session_boundary_ms, identity, timestamp, fingerprint,
                                         previous)
     events: list[dict] = []
-    matrix_mode = bool(identity["execution"].get("leverage_by_symbol"))
     tier_provider = (_tier_snapshot_provider(spec)
                      if identity["execution"].get("liquidation_model") == "binance_tiered"
                      else None)
@@ -1951,7 +1950,7 @@ def _pair_entry_plan(orders: list[dict], prices: dict, model: dict) -> dict | No
         if (evidence["pair_atr_window"] != model["pair_atr_window"]
                 or evidence.get("risk_stop_atr_mult", model["risk_stop_atr_mult"]) != model["risk_stop_atr_mult"]):
             return None
-        from strategy_pair_signals import compute_pair_atr_return
+        from core.research.strategies.strategy_pair_signals import compute_pair_atr_return
 
         entry_prices = {pair: prices[pair] for pair in legs}
         if any(_ms(row["timestamp"]) > orders[0]["signal_candle_ms"]

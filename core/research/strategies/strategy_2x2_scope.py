@@ -136,7 +136,7 @@ def build_candidate_specs(specs: Iterable[Mapping[str, Any]]) -> list[dict[str, 
     stop timing in the execution overlay consumed by ``execution_identity``.
     No account is inserted and no candidate is enabled by this function.
     """
-    from strategy_signals import normalize_spec
+    from core.research.strategies.strategy_signals import normalize_spec
 
     result: list[dict[str, Any]] = []
     for raw in select_focus_specs(specs):

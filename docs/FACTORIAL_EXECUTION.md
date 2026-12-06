@@ -6,7 +6,7 @@
 
 15m层按BTC/ETH执行；1h/1d的独立单资产机制按BTC/ETH/TRX执行。跨资产机制按原机制保留实际腿：s10只有ETH订单、BTC是信号源，s30是BTC/ETH两资产确认。TRX完整5m/15m历史已能回补，但本轮15m因子币池继续按已确认的BTC/ETH范围。
 
-strategy_signals.py 由备用3号独占。新ID、哈希校验及跨资产ATR止损放在 strategy_factorial_signals.py；执行定仓在 strategy_simulation.py；所有新经济规则形成新hash。该适配器不改写旧身份。
+`core/research/strategies/strategy_signals.py` 由备用3号独占。新ID、哈希校验及跨资产ATR止损放在 `core/research/strategies/strategy_factorial_signals.py`；执行定仓在 `core/research/strategies/strategy_simulation.py`；所有新经济规则形成新hash。该适配器不改写旧身份。
 
 以下27个账户创建并显示阻塞原因，不能下新单：
 
@@ -20,11 +20,11 @@ strategy_signals.py 由备用3号独占。新ID、哈希校验及跨资产ATR止
 以下仅复核指标，不生成历史成交：
 
 ```python
-from data_store import DataStore
+from core.storage.data_store import DataStore
 from runtime_config import load_environment
 from core.research.strategies.strategy_data import load_spec_candles, timeframe_milliseconds
-from strategy_factorial import load_factorial_specs
-from strategy_factorial_signals import normalize_factorial_spec, evaluate_factorial
+from core.research.strategies.strategy_factorial import load_factorial_specs
+from core.research.strategies.strategy_factorial_signals import normalize_factorial_spec, evaluate_factorial
 
 load_environment()
 store = DataStore()

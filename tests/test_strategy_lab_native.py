@@ -88,7 +88,7 @@ class NativeCycleTests(TestCase):
         signal = {"strategy_id": spec["strategy_id"], "rule_hash": "test",
                   "ready": True, "warmup": {"ready": True}, "signals":
                   {pair: {"target_side": None}}}
-        with patch("strategy_signals.evaluate", return_value=signal) as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate", return_value=signal) as evaluate:
             service._cycle_native(1_800_001)
         self.assertEqual(evaluate.call_count, 2)
         service.simulation.process_batch.assert_called_once()
@@ -109,7 +109,7 @@ class NativeCycleTests(TestCase):
         signal = {"strategy_id": spec["strategy_id"], "rule_hash": "test",
                   "ready": False, "warmup": {"ready": False}, "signals":
                   {pair: {"target_side": None}}}
-        with patch("strategy_signals.evaluate", return_value=signal):
+        with patch("core.research.strategies.strategy_signals.evaluate", return_value=signal):
             service._native_bootstrap(evaluations)
         self.assertEqual(evaluations[spec["strategy_id"]]["warmup"]["ready"], False)
         self.assertNotEqual(evaluations[spec["strategy_id"]]["warmup"].get("reason"),
@@ -152,7 +152,7 @@ class NativeCycleTests(TestCase):
             with self.subTest(timeframe=timeframe):
                 service, _rows, signal, interval = self.native_service(timeframe)
                 service.native_last_processed[timeframe] = 2 * interval
-                with patch("strategy_signals.evaluate", return_value=signal) as evaluate:
+                with patch("core.research.strategies.strategy_signals.evaluate", return_value=signal) as evaluate:
                     for now in (3 * interval + MAX_CLOSE_DELAY_MS + 1,
                                 4 * interval + MAX_CLOSE_DELAY_MS):
                         service.cycle(now)
@@ -173,7 +173,7 @@ class NativeCycleTests(TestCase):
                                     (MAX_CLOSE_DELAY_MS + 1, False)):
                 with self.subTest(timeframe=timeframe, delay=delay):
                     service, _rows, signal, interval = self.native_service(timeframe)
-                    with patch("strategy_signals.evaluate", return_value=signal) as evaluate:
+                    with patch("core.research.strategies.strategy_signals.evaluate", return_value=signal) as evaluate:
                         service.cycle(3 * interval + delay)
                     self.assertEqual(service.status["status"],
                                      "observing" if accepted else "data_stale")
@@ -191,7 +191,7 @@ class NativeCycleTests(TestCase):
                 position = {pair: {"side": 1, "entry_price": 100, "margin": 90}}
                 service.simulation.preview_positions.return_value = {
                     signal["strategy_id"]: position}
-                with patch("strategy_signals.evaluate", return_value=signal) as evaluate:
+                with patch("core.research.strategies.strategy_signals.evaluate", return_value=signal) as evaluate:
                     service.cycle(3 * interval + MAX_CLOSE_DELAY_MS + 1)
                     self.assertEqual(service.status["status"], "data_stale")
                     service.simulation.process_batch.assert_not_called()
@@ -216,7 +216,7 @@ class NativeCycleTests(TestCase):
             pair: [candle(2 * interval)]}
         position = {pair: {"side": -1, "entry_price": 100, "margin": 90}}
         service.simulation.preview_positions.return_value = {signal["strategy_id"]: position}
-        with patch("strategy_signals.evaluate", return_value=signal) as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate", return_value=signal) as evaluate:
             service.cycle(3 * interval + 1000)
         self.assertEqual(service.status["native_timeframes"]["15m"]["status"], "data_stale")
         self.assertEqual(service.status["native_timeframes"]["1h"]["status"], "observing")
@@ -269,7 +269,7 @@ class NativeCycleTests(TestCase):
         service, rows, signal, interval = self.native_service("15m")
         service.native_last_processed["15m"] = 2 * interval
         now = 3 * interval + 1000
-        with patch("strategy_signals.evaluate", return_value=signal) as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate", return_value=signal) as evaluate:
             service.cycle(now)
             service.cycle(now + 1000)
             self.assertEqual(evaluate.call_count, 1)

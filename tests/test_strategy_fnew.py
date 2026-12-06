@@ -7,7 +7,7 @@ import math
 import unittest
 from collections import Counter
 
-from strategy_fnew import (
+from core.research.strategies.strategy_fnew import (
     BTC, ETH, TRX, FNEW_CANONICAL_IDS, FNEW_DESIGN_VERSION,
     FNEW_PAIR_EXECUTION_POLICY, PAIR_BLOCKER, RISK_BUDGETS, SPECS_PATH,
     STOP_WIDTHS, build_fnew_specs, fnew_rule_hash, load_fnew_specs,

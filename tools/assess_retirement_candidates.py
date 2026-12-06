@@ -17,7 +17,7 @@ import psycopg
 sys.path.insert(0, '.')
 from core.research.strategy_lab_service import (load_specs, load_cost_adjusted_specs, load_2x2_specs,
                                   normalize_account_spec)
-from strategy_factorial import load_factorial_specs
+from core.research.strategies.strategy_factorial import load_factorial_specs
 
 random.seed(20261016)
 LEG = ('_100x', '_2x2_', '_taker')

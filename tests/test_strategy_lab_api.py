@@ -50,7 +50,7 @@ class StrategyLabApiTests(unittest.TestCase):
         engine.overview.return_value = {"accounts": [{"strategy_id": "s01"}]}
         with patch.object(self.auth, "verify_token", return_value="admin"), \
                 patch.object(self.auth, "get_store", return_value=Mock()), \
-                patch("strategy_simulation.StrategySimulation", return_value=engine), \
+                patch("core.research.strategies.strategy_simulation.StrategySimulation", return_value=engine), \
                 patch("core.research.strategy_lab_service.read_service_status", return_value={"running": True}):
             code, body = self.handler().do_GET()
         self.assertEqual(code, 200)
@@ -88,7 +88,7 @@ class StrategyLabApiTests(unittest.TestCase):
             with patch.object(self.auth, "ROOT", root), \
                     patch.object(self.auth, "verify_token", return_value="admin"), \
                     patch.object(self.auth, "get_store", return_value=Mock()), \
-                    patch("strategy_simulation.StrategySimulation", return_value=engine), \
+                    patch("core.research.strategies.strategy_simulation.StrategySimulation", return_value=engine), \
                     patch("core.research.strategy_lab_service.read_service_status", return_value={}):
                 code, body = self.handler().do_GET()
         self.assertEqual(code, 200)
@@ -107,7 +107,7 @@ class StrategyLabApiTests(unittest.TestCase):
         engine.account_detail.return_value = None
         with patch.object(self.auth, "verify_token", return_value="admin"), \
                 patch.object(self.auth, "get_store", return_value=Mock()), \
-                patch("strategy_simulation.StrategySimulation", return_value=engine):
+                patch("core.research.strategies.strategy_simulation.StrategySimulation", return_value=engine):
             self.assertEqual(self.handler("?strategy_id=s01&limit=15").do_GET()[0], 404)
         engine.account_detail.assert_called_once_with("s01", limit=15)
 
@@ -122,7 +122,7 @@ class StrategyLabApiTests(unittest.TestCase):
                 engine.account_detail.return_value = {"account": {"strategy_id": strategy_id}}
                 with patch.object(self.auth, "verify_token", return_value="admin"), \
                         patch.object(self.auth, "get_store", return_value=Mock()), \
-                        patch("strategy_simulation.StrategySimulation", return_value=engine), \
+                        patch("core.research.strategies.strategy_simulation.StrategySimulation", return_value=engine), \
                         patch("core.research.strategy_lab_service.read_service_status", return_value={"running": True}):
                     code, body = self.handler(f"?strategy_id={strategy_id}").do_GET()
                 self.assertEqual(code, 200)
@@ -130,7 +130,7 @@ class StrategyLabApiTests(unittest.TestCase):
                 engine.account_detail.assert_called_once_with(strategy_id, limit=100)
 
     def test_all_factor_ids_with_decimal_k_can_load_detail(self):
-        from strategy_factorial import load_factorial_specs
+        from core.research.strategies.strategy_factorial import load_factorial_specs
 
         for spec in load_factorial_specs():
             strategy_id = spec["strategy_id"]
@@ -139,7 +139,7 @@ class StrategyLabApiTests(unittest.TestCase):
                 engine.account_detail.return_value = {"account": {"strategy_id": strategy_id}}
                 with patch.object(self.auth, "verify_token", return_value="admin"), \
                         patch.object(self.auth, "get_store", return_value=Mock()), \
-                        patch("strategy_simulation.StrategySimulation", return_value=engine):
+                        patch("core.research.strategies.strategy_simulation.StrategySimulation", return_value=engine):
                     code, body = self.handler(f"?strategy_id={strategy_id}").do_GET()
                 self.assertEqual(code, 200)
                 self.assertEqual(body["account"]["strategy_id"], strategy_id)

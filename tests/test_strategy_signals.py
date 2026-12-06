@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from statistics import stdev
 
-from strategy_signals import (
+from core.research.strategies.strategy_signals import (
     ALGORITHM_VERSION,
     BAR_MS,
     BTC,
@@ -97,7 +97,7 @@ class StrategyRuleIdentityTests(unittest.TestCase):
         rows = candles(400)
         rows = [dict(row, timestamp=START + index * 900_000)
                 for index, row in enumerate(rows)]
-        from strategy_2x2_experiment import (build_2x2_candidates,
+        from core.research.strategies.strategy_2x2_experiment import (build_2x2_candidates,
                                               materialize_2x2_execution_spec)
         import json
         from pathlib import Path

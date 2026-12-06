@@ -65,12 +65,12 @@ def feed_series(loaded):
 
 def normalize_account_spec(spec):
     if is_fnew_spec(spec):
-        from strategy_fnew import normalize_fnew_spec
+        from core.research.strategies.strategy_fnew import normalize_fnew_spec
         return normalize_fnew_spec(spec)
     if spec.get("factorial_design_version"):
-        from strategy_factorial_signals import normalize_factorial_spec
+        from core.research.strategies.strategy_factorial_signals import normalize_factorial_spec
         return normalize_factorial_spec(spec)
-    from strategy_signals import normalize_spec
+    from core.research.strategies.strategy_signals import normalize_spec
     return normalize_spec(spec)
 
 
@@ -93,12 +93,12 @@ def evaluate_account(spec, candles, positions=None, as_of_utc=None):
     if reason:
         return blocked_evaluation(spec, reason)
     if is_fnew_spec(spec):
-        from strategy_fnew_signals import evaluate_fnew
+        from core.research.strategies.strategy_fnew_signals import evaluate_fnew
         return evaluate_fnew(spec, candles, positions=positions, as_of_utc=as_of_utc)
     if spec.get("factorial_design_version"):
-        from strategy_factorial_signals import evaluate_factorial
+        from core.research.strategies.strategy_factorial_signals import evaluate_factorial
         return evaluate_factorial(spec, candles, positions=positions, as_of_utc=as_of_utc)
-    from strategy_signals import evaluate
+    from core.research.strategies.strategy_signals import evaluate
     return evaluate(spec, candles, positions=positions, as_of_utc=as_of_utc)
 
 
@@ -109,7 +109,7 @@ def _load_strategy_document(path=None):
 
 
 def load_specs(path=None):
-    from strategy_signals import DEFAULTS, normalize_spec
+    from core.research.strategies.strategy_signals import DEFAULTS, normalize_spec
     data = _load_strategy_document(path)
     specs = []
     for item in data["strategies"]:
@@ -201,7 +201,7 @@ def load_cost_adjusted_specs(path=None):
     from core.research.strategies.strategy_fee_schedule import (
         DEMO_FEE_MODEL_VERSION, MAKER_FEE_PER_SIDE, TAKER_FEE_PER_SIDE,
     )
-    from strategy_signals import normalize_spec
+    from core.research.strategies.strategy_signals import normalize_spec
 
     selected = [spec for spec in load_specs(path)
                 if spec.get("variant_of") in COST_ADJUSTED_STRATEGIES]
@@ -247,7 +247,7 @@ def load_2x2_specs(path=None, *, activate=False):
     even then existing persisted identities are protected by
     :func:`resume_frozen_specs` and can never be upgraded in place.
     """
-    from strategy_2x2_experiment import (build_2x2_candidates,
+    from core.research.strategies.strategy_2x2_experiment import (build_2x2_candidates,
                                          materialize_2x2_execution_spec)
 
     data = _load_strategy_document(path)
@@ -273,7 +273,7 @@ def resume_frozen_specs(store, requested_specs):
     Research edits apply to a new identity. They must never overwrite an
     existing account or prevent that account from resuming its frozen rules.
     """
-    from strategy_simulation import execution_identity
+    from core.research.strategies.strategy_simulation import execution_identity
 
     ids = [spec["strategy_id"] for spec in requested_specs]
     with store._connection() as conn:
@@ -394,10 +394,10 @@ def blocked_evaluation(spec, reason="awaiting_native_timeframe_adapter"):
     preventing a 5m row from being misinterpreted as a 15m/1h/1d observation.
     """
     if is_fnew_spec(spec):
-        from strategy_fnew import fnew_rule_hash
+        from core.research.strategies.strategy_fnew import fnew_rule_hash
         rule_hash = spec.get("rule_hash") or fnew_rule_hash(spec)
     else:
-        from strategy_signals import strategy_rule_hash
+        from core.research.strategies.strategy_signals import strategy_rule_hash
         rule_hash = spec.get("rule_hash") or strategy_rule_hash(spec)
     strategy_id = str(spec["strategy_id"])
     by_pair = {pair: {"ready": False, "valid_bars": 0,
@@ -816,7 +816,7 @@ class StrategyLabService:
     def cycle(self, now_ms=None):
         if not self._risk_gate_ready():
             return False
-        from strategy_signals import evaluate
+        from core.research.strategies.strategy_signals import evaluate
         self.input_cache.clear()
         now = int(time.time() * 1000) if now_ms is None else int(now_ms)
         self._cycle_native(now)
@@ -934,7 +934,7 @@ def main():
         parser.error("interval must be between 1 and 60 seconds")
     from core.runtime.runtime_config import load_environment
     from core.storage.data_store import DataStore
-    from strategy_simulation import StrategySimulation
+    from core.research.strategies.strategy_simulation import StrategySimulation
     load_environment(ROOT)
     gates = GateRegistry(ROOT)
     if not gates.is_enabled("strategy_lab.enabled"):
@@ -967,7 +967,7 @@ def main():
             # resume_frozen_specs below protects any already persisted identity.
             requested += load_2x2_specs(activate=True)
         if args.factorial:
-            from strategy_factorial import load_factorial_specs
+            from core.research.strategies.strategy_factorial import load_factorial_specs
             requested += load_factorial_specs(normalizer=normalize_account_spec)
         if args.fnew:
             # The Fnew population keeps its own design version and sample
@@ -975,7 +975,7 @@ def main():
             # explicitly enables them after the pair execution policy has been
             # accepted; blocked accounts are still created so their frozen
             # identity and data readiness stay auditable.
-            from strategy_fnew import load_fnew_specs
+            from core.research.strategies.strategy_fnew import load_fnew_specs
             existing_ids = {spec["strategy_id"] for spec in requested}
             fnew_specs = load_fnew_specs(paired_execution_enabled=args.fnew_paired_execution)
             collisions = existing_ids & {spec["strategy_id"] for spec in fnew_specs}
@@ -983,7 +983,7 @@ def main():
                 raise ValueError("Fnew identities collide with existing accounts")
             requested += fnew_specs
         specs, deferred = resume_frozen_specs(store, requested)
-        from strategy_simulation import execution_identity
+        from core.research.strategies.strategy_simulation import execution_identity
         expected_binding = research_ledger.build_risk_gate_target_binding(
             args.account_scope,
             [{"strategy_id": spec["strategy_id"],

@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any
 
 
-ROOT = Path(__file__).resolve().parent
+# 策略规格仍从项目根目录读取，独立于当前工作目录。
+ROOT = Path(__file__).resolve().parents[3]
 SPECS_PATH = ROOT / "research_multi_strategy" / "strategy_specs.json"
 DESIGN_VERSION = "atr-risk-full-factorial-v1"
 BTC = "BTC/USDT:USDT"

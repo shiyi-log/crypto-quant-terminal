@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from statistics import mean
 from typing import Any
 
-import strategy_signals as core
+import core.research.strategies.strategy_signals as core
 
 
 BTC = "BTC/USDT:USDT"

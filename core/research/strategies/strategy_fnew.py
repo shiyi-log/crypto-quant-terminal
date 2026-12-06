@@ -24,7 +24,8 @@ from core.research.strategies.strategy_fee_schedule import (
 )
 
 
-ROOT = Path(__file__).resolve().parent
+# 策略规格仍从项目根目录读取，独立于当前工作目录。
+ROOT = Path(__file__).resolve().parents[3]
 SPECS_PATH = ROOT / "research_multi_strategy" / "strategy_specs.json"
 FNEW_DESIGN_VERSION = "fnew-20261012-v1"
 FNEW_SIGNAL_VERSION = "fnew-causal-native-market-separated-signals-v1"

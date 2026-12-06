@@ -2,8 +2,8 @@
 import copy
 import unittest
 
-from strategy_factorial_signals import evaluate_factorial
-from strategy_signals import BTC, DAY_MS, ETH, TIMEFRAME_MS, _orb, evaluate
+from core.research.strategies.strategy_factorial_signals import evaluate_factorial
+from core.research.strategies.strategy_signals import BTC, DAY_MS, ETH, TIMEFRAME_MS, _orb, evaluate
 from tests.test_strategy_factorial_signals import spec_for
 
 

@@ -2,7 +2,7 @@
 import unittest
 
 from core.research.strategy_lab_service import StrategyLabService, load_specs
-from strategy_simulation import execution_identity
+from core.research.strategies.strategy_simulation import execution_identity
 
 
 class Generation2IdentityTests(unittest.TestCase):

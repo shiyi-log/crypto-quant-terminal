@@ -17,8 +17,8 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-import strategy_signals as core
-from strategy_factorial import ALLOWED_RESEARCH_PAIRS, RISK_BUDGETS, STOP_WIDTHS
+import core.research.strategies.strategy_signals as core
+from core.research.strategies.strategy_factorial import ALLOWED_RESEARCH_PAIRS, RISK_BUDGETS, STOP_WIDTHS
 
 
 EXPERIMENT_VERSION = "orderbook-confirmation-forward-v1"

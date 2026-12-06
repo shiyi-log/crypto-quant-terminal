@@ -4,9 +4,9 @@ import copy
 import json
 import unittest
 
-import strategy_signals as core
-from strategy_factorial import ALLOWED_RESEARCH_PAIRS, BTC
-from strategy_microstructure import (
+import core.research.strategies.strategy_signals as core
+from core.research.strategies.strategy_factorial import ALLOWED_RESEARCH_PAIRS, BTC
+from core.research.strategies.strategy_microstructure import (
     BAR_MS,
     EXPERIMENT_VERSION,
     FEATURE_METHOD_VERSION,

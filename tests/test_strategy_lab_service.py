@@ -59,7 +59,7 @@ class ServiceCycleTests(unittest.TestCase):
 
     def test_history_only_cycle_never_evaluates_or_trades(self):
         self.store.get_candles.return_value = [candle(BAR_MS)]
-        with patch("strategy_signals.evaluate") as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate") as evaluate:
             self.service.cycle(3 * BAR_MS)
         evaluate.assert_not_called()
         self.engine.process_batch.assert_not_called()
@@ -67,7 +67,7 @@ class ServiceCycleTests(unittest.TestCase):
 
     def test_missing_leg_blocks_all_orders(self):
         self.store.get_candles.side_effect = [[candle(2 * BAR_MS)], [candle(BAR_MS)]]
-        with patch("strategy_signals.evaluate") as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate") as evaluate:
             self.service.cycle(3 * BAR_MS)
         evaluate.assert_not_called()
         self.engine.process_batch.assert_not_called()
@@ -77,7 +77,7 @@ class ServiceCycleTests(unittest.TestCase):
         self.store.get_candles.return_value = [candle(2 * BAR_MS)]
         after_fill = {"test": {PAIRS[0]: {"side": 1, "entry_price": 100}}}
         self.engine.preview_positions.return_value = after_fill
-        with patch("strategy_signals.evaluate", return_value={"ready": True}) as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate", return_value={"ready": True}) as evaluate:
             self.service.cycle(3 * BAR_MS)
             self.service.cycle(3 * BAR_MS + 1000)
         evaluate.assert_called_once()
@@ -88,7 +88,7 @@ class ServiceCycleTests(unittest.TestCase):
 
     def test_stale_candle_does_not_generate_delayed_orders(self):
         self.store.get_candles.return_value = [candle(2 * BAR_MS)]
-        with patch("strategy_signals.evaluate") as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate") as evaluate:
             self.service.cycle(6 * BAR_MS)
         evaluate.assert_not_called()
         self.engine.process_batch.assert_not_called()
@@ -97,7 +97,7 @@ class ServiceCycleTests(unittest.TestCase):
     def test_processed_close_remains_current_until_next_close_deadline(self):
         self.store.get_candles.return_value = [candle(2 * BAR_MS)]
         self.service.last_processed = 2 * BAR_MS
-        with patch("strategy_signals.evaluate") as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate") as evaluate:
             for now in (3 * BAR_MS + MAX_CLOSE_DELAY_MS + 1,
                         4 * BAR_MS + MAX_CLOSE_DELAY_MS):
                 self.service.cycle(now)
@@ -109,7 +109,7 @@ class ServiceCycleTests(unittest.TestCase):
 
     def test_unprocessed_close_still_rejected_after_acceptance_deadline(self):
         self.store.get_candles.return_value = [candle(2 * BAR_MS)]
-        with patch("strategy_signals.evaluate") as evaluate:
+        with patch("core.research.strategies.strategy_signals.evaluate") as evaluate:
             self.service.cycle(3 * BAR_MS + MAX_CLOSE_DELAY_MS + 1)
         evaluate.assert_not_called()
         self.engine.process_batch.assert_not_called()

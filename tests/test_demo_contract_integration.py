@@ -571,8 +571,8 @@ class DemoContractIntegrationTests(unittest.TestCase):
 
     def test_real_frozen_paper_account_and_event_source_are_read_only(self):
         from core.demo.runtime.demo_execution_service import PaperEventSource
-        from strategy_factorial import load_factorial_specs
-        from strategy_simulation import StrategySimulation
+        from core.research.strategies.strategy_factorial import load_factorial_specs
+        from core.research.strategies.strategy_simulation import StrategySimulation
         definition = next(row for row in load_factorial_specs()
                           if row["canonical_strategy_id"] == "s03_tsmom_vol_target"
                           and row["max_loss_per_trade_usdt"] == 50

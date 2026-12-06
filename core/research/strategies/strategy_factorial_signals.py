@@ -16,8 +16,8 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-import strategy_signals as core
-from strategy_factorial import (
+import core.research.strategies.strategy_signals as core
+from core.research.strategies.strategy_factorial import (
     ALLOWED_RESEARCH_PAIRS,
     BTC,
     DESIGN_VERSION,

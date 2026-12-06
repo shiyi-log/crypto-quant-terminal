@@ -933,7 +933,7 @@ class Handler(BaseHTTPRequestHandler):
         if strategy_id is not None:
             valid_id = re.fullmatch(r"[A-Za-z0-9_]{1,80}", strategy_id) is not None
             if not valid_id and len(strategy_id) <= 80:
-                from strategy_factorial import parse_factorial_identity
+                from core.research.strategies.strategy_factorial import parse_factorial_identity
                 try:
                     valid_id = parse_factorial_identity(strategy_id) is not None
                 except ValueError:
@@ -946,7 +946,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._send(400, {"detail": "limit 必须为 1 到 500 的整数"})
-        from strategy_simulation import ACTIVE_VARIANT_SUFFIX, EXECUTION_MODEL, StrategySimulation
+        from core.research.strategies.strategy_simulation import ACTIVE_VARIANT_SUFFIX, EXECUTION_MODEL, StrategySimulation
         from core.research.strategy_lab_service import read_service_status
         engine = StrategySimulation(get_store())
         if strategy_id is None:

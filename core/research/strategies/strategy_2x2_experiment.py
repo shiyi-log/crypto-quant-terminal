@@ -13,7 +13,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from strategy_2x2_scope import (
+from core.research.strategies.strategy_2x2_scope import (
     ARMS,
     EXPERIMENT_ID,
     EXPERIMENT_STATUS,
@@ -26,7 +26,7 @@ from strategy_2x2_scope import (
 
 def _experimental_execution_variant() -> str:
     """Load the opt-in execution variant without importing simulation at module load."""
-    from strategy_simulation import EXPERIMENTAL_EXECUTION_VARIANT
+    from core.research.strategies.strategy_simulation import EXPERIMENTAL_EXECUTION_VARIANT
 
     return EXPERIMENTAL_EXECUTION_VARIANT
 
@@ -48,7 +48,7 @@ def _normalized_base(raw: Mapping[str, Any], normalizer: Callable) -> dict[str, 
     # The source definitions predate the 2x2 execution overlay.  Keep their
     # legacy convention while normalizing the signal-side identity; the
     # materializer replaces it with arm-specific explanatory metadata.
-    from strategy_signals import LEGACY_LEVERAGE_CONVENTION
+    from core.research.strategies.strategy_signals import LEGACY_LEVERAGE_CONVENTION
 
     budget.setdefault("leverage_convention", LEGACY_LEVERAGE_CONVENTION)
     supplied = {
@@ -105,7 +105,7 @@ def build_2x2_candidates(
     hash is proposal metadata, not the strategy_simulation account hash.
     """
     if normalizer is None:
-        from strategy_signals import normalize_spec
+        from core.research.strategies.strategy_signals import normalize_spec
 
         normalizer = normalize_spec
     selected = select_focus_specs(specs)
@@ -175,7 +175,7 @@ def materialize_2x2_execution_spec(candidate: Mapping[str, Any]) -> dict[str, An
         raise ValueError("2x2 candidate is missing position_budget")
     budget = copy.deepcopy(dict(budget))
     budget["leverage"] = selected.leverage
-    from strategy_signals import leverage_convention_for
+    from core.research.strategies.strategy_signals import leverage_convention_for
 
     budget["leverage_convention"] = leverage_convention_for(selected.leverage)
     materialized["position_budget"] = budget

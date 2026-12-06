@@ -8,7 +8,7 @@ import unittest
 import copy
 from unittest.mock import patch
 
-from strategy_simulation import (PAIRS, _structural_audit_fields,
+from core.research.strategies.strategy_simulation import (PAIRS, _structural_audit_fields,
                                  _structural_stop_plan, apply_closed_batch,
                                  execution_identity, initial_state)
 
@@ -19,7 +19,7 @@ def _rule_hash(spec):
 
 class StructuralStopPlanTests(unittest.TestCase):
     def setUp(self):
-        self.rule_patch = patch("strategy_simulation._rule_hash", side_effect=_rule_hash)
+        self.rule_patch = patch("core.research.strategies.strategy_simulation._rule_hash", side_effect=_rule_hash)
         self.rule_patch.start()
         self.addCleanup(self.rule_patch.stop)
         self.model = execution_identity({

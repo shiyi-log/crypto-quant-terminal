@@ -96,10 +96,10 @@ def build_requested_specs(flags):
     if flags["risk_execution_2x2"]:
         requested += load_2x2_specs(activate=True)
     if flags["factorial"]:
-        from strategy_factorial import load_factorial_specs
+        from core.research.strategies.strategy_factorial import load_factorial_specs
         requested += load_factorial_specs(normalizer=normalize_account_spec)
     if flags["fnew"]:
-        from strategy_fnew import load_fnew_specs
+        from core.research.strategies.strategy_fnew import load_fnew_specs
         requested += load_fnew_specs(
             paired_execution_enabled=flags["fnew_paired_execution"])
     ids = [spec["strategy_id"] for spec in requested]
@@ -163,7 +163,7 @@ def _exception_code(exc):
 
 def _check_definition(spec, row=None):
     from core.research.strategy_lab_service import normalize_account_spec
-    from strategy_simulation import execution_identity
+    from core.research.strategies.strategy_simulation import execution_identity
 
     normalized = normalize_account_spec(copy.deepcopy(spec))
     identity = execution_identity(copy.deepcopy(spec))
@@ -283,7 +283,7 @@ def canonical_fixture():
 
 def check_ci_population_anchors():
     """Compare every generated identity to fixed compatible-population hashes."""
-    from strategy_simulation import execution_identity
+    from core.research.strategies.strategy_simulation import execution_identity
 
     requested = build_requested_specs(population_flags(risk_execution_2x2=True))
     groups = {name: [] for name in CI_IDENTITY_ANCHORS}

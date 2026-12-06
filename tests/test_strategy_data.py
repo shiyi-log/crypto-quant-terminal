@@ -12,7 +12,7 @@ from core.research.strategies.strategy_data import (
     timeframe_milliseconds,
 )
 from core.research.strategy_lab_service import StrategyLabService
-from strategy_signals import _history
+from core.research.strategies.strategy_signals import _history
 
 
 def candle(timestamp, close=100.0, *, closed=True, extras=None):

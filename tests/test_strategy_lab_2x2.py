@@ -3,9 +3,9 @@
 from collections import defaultdict
 import unittest
 
-from strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
+from core.research.strategies.strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
 from core.research.strategy_lab_service import load_2x2_specs, load_specs
-from strategy_simulation import execution_identity
+from core.research.strategies.strategy_simulation import execution_identity
 
 
 class StrategyLab2x2LoadingTests(unittest.TestCase):

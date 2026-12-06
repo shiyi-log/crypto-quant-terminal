@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize("command", ["python -m compileall -q", "ruff check"])
 def test_refactor_backend_modules_are_compiled_and_linted_in_ci_and_cd(workflow, command):
     required = {
+        "core/research/strategies/strategy_2x2_experiment.py",
+        "core/research/strategies/strategy_2x2_scope.py",
+        "core/research/strategies/strategy_factorial_signals.py",
+        "core/research/strategies/strategy_factorial.py",
+        "core/research/strategies/strategy_fnew_signals.py",
+        "core/research/strategies/strategy_fnew.py",
+        "core/research/strategies/strategy_microstructure.py",
+        "core/research/strategies/strategy_pair_signals.py",
+        "core/research/strategies/strategy_signals.py",
+        "core/research/strategies/strategy_simulation.py",
         "core/runtime/manage.py",
         "core/demo/evidence/demo_acceptance_service.py",
         "core/demo/evidence/demo_account_collector.py",

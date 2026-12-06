@@ -291,7 +291,7 @@ class PaperEventSource:
         if row is None:
             raise ValueError("paper account does not exist")
         # Validate the actual frozen definition, rather than a mutable proposal.
-        from strategy_simulation import execution_identity
+        from core.research.strategies.strategy_simulation import execution_identity
         identity = execution_identity(row["definition"])
         if (identity["rule_hash"] != row["rule_hash"]
                 or identity["execution_hash"] != row["execution_hash"]):

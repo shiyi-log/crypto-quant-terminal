@@ -8,7 +8,7 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from strategy_simulation import (PAIRS, SAMPLE_QUALITY_CUTOFF_MS, StrategySimulation, _mark,
+from core.research.strategies.strategy_simulation import (PAIRS, SAMPLE_QUALITY_CUTOFF_MS, StrategySimulation, _mark,
                                  apply_closed_batch, execution_identity, initial_state,
                                  sample_annotation)
 
@@ -50,7 +50,7 @@ def _signal(spec, timestamp, targets=(None, None), *, evidence=None, atomic=Fals
 
 class AtrExecutionTests(unittest.TestCase):
     def setUp(self):
-        self.rule_patch = patch("strategy_simulation._rule_hash", side_effect=_rule_hash)
+        self.rule_patch = patch("core.research.strategies.strategy_simulation._rule_hash", side_effect=_rule_hash)
         self.rule_patch.start()
         self.addCleanup(self.rule_patch.stop)
 
@@ -295,7 +295,7 @@ class AtrExecutionTests(unittest.TestCase):
                 self.assertAlmostEqual(trade["gross_pnl"], -trade["margin"])
 
     def test_open_bankruptcy_precedence_is_part_of_new_execution_hash(self):
-        from strategy_simulation import _hash
+        from core.research.strategies.strategy_simulation import _hash
 
         spec = _spec()
         identity = execution_identity(spec)

@@ -7,11 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
 
-from strategy_factorial import BTC, DESIGN_VERSION, ETH, TRX
-from strategy_factorial_signals import normalize_factorial_spec
+from core.research.strategies.strategy_factorial import BTC, DESIGN_VERSION, ETH, TRX
+from core.research.strategies.strategy_factorial_signals import normalize_factorial_spec
 from core.research.strategy_lab_service import StrategyLabService
-from strategy_signals import LEGACY_DEFAULTS, normalize_spec
-from strategy_simulation import StrategySimulation, execution_identity, initial_state
+from core.research.strategies.strategy_signals import LEGACY_DEFAULTS, normalize_spec
+from core.research.strategies.strategy_simulation import StrategySimulation, execution_identity, initial_state
 
 
 HOUR = 3_600_000

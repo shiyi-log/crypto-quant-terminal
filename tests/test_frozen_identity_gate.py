@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from tools import check_frozen_strategy_identities as gate
 from core.research.strategy_lab_service import normalize_account_spec
-from strategy_simulation import execution_identity
+from core.research.strategies.strategy_simulation import execution_identity
 from tests.test_strategy_frozen_resume import FROZEN_S07, stored_account
 
 
@@ -89,7 +89,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
                "execution_hash": execution_identity(fixture)["execution_hash"]}
         request = {**fixture, **normalized}
         self.assertTrue(gate.audit_frozen_rows([request], [row])["ok"])
-        from strategy_factorial_signals import core
+        from core.research.strategies.strategy_factorial_signals import core
         original = core.normalize_spec
         def changed_inner(spec):
             return {**original(spec), "rule_hash": "a-new-incompatible-canonical-hash"}
@@ -110,7 +110,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
             if spec["strategy_id"].startswith("s14_"):
                 identity["execution_hash"] = "incompatible-s14-execution"
             return identity
-        with patch("strategy_simulation.execution_identity", side_effect=changed_s14):
+        with patch("core.research.strategies.strategy_simulation.execution_identity", side_effect=changed_s14):
             anchors = gate.check_ci_population_anchors()
         self.assertFalse(anchors["factorial"]["passed"])
         self.assertFalse(anchors["risk_execution_2x2"]["passed"])

@@ -12,7 +12,7 @@ from core.research.strategies.strategy_fee_schedule import (
     MAKER_FEE_PER_SIDE,
     TAKER_FEE_PER_SIDE,
 )
-from strategy_simulation import (
+from core.research.strategies.strategy_simulation import (
     BAR_MS,
     EXECUTION_MODEL,
     LEGACY_EXECUTION_MODEL,
@@ -77,7 +77,7 @@ class StrategyFeeScheduleTests(unittest.TestCase):
     def test_demo_version_is_opt_in_and_hash_bound(self):
         legacy = copy.deepcopy(FROZEN_S07)
         current = dict(legacy, fee_model_version=DEMO_FEE_MODEL_VERSION)
-        with patch("strategy_simulation._rule_hash", return_value=legacy["rule_hash"]):
+        with patch("core.research.strategies.strategy_simulation._rule_hash", return_value=legacy["rule_hash"]):
             before = execution_identity(legacy)
             after = execution_identity(current)
         self.assertNotEqual(before["execution_hash"], after["execution_hash"])
@@ -88,7 +88,7 @@ class StrategyFeeScheduleTests(unittest.TestCase):
 
     def test_explicit_legacy_version_keeps_legacy_execution_identity(self):
         definition = dict(FROZEN_S07, fee_model_version=LEGACY_FEE_MODEL_VERSION)
-        with patch("strategy_simulation._rule_hash", return_value=FROZEN_S07["rule_hash"]):
+        with patch("core.research.strategies.strategy_simulation._rule_hash", return_value=FROZEN_S07["rule_hash"]):
             identity = execution_identity(definition)
         self.assertEqual(identity["execution_hash"], FROZEN_EXECUTION_HASH)
 
@@ -108,7 +108,7 @@ class StrategyFeeScheduleTests(unittest.TestCase):
                                   (DEMO_FEE_MODEL_VERSION, EXECUTION_MODEL)):
             with self.subTest(version=version):
                 before = copy.deepcopy(original)
-                with patch("strategy_simulation._rule_hash", return_value="test-rule"):
+                with patch("core.research.strategies.strategy_simulation._rule_hash", return_value="test-rule"):
                     identity = execution_identity(dict(FROZEN_S07, fee_model_version=version))
                 identity["execution"]["liquidation"]["enabled"] = False
                 self.assertEqual(original, before)
@@ -118,7 +118,7 @@ class StrategyFeeScheduleTests(unittest.TestCase):
         state = initial_state(definition, BAR_MS)
         before = copy.deepcopy(state)
         changed = dict(definition, fee_model_version=DEMO_FEE_MODEL_VERSION)
-        with patch("strategy_simulation._rule_hash", return_value=definition["rule_hash"]):
+        with patch("core.research.strategies.strategy_simulation._rule_hash", return_value=definition["rule_hash"]):
             with self.assertRaisesRegex(ValueError, "rule/execution change requires a new strategy identity"):
                 apply_closed_batch(state, changed, {}, {}, 2 * BAR_MS, BAR_MS)
         self.assertEqual(state, before)
@@ -131,7 +131,7 @@ class StrategyFeeScheduleTests(unittest.TestCase):
                 definition = {"strategy_id": "test-fee-contract", "timeframe": "5m",
                               "universe": list(PAIRS), "fee_model_version": version,
                               "fee_rate_per_side": fee}
-                with patch("strategy_simulation._rule_hash", return_value="test-rule"):
+                with patch("core.research.strategies.strategy_simulation._rule_hash", return_value="test-rule"):
                     state = initial_state(definition, BAR_MS)
                     for index, target in ((1, 1), (2, None), (3, 0), (4, None)):
                         stamp = index * BAR_MS
@@ -162,7 +162,7 @@ class StrategyFeeScheduleTests(unittest.TestCase):
             "fee_rate_per_side": MAKER_FEE_PER_SIDE,
             "exit_fee_rate_per_side": TAKER_FEE_PER_SIDE,
         }
-        with patch("strategy_simulation._rule_hash", return_value="test-rule"):
+        with patch("core.research.strategies.strategy_simulation._rule_hash", return_value="test-rule"):
             state = initial_state(definition, BAR_MS)
             for index, target in ((1, 1), (2, None), (3, 0), (4, None)):
                 stamp = index * BAR_MS

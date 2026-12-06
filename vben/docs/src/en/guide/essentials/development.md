@@ -54,16 +54,8 @@ The execution command is: `pnpm run [script]` or `npm run [script]`.
     "build:docker": "./scripts/deploy/build-local-docker-image.sh",
     // Build the web-antd application separately
     "build:antd": "pnpm run build --filter=@vben/web-antd",
-    // Build the web-antdv-next application separately
-    "build:antdv-next": "pnpm run build --filter=@vben/web-antdv-next",
     // Build the documentation separately
     "build:docs": "pnpm run build --filter=@vben/docs",
-    // Build the web-ele application separately
-    "build:ele": "pnpm run build --filter=@vben/web-ele",
-    // Build the web-naive application separately
-    "build:naive": "pnpm run build --filter=@vben/web-naive",
-    // Build the web-tdesign application separately
-    "build:tdesign": "pnpm run build --filter=@vben/web-tdesign",
     // Build the playground application separately
     "build:play": "pnpm run build --filter=@vben/playground",
     // Changeset version management
@@ -86,16 +78,8 @@ The execution command is: `pnpm run [script]` or `npm run [script]`.
     "dev": "turbo-run dev",
     // Start the web-antd application
     "dev:antd": "pnpm -F @vben/web-antd run dev",
-    // Start the web-antdv-next application
-    "dev:antdv-next": "pnpm -F @vben/web-antdv-next run dev",
     // Start the documentation
     "dev:docs": "pnpm -F @vben/docs run dev",
-    // Start the web-ele application
-    "dev:ele": "pnpm -F @vben/web-ele run dev",
-    // Start the web-naive application
-    "dev:naive": "pnpm -F @vben/web-naive run dev",
-    // Start the web-tdesign application
-    "dev:tdesign": "pnpm -F @vben/web-tdesign run dev",
     // Start the playground application
     "dev:play": "pnpm -F @vben/playground run dev",
     // Format code
@@ -140,30 +124,6 @@ To run the `web-antd` application:
 
 ```bash
 pnpm dev:antd
-```
-
-To run the `web-antdv-next` application:
-
-```bash
-pnpm dev:antdv-next
-```
-
-To run the `web-naive` application:
-
-```bash
-pnpm dev:naive
-```
-
-To run the `web-ele` application:
-
-```bash
-pnpm dev:ele
-```
-
-To run the `web-tdesign` application:
-
-```bash
-pnpm dev:tdesign
 ```
 
 To run the `docs` application:

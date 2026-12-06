@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from core.storage.data_store import DataStore
 from core.runtime.runtime_config import load_environment
+from core.research.strategies import strategy_simulation
 from core.research.strategies.strategy_simulation import (BAR_MS, PAIRS, TIMEFRAME_MS, StrategySimulation, _mark,
                                  apply_closed_batch, execution_identity, initial_state)
 

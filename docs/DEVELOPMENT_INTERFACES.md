@@ -17,7 +17,7 @@
 
 现有读取示例是 `GET /api/locals/iterations?limit=20`。认证成功返回 `200`，裸 JSON 对象包含 `generated_at`、`total` 和 `items`。`limit` 接受 1 到 100，省略为 50。详细查询使用 `/api/locals/iterations/{run_id}`，身份不存在时返回 `404`，无会话返回 `401`。接口通过已同步的迭代事实生成受限视图，请求给出的 `run_id` 只用于受校验的身份查询。此例用于迁移前后兼容对照。见[迭代路由测试](../tests/test_iterations_api.py)。
 
-**订单流统计合同。** 统计 GET 使用 Bearer 会话和裸 JSON，`market` 与 `timeframe` 分别默认且仅支持 `futures`、`5m`；可选 `pair` 支持 `BTC/USDT:USDT`、`ETH/USDT:USDT`，省略时汇总两者。成功返回 `200`，包含 `summary`、`pairs`、`warmup` 等字段。空样本保留零计数，未知指标以 `null` 表示，可用的真实零值仍为数字 `0`。无有效会话返回 `401`，已识别的筛选参数无效或重复返回 `400`，没有兼容读取接口或捕获到数据库访问错误时返回 `503`；这些错误响应仍使用 `detail` 字段。[订单流查询](../orderflow_queries.py)负责筛选和投影，`DataStore.surge_stats()` 委托[订单流仓储](../orderflow_storage.py)查询 PostgreSQL。
+**订单流统计合同。** 统计 GET 使用 Bearer 会话和裸 JSON，`market` 与 `timeframe` 分别默认且仅支持 `futures`、`5m`；可选 `pair` 支持 `BTC/USDT:USDT`、`ETH/USDT:USDT`，省略时汇总两者。成功返回 `200`，包含 `summary`、`pairs`、`warmup` 等字段。空样本保留零计数，未知指标以 `null` 表示，可用的真实零值仍为数字 `0`。无有效会话返回 `401`，已识别的筛选参数无效或重复返回 `400`，没有兼容读取接口或捕获到数据库访问错误时返回 `503`；这些错误响应仍使用 `detail` 字段。[订单流查询](../orderflow_queries.py)负责筛选和投影，`DataStore.surge_stats()` 委托[订单流仓储](../core/market/storage/orderflow_storage.py)查询 PostgreSQL。
 
 版本化入口与两个旧统计 URL（`GET /api/locals/orderflow/surge-stats`、`GET /api/locals/database/orderflow-surges/stats`）共用同一用例。列表仍通过 `GET /api/locals/orderflow/surges` 与 `GET /api/locals/database/orderflow-surges` 读取，详情继续在这两个路径下追加 `/{event_id}`。当前代码保留这些兼容入口；待核实发布、切流及外部调用方迁移证据后，再按[重构计划](REFACTOR_PLAN.md)的 R6 退役条件处理。
 

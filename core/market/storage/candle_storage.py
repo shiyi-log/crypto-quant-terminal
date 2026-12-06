@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from decimal import Decimal
 from typing import Any, SupportsInt, TYPE_CHECKING
 
-from storage_values import serializable, timestamp, number as _number
+from core.market.storage.storage_values import serializable, timestamp, number as _number
 
 if TYPE_CHECKING:
     from psycopg import Connection

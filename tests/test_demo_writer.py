@@ -96,6 +96,7 @@ class Controller(DemoRunnerController):
         self.cap = SimpleNamespace(owner_id='writer-' + '1' * 32)
         self.active = False
         self.cycles = 0
+        self.pause_calls = 0
         self.pause_error = False
         self.cycle_ok = True
         self.exits = 0
@@ -121,6 +122,7 @@ class Controller(DemoRunnerController):
 
     def pause_external(self, cap):
         self.assert_external(cap)
+        self.pause_calls += 1
         if self.pause_error:
             raise RuntimeError('private-signature-cannot-log')
         return {'entries_paused': True, 'pause_persisted': True}
@@ -697,6 +699,42 @@ def test_uncommitted_claim_receipt_cannot_drive_a_command_action():
     writer.cycle_once('command-1')
     controller.pause_external.assert_not_called()
     assert controller.cycles == 1
+
+
+@pytest.mark.parametrize('corruption', ['missing_command', 'foreign_owner', 'foreign_intent', 'wrong_status'])
+def test_invalid_claim_receipt_only_runs_protection_and_recovers_without_redispatch(corruption):
+    writer, controller, commands, archive, _ = setup()
+    writer.activate()
+    verified_claim = commands.claim
+
+    def damaged_claim(*args, **kwargs):
+        receipt = verified_claim(*args, **kwargs)
+        if corruption == 'missing_command':
+            del receipt['command']
+        elif corruption == 'foreign_owner':
+            receipt['command']['owner_id'] = 'writer-' + '2' * 32
+        elif corruption == 'foreign_intent':
+            receipt['command']['intent_sha256'] = 'f' * 64
+        else:
+            receipt['command']['status'] = 'applied'
+        return receipt
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(commands, 'claim', damaged_claim)
+        result = writer.cycle_once('command-1')
+
+    assert result['cycle_ok'] is True
+    assert controller.cycles == 1 and controller.pause_calls == 0
+    assert commands.get('command-1')['status'] == 'claimed'
+    assert archive.records() == []
+
+    result = writer.cycle_once('command-1')
+    assert result['reason_code'] == 'command_outcome_unknown'
+    assert controller.cycles == 2 and controller.pause_calls == 0
+    assert commands.get('command-1')['submission_attempts'] == 1
+    assert [event['event_type'] for event in commands.events('command-1')] == [
+        'accepted', 'claimed', 'unknown',
+    ]
 
 
 def test_missing_archive_commit_receipt_keeps_claim_unknown():

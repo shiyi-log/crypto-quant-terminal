@@ -58,6 +58,7 @@ from core.market.orderflow.orderflow_queries import (
 )
 from core.execution.audit import trading_audit
 from core.runtime.gate_registry import GateRegistry, UnknownGateError
+from core.research.r11_paths import read_root as r11_read_root
 
 load_environment()
 
@@ -107,12 +108,6 @@ DEFAULT_PASS = os.environ.get("QUANT_BOOTSTRAP_PASSWORD")
 # authenticated API; request parameters never become filesystem paths.
 FORWARD_PAPER_ROOT = os.environ.get(
     "QUANT_FORWARD_PAPER_ROOT", os.path.join(ROOT, "artifacts", "forward_paper")
-)
-# T032 的固定 forward-paper artifact。这个接口只读取固定文件名，不能通过
-# 请求参数选择任意本地路径。
-R11_FORWARD_ROOT = os.environ.get(
-    "QUANT_R11_FORWARD_ROOT",
-    os.path.join(ROOT, "artifacts", "r11_forward_paper_t032_20261025"),
 )
 FORWARD_PAPER_LIMIT = 100
 _FORWARD_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
@@ -947,6 +942,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"detail": "limit 必须为 1 到 500 的整数"})
         from core.research.strategies.strategy_simulation import ACTIVE_VARIANT_SUFFIX, EXECUTION_MODEL, StrategySimulation
+        from core.research.resource_paths import STRATEGY_SPECS_RELATIVE_PATH
         from core.research.strategy_lab_service import read_service_status
         engine = StrategySimulation(get_store())
         if strategy_id is None:
@@ -965,7 +961,7 @@ class Handler(BaseHTTPRequestHandler):
             blocked = []
             rejected = []
             try:
-                specs_path = Path(ROOT) / "research_multi_strategy" / "strategy_specs.json"
+                specs_path = Path(ROOT) / STRATEGY_SPECS_RELATIVE_PATH
                 specs = json.loads(specs_path.read_text(encoding="utf-8")).get("strategies", [])
                 for spec in specs:
                     if not isinstance(spec, dict):
@@ -1077,7 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
 
-        root = Path(R11_FORWARD_ROOT).expanduser()
+        # 配置目录优先，只有默认运行目录不存在时才展示仓库的只读历史快照。
+        root, artifact_source = r11_read_root(Path(ROOT))
         if not root.is_dir():
             return self._send(404, {"detail": "R11 forward artifact 目录不存在"})
 
@@ -1204,6 +1201,7 @@ class Handler(BaseHTTPRequestHandler):
             }
             return self._send(200, {
                 "run_id": "r11-forward-paper-t032-20261025",
+                "artifact_source": artifact_source,
                 "updated_at": max(
                     conditional["latest"].get("timestamp_iso") or "",
                     unconditional["latest"].get("timestamp_iso") or "",

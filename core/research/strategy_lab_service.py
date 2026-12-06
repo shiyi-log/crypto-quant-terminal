@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import core.research.research_ledger as research_ledger
+from core.research.resource_paths import STRATEGY_SPECS_PATH
 from core.runtime.gate_registry import GateRegistry
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -104,7 +105,7 @@ def evaluate_account(spec, candles, positions=None, as_of_utc=None):
 
 def _load_strategy_document(path=None):
     """Read the strategy document without applying an execution variant."""
-    return json.loads(Path(path or ROOT / "research_multi_strategy/strategy_specs.json")
+    return json.loads(Path(path or STRATEGY_SPECS_PATH)
                       .read_text(encoding="utf-8"))
 
 

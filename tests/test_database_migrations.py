@@ -81,7 +81,7 @@ def baseline(conn, schema):
     from psycopg import sql
     conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
     conn.execute(sql.SQL('SET LOCAL search_path TO {},pg_catalog').format(sql.Identifier(schema)))
-    conn.execute((ROOT / 'database/schema.sql').read_text(), prepare=False)
+    conn.execute((ROOT / 'core/storage/sql/migrations/0001_global_baseline.sql').read_text(), prepare=False)
 
 
 def test_check_missing_schema_is_readonly_and_creates_nothing(database):

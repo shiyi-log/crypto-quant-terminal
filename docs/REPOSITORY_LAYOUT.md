@@ -16,16 +16,16 @@
 | `core/demo/evidence/` | Demo 账户采集、证据归档和验收 |
 | `core/demo/runtime/`、`core/demo/experiments/` | Demo 运行、执行及独立实验；Demo HTTP 适配位于 `core/demo/demo_api.py` |
 | `core/api/` | 认证、HTTP 路由、迭代接口和代理适配 |
-| `core/runtime/` | 运行配置、端口选择、服务监督、健康检查和日志 |
+| `core/runtime/` | 配置、端口、服务监督、健康及日志；`entrypoints/` 放受管子进程内部脚本 |
 | `core/execution/` | 强平、费用、滑点、档位、执行预检及操作审计 |
 | `core/shared/` | 多个业务域复用的证据脱敏 |
 | `core/research/` | 研究协议、统计、两阶段研究合同、登记仓、研究账本、实验室运行和产物核验 |
 | `core/research/strategies/` | 策略数据、信号、费率、策略与模拟实现 |
 | `core/storage/` | 通用数据仓储、历史数据同步与全局迁移器 |
-| `database/migrations/`、`database/demo_migrations/` | 主数据库与 Demo 的独立迁移域，既有 SQL 和校验和随代码保留 |
+| `core/storage/sql/`、`core/demo/storage/sql/`、`core/demo/exchange/binance/sql/` | 全局、Demo 与 Binance 凭据分别拥有 SQL；既有文件编号及字节随代码保留 |
 | `bot/` | Freqtrade 策略及适配，独立运行环境和私有数据按运维流程管理 |
-| `research_multi_strategy/`、`research_orderflow/` | 对应研究的协议、模板和需要保留的可追溯材料 |
-| `artifacts/` | 研究证据与本地产物，按用途分别管理 |
+| `core/research/resources/` | 现行策略规格、需要随程序保留的冻结研究资源 |
+| `database/runtime/`、`logs/` | 本机运行数据与日志；由各自运维流程管理，不随源码发布 |
 | `tests/`、`docs/` | 测试、设计和运维文档 |
 | `tools/` | 维护与验证工具；`run.py shot` 调用 `tools/shot.py` |
 | [`tools/codex_bridge/`](../tools/codex_bridge/README.md) | 本地智能体协作桥接与操作说明 |
@@ -46,16 +46,15 @@
 
 ## 根目录允许的文件
 
-Git 在根目录跟踪以下 16 个文件。一级目录按上表分类，业务实现不得放回根层。
+Git 在根目录跟踪以下 10 个文件。一级目录按上表分类，业务实现不得放回根层。
 
 | 类型 | 根层文件 |
 | --- | --- |
 | 项目框架与主说明 | `LICENSE`、`README.md`、`THIRD_PARTY_NOTICES.md`。第三方声明随发布归档保留；核实上游授权条款和发布消费方对声明位置的要求后，才可在单独变更中调整位置。Vben 许可证保留在 `vben/LICENSE`。 |
 | 项目配置 | `.env.example`、`.gitattributes`、`.gitignore`、`.python-version`、`pyproject.toml`、`uv.lock`。真实 `.env` 及本机配置留在本机。 |
-| 统一运维入口 | `run.py`。公开启动命令为 `uv run python run.py start`；入口将子命令、参数和退出码交给 `core/runtime/manage.py` 中的 `main()`。 |
-| 受管服务入口 | `auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py`。这六个内部脚本只转发给对应的业务包，并保留原名以识别受管进程。 |
+| 统一运维入口 | `run.py`。从根目录执行 `uv run python run.py` 启动已配置的服务并查看日志；子命令和退出码由 `core/runtime/manage.py` 处理。 |
 
-旧根入口 `risk_preflight` 调用的目标文件不在源码树中，已退役。账户风险预检仍使用[证据包导出命令](ACCOUNT_RISK_PREFLIGHT_BUNDLE.md)，参数按该命令的文档填写。
+`auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py` 已移入 `core/runtime/entrypoints/`，由统一入口管理。风险预检和证据导出见[执行说明](domains/demo-execution.md)。
 
 参数解析和依赖组装由包内实现完成。业务调用、测试替身及工具直接引用实现模块。运行管理模块按实际启动脚本、参数和工作目录识别受管进程。所有日常服务管理统一调用 `run.py`。配置、迁移资源、日志、状态和锁仍按原合同定位；非托管命令改用包路径时同步工具、文档和调用方。
 
@@ -70,6 +69,6 @@ Git 在根目录跟踪以下 16 个文件。一级目录按上表分类，业务
 
 ## 本机状态与历史产物
 
-`.venv/`、`logs/`、`shots/`、`database/runtime/`、浏览器报告和其他本机缓存不是仓库源文件。目录整理不改变在用的数据库、WAL、认证库、端口登记和服务状态。公开远端可恢复公开源码与配置模板；凭据和私有运行数据要从各自的安全备份恢复，见[数据库备份与恢复](DATABASE_BACKUP.md)。
+`.venv/`、`logs/`、`shots/`、`database/runtime/`、浏览器报告和其他本机缓存不是仓库源文件。目录整理不改变在用的数据库、WAL、认证库、端口登记和服务状态。公开远端可恢复公开源码与配置模板；凭据和私有运行数据要从各自的安全备份恢复，见[数据运维](operations/data.md)。
 
-已移除的可再生历史文件包括此前跟踪的 Playwright 截图和快照、旧虚拟环境链接。CI 仍可在忽略的 `output/playwright/`、`vben/test-results/` 等目录生成新报告。`artifacts/` 等研究目录仍有被读取或用于冻结、回放和恢复的材料。清理前按引用、证据版本和恢复用途分类，保留所依赖的内容、校验和与必要路径。
+已退役的产物、文档和实验脚本通过[历史索引](HISTORY.md)回查。仍供运行或复算的文件明确归属，保留可验证的原始字节和身份；研究的可写运行目录不可与只读证据混放。

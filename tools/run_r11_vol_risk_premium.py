@@ -24,7 +24,7 @@ from statistics import NormalDist, mean, pstdev, stdev
 from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_PATH = ROOT / "research_multi_strategy/R11_VOL_RISK_PREMIUM_T023_20261024.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_VOL_RISK_PREMIUM_T023_20261024.md"
 START_MS = 1_609_459_200_000  # 2021-01-01T00:00:00Z requested window
 DVOL_START_MS = 1_640_995_200_000  # 2022-01-01T00:00:00Z effective DVOL coverage
 END_MS = 1_790_812_800_000  # 2026-10-01T00:00:00Z, exclusive

@@ -70,9 +70,9 @@ class DemoStoreUnitTests(unittest.TestCase):
                     self.applied.append({"migration_id": params[0], "checksum": params[1]})
                 return Cursor()
 
-        migration_dir = Path(__file__).resolve().parents[1] / "database" / "demo_migrations"
+        migration_dir = Path(__file__).resolve().parents[1] / "core/demo/storage/sql/migrations"
         connection = Connection()
-        applied = apply_migrations(connection, migration_dir=migration_dir)
+        applied = apply_migrations(connection)
         self.assertEqual(applied, sorted(path.stem for path in migration_dir.glob("*.sql")))
         self.assertEqual(applied[:3], ["0001_demo_risk_events", "0002_risk_event_integrity",
                                       "0003_native_conditional_orders"])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import logging
 from logging.handlers import RotatingFileHandler
 import json
@@ -53,11 +54,15 @@ def _database_preflight(manager, root: Path) -> None:
         raise RuntimeError("service_schema_preflight_failed") from None
 
 
-def run_lifecycle(manager, action: str, selected: list, root: Path) -> int:
+def run_lifecycle(manager, action: str, selected: list, root: Path, *,
+                  prepare_web: Callable[[Path], None] | None = None) -> int:
     with lifecycle_lock(root):
         names = [spec.name for spec in selected]
         if action in {"start", "restart"}:
             dependencies = [_requires_database(name) for name in names]
+            if prepare_web is not None and "web" in names:
+                # 先验证并发布现成产物，避免前端缺失时留下部分启动的服务。
+                prepare_web(root)
             if any(dependencies):
                 # Check the whole selected batch before stopping or launching a child,
                 # and before changing desired state that a supervisor may act upon.

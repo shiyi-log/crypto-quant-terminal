@@ -4,7 +4,7 @@
 职责：仅保留命令行入口。完整实现位于 core/runtime/manage.py。
 
 规范调用方式：
-  uv run python run.py start
+  uv run python run.py
   uv run python run.py --help
 """
 

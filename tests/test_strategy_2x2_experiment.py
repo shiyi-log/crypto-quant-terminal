@@ -18,7 +18,7 @@ from core.research.strategies.strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
 class Strategy2x2FactoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = Path(__file__).resolve().parents[1] / "research_multi_strategy" / "strategy_specs.json"
+        path = Path(__file__).resolve().parents[1] / "core/research/resources/strategy_specs.json"
         cls.document = json.loads(path.read_text(encoding="utf-8"))
         cls.source = cls.document["strategies"]
 

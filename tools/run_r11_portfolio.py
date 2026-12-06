@@ -15,8 +15,8 @@ from statistics import mean, stdev
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_PATH = ROOT / "research_multi_strategy/R11_PORTFOLIO_T024_20261025.md"
-T023_SPEC_PATH = ROOT / "research_multi_strategy/R11_VOL_RISK_PREMIUM_T023_20261024.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_PORTFOLIO_T024_20261025.md"
+T023_SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_VOL_RISK_PREMIUM_T023_20261024.md"
 SOURCE_POSITIONS = ROOT / "artifacts/r11_vol_risk_premium_20261024/positions.jsonl"
 START_MS = 1_609_459_200_000
 END_MS = 1_790_812_800_000

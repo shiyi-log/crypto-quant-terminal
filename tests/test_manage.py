@@ -20,6 +20,21 @@ class ProcessIdentityTests(unittest.TestCase):
         self.root = Path("/tmp/quant-test-project")
         self.specs = manage.services(self.root)
 
+    def test_internal_service_entry_is_current_and_same_checkout_root_is_legacy(self):
+        spec = self.specs["auth"]
+        path = "core/runtime/entrypoints/auth_service.py"
+        self.assertEqual(spec.script, self.root / path)
+        self.assertIn(str(spec.script), spec.command)
+        command = f"python3 -u {path} --port 8890"
+        self.assertTrue(manage.matches_process(spec, command, self.root, allow_legacy=False))
+        self.assertFalse(manage.matches_process(spec, command, Path("/tmp/other")))
+        for legacy_path in ("auth_service.py", str(self.root / "auth_service.py")):
+            legacy = f"python3 -u {legacy_path} --port 8890"
+            self.assertTrue(manage.matches_process(spec, legacy, self.root))
+            self.assertFalse(manage.matches_process(spec, legacy, self.root, allow_legacy=False))
+        self.assertFalse(manage.matches_process(
+            spec, "python3 -u /tmp/other/auth_service.py --port 8890", self.root))
+
     def test_accepts_relative_project_python_entry(self):
         self.assertTrue(manage.matches_process(
             self.specs["auth"], "python3 -u auth_service.py --port 8890", self.root))
@@ -138,6 +153,7 @@ class ProcessIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             spec = manage.services(root)["auth"]
+            spec.script.parent.mkdir(parents=True)
             spec.script.touch()
             with patch("core.runtime.manage.find_processes", return_value=[]), \
                  patch("core.runtime.local_service_ports.managed_ports_required", return_value=True), \

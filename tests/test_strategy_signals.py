@@ -102,7 +102,7 @@ class StrategyRuleIdentityTests(unittest.TestCase):
         import json
         from pathlib import Path
         source = json.loads((Path(__file__).resolve().parents[1]
-                             / "research_multi_strategy" / "strategy_specs.json")
+                             / "core/research/resources/strategy_specs.json")
                             .read_text(encoding="utf-8"))["strategies"]
         candidates = build_2x2_candidates(source)
         for arm in ("A_L100_close", "B_L30_close", "C_L100_intrabar", "D_L30_intrabar"):

@@ -98,8 +98,9 @@ class TrxLifecycleTests(unittest.TestCase):
     def test_start_sidecar_does_not_reuse_primary(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "market_stream.py").write_text("# test entry\n")
             spec = manage.services(root)["market-trx"]
+            spec.script.parent.mkdir(parents=True)
+            spec.script.write_text("# test entry\n")
             commands = {6368: f"python3 -u {root}/market_stream.py"}
             child = MagicMock(pid=42)
             child.poll.return_value = None
@@ -163,6 +164,8 @@ class TrxLifecycleTests(unittest.TestCase):
             with self.subTest(action=action), \
                  patch("core.runtime.manage.load_environment"), patch("core.runtime.manage.ensure_local_postgres"), \
                  patch("core.runtime.service_supervision.check_service_schema", return_value=True), \
+                 patch("core.runtime.manage.prepare_frontend"), \
+                 patch("core.runtime.manage._run_logs"), \
                  patch("core.runtime.manage.start_service", return_value=True) as start, \
                  patch("core.runtime.manage.stop_service", return_value=True) as stop, \
                 patch("core.runtime.manage.status", return_value=0) as status, \

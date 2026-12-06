@@ -29,8 +29,8 @@ from tools.run_r11_forward_paper import (
     sha256_file,
 )
 
-SPEC_PATH = ROOT / "research_multi_strategy/R11_EXECUTABLE_SCALE_T026_20261025.md"
-T028_SPEC_PATH = ROOT / "research_multi_strategy/R11_FORWARD_PAPER_EXECUTABLE_T028_20261025.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_EXECUTABLE_SCALE_T026_20261025.md"
+T028_SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_FORWARD_PAPER_EXECUTABLE_T028_20261025.md"
 OUTPUT_DEFAULT = ROOT / "artifacts/r11_forward_paper_t027_20261025"
 EXECUTABLE_TARGET_UNITS = 0.1
 RUN_ID = "r11-executable-scale-20261025-v1"

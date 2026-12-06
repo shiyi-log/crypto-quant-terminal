@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.run_r11_portfolio import DVOL_START_MS, DAY_MS, INITIAL_EQUITY, SOURCE_POSITIONS, load_candidates
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_PATH = ROOT / "research_multi_strategy/R11_EXECUTABLE_SCALE_T026_20261025.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_EXECUTABLE_SCALE_T026_20261025.md"
 T024_REPORT = ROOT / "artifacts/r11_vol_risk_premium_portfolio_20261025/REPORT.json"
 EXECUTABLE_UNITS_PER_LEG = 0.1
 BASE_NOTIONAL_PER_LEG = 2500.0

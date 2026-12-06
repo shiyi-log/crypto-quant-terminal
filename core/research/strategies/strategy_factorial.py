@@ -15,10 +15,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from core.research.resource_paths import STRATEGY_SPECS_PATH
 
-# 策略规格仍从项目根目录读取，独立于当前工作目录。
-ROOT = Path(__file__).resolve().parents[3]
-SPECS_PATH = ROOT / "research_multi_strategy" / "strategy_specs.json"
+
+SPECS_PATH = STRATEGY_SPECS_PATH
 DESIGN_VERSION = "atr-risk-full-factorial-v1"
 BTC = "BTC/USDT:USDT"
 ETH = "ETH/USDT:USDT"

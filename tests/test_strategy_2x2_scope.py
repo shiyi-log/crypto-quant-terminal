@@ -24,7 +24,7 @@ class Strategy2x2ScopeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         document = json.loads(
-            (ROOT / "research_multi_strategy" / "strategy_specs.json").read_text(
+            (ROOT / "core/research/resources/strategy_specs.json").read_text(
                 encoding="utf-8"
             )
         )

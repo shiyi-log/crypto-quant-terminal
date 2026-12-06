@@ -11,7 +11,7 @@ DEMO_MIGRATION_ID = re.compile(r"^[0-9]{4}_[a-z0-9_]+$")
 
 def migration_bundle(migration_dir=None):
     """加载完整迁移包；部署漏文件不能被误判为兼容旧数据库。"""
-    directory = Path(migration_dir or Path(__file__).parents[3] / "database" / "demo_migrations")
+    directory = Path(migration_dir or Path(__file__).resolve().parent / "sql" / "migrations")
     paths = sorted(directory.glob("*.sql")) if directory.is_dir() else []
     if not paths:
         raise RuntimeError("Demo migration bundle is missing or empty")
@@ -76,7 +76,7 @@ def ensure_demo_schema(data_store):
         conn.execute(
             "SELECT pg_advisory_xact_lock(hashtext(%s))", (f"demo-schema:{data_store.schema}",)
         )
-        source = Path(__file__).parents[3] / "database" / "demo_schema.sql"
+        source = Path(__file__).resolve().parent / "sql" / "demo_schema.sql"
         conn.execute(source.read_text(encoding="utf-8"), prepare=False)
         return apply_migrations(conn)
 

@@ -38,12 +38,15 @@ import core.runtime.service_supervision as service_supervision
 from core.runtime.service_logs import start_sink
 
 ROOT = Path(__file__).resolve().parents[2]
+SERVICE_ENTRYPOINTS = Path("core/runtime/entrypoints")
 SUPERVISED_SERVICES = ("api", "webserver", "auth", "web", "sync", "market",
                        "market-trx", "market-spot", "market-live", "integrity", "spot-basis")
 
 
 def run_lifecycle(action: str, selected: list[Service], root: Path = ROOT) -> int:
-    return service_supervision.run_lifecycle(sys.modules[__name__], action, selected, root)
+    return service_supervision.run_lifecycle(
+        sys.modules[__name__], action, selected, root, prepare_web=prepare_frontend,
+    )
 
 
 def service_snapshot(root: Path = ROOT, selected: list[Service] | None = None) -> list[dict]:
@@ -102,11 +105,13 @@ class Service:
     stream_market: str | None = None
     stream_kline_intervals: tuple[str, ...] | None = None
     enable_env: str | None = None
+    legacy_script: Path | None = None
 
 
 def services(root: Path = ROOT) -> dict[str, Service]:
     """只登记前后端与入库服务，禁止把模型守护加入生命周期操作。"""
     bot = root / "bot"
+    entrypoints = root / SERVICE_ENTRYPOINTS
     legacy_python = bot / ".venv/bin/python"
     trading_python = str(legacy_python) if legacy_python.exists() else sys.executable
     python = sys.executable
@@ -119,7 +124,7 @@ def services(root: Path = ROOT) -> dict[str, Service]:
     breadth_pairs = ",".join(BREADTH_SIDECAR_PAIRS)
     native_futures_intervals = ("1m", "5m", "15m", "1h", "1d")
     native_futures_interval_arg = ",".join(native_futures_intervals)
-    strategy_lab_command = [python, "-u", str(root / "strategy_lab_service.py")]
+    strategy_lab_command = [python, "-u", str(entrypoints / "strategy_lab_service.py")]
     if gate_enabled(root, "strategy.paired_execution_enabled"):
         strategy_lab_command.append("--fnew-paired-execution")
     research_id = os.getenv("QUANT_STRATEGY_LAB_RESEARCH_ID", "").strip()
@@ -141,34 +146,34 @@ def services(root: Path = ROOT) -> dict[str, Service]:
         Service("webserver", "回测 API", (trading_python, "-m", "freqtrade", "webserver",
                 "--config", "user_data/config_trend_webserver.json"), bot,
                 mode="webserver", port=8891, health_path="/api/v1/ping"),
-        Service("auth", "认证代理", (python, "-u", str(root / "auth_service.py"), "--port",
-                "8890"), root, root / "auth_service.py", port=8890, health_path="/auth/health"),
-        Service("web", "前端", (python, "-u", str(root / "serve_web.py"), "--port", "8888"),
-                root, root / "serve_web.py", port=8888),
-        Service("sync", "文件同步入库", (python, "-u", str(root / "data_sync.py"), "--daemon"),
-                root, root / "data_sync.py"),
-        Service("market", "逐笔与盘口采集", (python, "-u", str(root / "market_stream.py"),
+        Service("auth", "认证代理", (python, "-u", str(entrypoints / "auth_service.py"), "--port",
+                "8890"), root, entrypoints / "auth_service.py", port=8890, health_path="/auth/health"),
+        Service("web", "前端", (python, "-u", str(entrypoints / "serve_web.py"), "--port", "8888"),
+                root, entrypoints / "serve_web.py", port=8888),
+        Service("sync", "文件同步入库", (python, "-u", str(entrypoints / "data_sync.py"), "--daemon"),
+                root, entrypoints / "data_sync.py"),
+        Service("market", "逐笔与盘口采集", (python, "-u", str(entrypoints / "market_stream.py"),
                 "--kline-intervals", native_futures_interval_arg),
-                root, root / "market_stream.py",
+                root, entrypoints / "market_stream.py",
                 stream_spool_dir=Path(os.getenv("QUANT_STREAM_SPOOL_DIR",
                                                str(root / "database/runtime/market_spool"))),
                 stream_status_document="market_stream_status.json",
                 stream_market="futures", stream_kline_intervals=native_futures_intervals),
-        Service("market-trx", "TRX 逐笔与盘口采集", (python, "-u", str(root / "market_stream.py"),
+        Service("market-trx", "TRX 逐笔与盘口采集", (python, "-u", str(entrypoints / "market_stream.py"),
                 "--market", "futures", "--pairs", "TRX/USDT", "--kline-intervals",
                 native_futures_interval_arg, "--spool-dir",
                 str(root / "database/runtime/trx/market_spool"),
                 "--status-document-key", "market_stream_trx_status.json"),
-                root, root / "market_stream.py",
+                root, entrypoints / "market_stream.py",
                 stream_spool_dir=root / "database/runtime/trx/market_spool",
                 stream_pairs=("TRXUSDT",), stream_status_document="market_stream_trx_status.json",
                 stream_market="futures", stream_kline_intervals=native_futures_intervals),
         Service("market-spot", "现货逐笔、盘口与 K 线采集",
-                (python, "-u", str(root / "market_stream.py"), "--market", "spot",
+                (python, "-u", str(entrypoints / "market_stream.py"), "--market", "spot",
                  "--pairs", "BTC/USDT,ETH/USDT,TRX/USDT", "--kline-intervals", "1m,5m",
                  "--spool-dir", str(root / "database/runtime/spot/market_spool"),
                  "--status-document-key", "market_stream_spot_status.json"),
-                root, root / "market_stream.py",
+                root, entrypoints / "market_stream.py",
                 stream_spool_dir=root / "database/runtime/spot/market_spool",
                 stream_pairs=("BTCUSDT", "ETHUSDT", "TRXUSDT"),
                 stream_status_document="market_stream_spot_status.json", stream_market="spot",
@@ -177,19 +182,19 @@ def services(root: Path = ROOT) -> dict[str, Service]:
         # this sidecar opt-in because it increases the number of public
         # streams; higher periods are derived from fresh 5m rows downstream.
         Service("market-breadth", "白名单合约 K 线与市场采集",
-                (python, "-u", str(root / "market_stream.py"), "--market", "futures",
+                (python, "-u", str(entrypoints / "market_stream.py"), "--market", "futures",
                  "--pairs", breadth_pairs, "--kline-intervals", "1m,5m",
                  "--spool-dir", str(root / "database/runtime/breadth/market_spool"),
                  "--status-document-key", "market_stream_breadth_status.json"),
-                root, root / "market_stream.py",
+                root, entrypoints / "market_stream.py",
                 stream_spool_dir=root / "database/runtime/breadth/market_spool",
                 stream_pairs=tuple(pair.replace("/", "") for pair in BREADTH_SIDECAR_PAIRS),
                 stream_status_document="market_stream_breadth_status.json",
                 stream_market="futures", stream_kline_intervals=("1m", "5m"),
                 enable_env="QUANT_BREADTH_STREAM_ENABLED"),
-        Service("market-live", "实时 K 线推送", (python, "-u", str(root / "market_live.py"),
+        Service("market-live", "实时 K 线推送", (python, "-u", str(entrypoints / "market_live.py"),
                 "--port", os.getenv("QUANT_LIVE_PORT", "8892")), root,
-                root / "market_live.py", port=int(os.getenv("QUANT_LIVE_PORT", "8892")),
+                entrypoints / "market_live.py", port=int(os.getenv("QUANT_LIVE_PORT", "8892")),
                 health_path="/health"),
         Service("strategy-lab", "十策略独立模拟", tuple(strategy_lab_command),
                 # The Fnew paired execution policy
@@ -198,7 +203,7 @@ def services(root: Path = ROOT) -> dict[str, Service]:
                 # execution suite, so s32/s36 may create their first accounts
                 # enabled.  Accounts created while blocked carry a distinct
                 # execution identity and can never be upgraded in place.
-                root, root / "strategy_lab_service.py"),
+                root, entrypoints / "strategy_lab_service.py"),
         # s33_basis_momentum_1h trades the perpetual leg but reads a genuine
         # spot market, and it fails closed when spot is stale.  This collector
         # verifies exchange-final spot facts and then sustains only the recent
@@ -223,7 +228,11 @@ def services(root: Path = ROOT) -> dict[str, Service]:
                  str(root / "database/runtime/candle_integrity_status.json")),
                 root, root / "tools/check_candle_integrity.py"),
     ]
-    return {spec.name: spec for spec in specs}
+    return {
+        spec.name: replace(spec, legacy_script=root / spec.script.name)
+        if spec.script is not None and spec.script.parent == entrypoints else spec
+        for spec in specs
+    }
 
 
 def process_cwd(pid: int) -> Path | None:
@@ -263,8 +272,12 @@ def matches_process(spec: Service, command: str, cwd: Path | None, *, allow_lega
             return False
         script = Path(remaining[0])
         script = script if script.is_absolute() else cwd / script
-        if script.resolve() != spec.script.resolve():
-            return False
+        actual_script = script.resolve()
+        if actual_script != spec.script.resolve():
+            # 仅兼容本工作区的旧根入口，防止重复启动或误管其他检出。
+            if not (allow_legacy and spec.legacy_script is not None
+                    and actual_script == spec.legacy_script.resolve()):
+                return False
         if spec.stream_spool_dir is not None:
             return matches_stream_arguments(spec, remaining[1:], cwd, allow_legacy=allow_legacy)
         if spec.name == "strategy-lab":
@@ -479,25 +492,90 @@ def pid_file(root: Path, spec: Service) -> Path:
     return root / "logs" / f"manage-{spec.name}.pid"
 
 
+def _trade_config_paths(command: tuple[str, ...]) -> list[str]:
+    """读取 Freqtrade 支持的配置参数形式，不接受从标准输入取配置。"""
+    paths = []
+    arguments = iter(command)
+    for arg in arguments:
+        if arg in {"-c", "--config"}:
+            paths.append(next(arguments, ""))
+        elif arg.startswith("--config="):
+            paths.append(arg.partition("=")[2])
+        elif arg.startswith("-c") and not arg.startswith("--"):
+            paths.append(arg[2:])
+    if not paths or any(not path or path.startswith("-") for path in paths):
+        raise ValueError("invalid trade config arguments")
+    return paths
+
+
+def _trade_config_mode(paths: list[str], base: Path, *, depth: int, budget: list[int]) -> bool | None:
+    """仅解析交易配置中会影响 dry_run 的值，遵循 Freqtrade 2026.9 覆盖顺序。"""
+    if depth > 5:
+        raise ValueError("trade config nesting limit")
+    if not paths:
+        # Freqtrade 对空配置列表使用 MINIMAL_CONFIG，其中 dry_run 为 true。
+        return True
+    mode = None
+    for filename in paths:
+        budget[0] -= 1
+        config = base / filename
+        if budget[0] < 0 or filename == "-" or not config.is_file():
+            raise ValueError("invalid trade config file")
+        with config.open("rb") as reader:
+            content = reader.read(2 * 1024 * 1024 + 1)
+        if len(content) > 2 * 1024 * 1024:
+            raise ValueError("trade config size limit")
+        payload = json.loads(content)
+        if not isinstance(payload, dict):
+            raise ValueError("invalid trade config content")
+        if "add_config_files" in payload:
+            included = payload["add_config_files"]
+            if not isinstance(included, list) or not all(isinstance(name, str) and name for name in included):
+                raise ValueError("invalid trade config includes")
+            inherited = _trade_config_mode(included, config.resolve().parent, depth=depth + 1, budget=budget)
+            if inherited is not None:
+                mode = inherited
+        # 包含文件是默认值，父文件覆盖它；多个 --config 则由后者覆盖前者。
+        if "dry_run" in payload:
+            mode = payload["dry_run"]
+            if not isinstance(mode, bool):
+                raise ValueError("non-boolean trade mode")
+    return mode
+
+
 def _service_requests_real_orders(spec: Service) -> bool:
-    """Return whether the managed Freqtrade service is configured for live orders."""
-    if spec.name != "api" or "--config" not in spec.command:
+    """判定最终交易模式；配置不明确时在任何进程操作前拒绝启动。"""
+    if spec.name != "api":
         return False
     try:
-        config = Path(spec.command[spec.command.index("--config") + 1])
-        config_path = config if config.is_absolute() else spec.cwd / config
-        payload = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError, IndexError):
-        # Missing config is handled by the normal service validation below.  It
-        # cannot be treated as a request for real orders.
-        return False
-    return payload.get("dry_run") is False
+        mode = _trade_config_mode(_trade_config_paths(spec.command), spec.cwd, depth=0, budget=[64])
+        for key, value in sorted(os.environ.items()):
+            if not key.startswith("FREQTRADE__"):
+                continue
+            parts = key.replace("FREQTRADE__", "").lower().split("__")
+            if parts[0] != "dry_run":
+                continue
+            if len(parts) != 1 or value.lower() not in {"t", "true", "f", "false"}:
+                raise ValueError("invalid trade mode environment override")
+            mode = value.lower() in {"t", "true"}
+        if "--dry-run" in spec.command:
+            mode = True
+        if mode is None:
+            raise ValueError("missing explicit trade mode")
+    except (OSError, ValueError, RecursionError, RuntimeError):
+        # JSON、路径与环境变量内容可能包含凭据，只输出固定诊断。
+        raise RuntimeError("无法确认 Freqtrade 的 dry_run 模式，请检查交易配置和覆盖项") from None
+    return not mode
 
 
 def start_service(spec: Service, root: Path = ROOT) -> bool:
-    if spec.name == "api" and _service_requests_real_orders(spec) \
-            and not gate_enabled(root, "execution.real_orders"):
-        raise RuntimeError("真实下单门禁已关闭，拒绝启动非 dry-run 交易服务")
+    if spec.name == "api":
+        requests_live = _service_requests_real_orders(spec)
+        if requests_live and not gate_enabled(root, "execution.real_orders"):
+            raise RuntimeError("真实下单门禁已关闭，拒绝启动非 dry-run 交易服务")
+        if not requests_live and "--dry-run" not in spec.command:
+            # Freqtrade 重新加载配置时也保留显式模拟盘参数，防止启动后切换实盘。
+            spec = replace(spec, command=(*spec.command, "--dry-run"))
     existing = find_processes(spec, allow_legacy=False)
     if existing:
         resolved = refresh_running_port(spec, root, existing)
@@ -506,7 +584,7 @@ def start_service(spec: Service, root: Path = ROOT) -> bool:
         return True
     legacy = find_processes(spec, allow_legacy=True)
     if legacy:
-        raise RuntimeError(f"{spec.label}：发现旧配置进程 PID {','.join(map(str, legacy))}，请先执行 restart 以加载当前采集周期")
+        raise RuntimeError(f"{spec.label}：发现旧配置进程 PID {','.join(map(str, legacy))}，请先执行 restart 以加载当前服务配置")
     if spec.stream_spool_dir is not None and not gate_enabled(root, "market_stream.enabled"):
         print(f"{spec.label}：行情采集门禁已关闭，跳过启动")
         return True
@@ -905,9 +983,21 @@ def postgres_initialize(root: Path = ROOT) -> int:
     return 0
 
 
-def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | None:
+def prepare_frontend(root: Path) -> None:
+    """启动前使用已构建产物补齐静态站点，不在启动过程中运行前端构建。"""
+    if (root / "web/index.html").is_file():
+        return
+    for dist in (root / "vben/apps/web-antd/dist", root / "web-dist"):
+        if (dist / "index.html").is_file():
+            deploy_frontend(root, source=dist)
+            return
+    raise RuntimeError("缺少前端产物，请先执行 uv run python run.py build")
+
+
+def deploy_frontend(root: Path = ROOT, api_url: str | None = None, *,
+                    source: Path | None = None) -> Path | None:
     """先准备完整新产物，再替换目录；失败时立即还原，旧版本留作回滚。"""
-    dist = root / "vben/apps/web-antd/dist"
+    dist = source if source is not None else root / "vben/apps/web-antd/dist"
     if not (dist / "index.html").is_file():
         raise RuntimeError("前端构建未产生 index.html")
     stage = root / f".web-stage-{uuid.uuid4().hex}"
@@ -942,7 +1032,7 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | Non
     finally:
         if stage.exists():
             shutil.rmtree(stage)
-    print(f"前端已发布到 {live}，API：{target_url}")
+    print(f"前端静态产物已部署到 {live}")
     if backup:
         print(f"旧版本保存在 {backup}")
     return backup
@@ -950,10 +1040,10 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | Non
 
 def audit(root: Path = ROOT, skip_frontend: bool = False) -> int:
     # 只检查运维与业务数据层，避免审计命令调用模型研究或训练入口。
-    names = ("run.py", "core/runtime/manage.py", "core/runtime/runtime_config.py", "auth_service.py", "core/api/auth_service.py", "serve_web.py",
+    names = ("run.py", "core/runtime/manage.py", "core/runtime/runtime_config.py", "core/runtime/service_log_view.py", "core/runtime/entrypoints/auth_service.py", "core/api/auth_service.py", "core/runtime/entrypoints/serve_web.py",
              "core/runtime/serve_web.py", "tools/shot.py",
-             "strategy_lab_service.py", "core/research/strategy_lab_service.py",
-             "core/storage/data_store.py", "data_sync.py", "core/storage/data_sync.py", "market_stream.py", "core/market/collection/market_stream.py", "market_live.py", "core/market/market_live.py", "core/market/storage/candle_archive.py")
+             "core/runtime/entrypoints/strategy_lab_service.py", "core/research/strategy_lab_service.py",
+             "core/storage/data_store.py", "core/runtime/entrypoints/data_sync.py", "core/storage/data_sync.py", "core/runtime/entrypoints/market_stream.py", "core/market/collection/market_stream.py", "core/runtime/entrypoints/market_live.py", "core/market/market_live.py", "core/market/storage/candle_archive.py")
     for name in names:
         file = root / name
         if not file.is_file():
@@ -1022,9 +1112,48 @@ def database_schema_operation(operation: str, *, adopt=False,
     return 0
 
 
+def _log_specs(selected: list[Service], root: Path) -> list[tuple[str, Path]]:
+    """返回 [(服务标签, 日志路径)] 供日志查看器使用。"""
+    return [(spec.label, root / "logs" / f"{spec.name}.log") for spec in selected]
+
+
+def _print_log_line(label: str, raw_line: bytes) -> None:
+    text = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+    # 旧日志的控制字符只作为文本显示，避免改变终端状态。
+    text = "".join(c if c.isprintable() or c == "\t" else f"\\u{ord(c):04x}" for c in text)
+    print(f"[{label}] {text}", flush=True)
+
+
+def _run_logs(selected: list[Service], root: Path, *, lines: int, follow: bool) -> None:
+    """输出服务日志尾部，可选跟随新行。
+
+    *follow=False*：仅打印历史行后退出。
+    *follow=True*：先打印历史行，然后持续跟随新写入内容；
+        Ctrl+C 仅停止查看，服务继续在后台运行。
+    """
+    from core.runtime.service_log_view import historical_tail, follow_logs
+
+    targets = _log_specs(selected, root)
+
+    if not follow:
+        for label, path in targets:
+            for raw in historical_tail(path, lines):
+                _print_log_line(label, raw)
+        return
+
+    print("正在跟踪服务日志。按 Ctrl+C 退出查看，后台服务不受影响。", flush=True)
+    try:
+        for label, raw in follow_logs(targets, tail=lines):
+            _print_log_line(label, raw)
+    except KeyboardInterrupt:
+        pass
+    print("已退出日志查看。", file=sys.stderr, flush=True)
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description="量化终端 Python 运维入口")
     commands = result.add_subparsers(dest="action", required=True)
+    # 不指定服务时使用完整的托管服务清单。
     for action in ("start", "stop", "restart", "status"):
         command = commands.add_parser(action)
         command.add_argument("services", nargs="*", choices=tuple(services()))
@@ -1034,6 +1163,12 @@ def parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="仅 strategy-lab：显式启用重点策略 2x2 账户人口",
             )
+        if action == "start":
+            command.add_argument(
+                "--detach",
+                action="store_true",
+                help="启动后立即返回，不跟随日志输出（供自动化脚本使用）",
+            )
     command = commands.add_parser("supervise", help="按持久化期望状态监督服务，尊重人工停止")
     command.add_argument("services", nargs="*", choices=tuple(services(ROOT)))
     command.add_argument("--once", action="store_true")
@@ -1042,6 +1177,11 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("init-config", help="从公开模板创建随机凭据的本地模拟盘配置")
     command = commands.add_parser("audit", help="后端测试与前端类型检查")
     command.add_argument("--skip-frontend", action="store_true")
+    command = commands.add_parser("logs", help="查看服务日志（默认显示最近 20 行；-f 跟随）")
+    command.add_argument("services", nargs="*", choices=tuple(services()))
+    command.add_argument("--follow", "-f", action="store_true", help="跟随新写入的日志行")
+    command.add_argument("--lines", "-n", type=int, default=20, metavar="N",
+                         help="每个服务显示最近 N 行（默认 20）")
     command = commands.add_parser("db", help="PostgreSQL 状态、显式迁移与备份恢复")
     command.add_argument("operation", nargs="?", default="status",
                          choices=("init", "start", "stop", "status", "backup", "restore", "migrate", "check"))
@@ -1061,7 +1201,9 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     load_environment(ROOT)
     cli = parser()
-    args, extras = cli.parse_known_args(argv)
+    # 无参数等同 start，其余参数仍由现有命令行解析器解释。
+    arguments = sys.argv[1:] if argv is None else argv
+    args, extras = cli.parse_known_args(arguments or ["start"])
     if extras and args.action not in {"sync", "shot"}:
         cli.error("无法识别参数：" + " ".join(extras))
     try:
@@ -1078,7 +1220,10 @@ def main(argv: list[str] | None = None) -> int:
                             for spec in selected]
             if args.action == "status":
                 return status(selected)
-            return run_lifecycle(args.action, selected, ROOT)
+            code = run_lifecycle(args.action, selected, ROOT)
+            if args.action == "start" and code == 0 and not args.detach:
+                _run_logs(selected, ROOT, lines=20, follow=True)
+            return code
         if args.action == "supervise":
             registered = services(ROOT)
             selected = [registered[name] for name in (args.services or SUPERVISED_SERVICES)]
@@ -1087,6 +1232,13 @@ def main(argv: list[str] | None = None) -> int:
                 if args.once:
                     return int(any(item["last_error"] for item in records))
                 time.sleep(args.interval)
+        if args.action == "logs":
+            if not 0 <= args.lines <= 1000:
+                raise RuntimeError("日志行数必须在 0 至 1000 之间")
+            registered = services(ROOT)
+            selected = [registered[name] for name in (args.services or registered)]
+            _run_logs(selected, ROOT, lines=args.lines, follow=args.follow)
+            return 0
         if args.action == "build":
             run_command(["pnpm", "typecheck"], ROOT / "vben/apps/web-antd")
             run_command(["pnpm", "build:antd"], ROOT / "vben")
@@ -1140,7 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
             from tools.storage_migration import main as storage_main
             return storage_main(args.storage_args)
         if args.action == "sync":
-            run_command([sys.executable, str(ROOT / "data_sync.py"), *extras])
+            run_command([sys.executable, "-m", "core.storage.data_sync", *extras])
             return 0
         if args.action == "shot":
             # 路由和地址参数可携带凭据，原样传给截图程序，日志只记固定动作。

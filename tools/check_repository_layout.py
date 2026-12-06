@@ -15,7 +15,6 @@ from tempfile import TemporaryFile
 class Launcher:
     module: str
     propagate_exit_code: bool = False
-    allow_launch_file: bool = False
 
     @property
     def path(self):
@@ -23,15 +22,16 @@ class Launcher:
 
 
 LAUNCHERS = {
-    'auth_service.py': Launcher('core.api.auth_service'),
-    'data_sync.py': Launcher('core.storage.data_sync', True),
+    'core/runtime/entrypoints/auth_service.py': Launcher('core.api.auth_service'),
+    'core/runtime/entrypoints/data_sync.py': Launcher('core.storage.data_sync', True),
     'run.py': Launcher('core.runtime.manage', True),
-    'market_live.py': Launcher('core.market.market_live'),
-    'market_stream.py': Launcher('core.market.collection.market_stream', True),
-    'serve_web.py': Launcher('core.runtime.serve_web', allow_launch_file=True),
-    'strategy_lab_service.py': Launcher('core.research.strategy_lab_service', True),
+    'core/runtime/entrypoints/market_live.py': Launcher('core.market.market_live'),
+    'core/runtime/entrypoints/market_stream.py': Launcher('core.market.collection.market_stream', True),
+    'core/runtime/entrypoints/serve_web.py': Launcher('core.runtime.serve_web'),
+    'core/runtime/entrypoints/strategy_lab_service.py': Launcher('core.research.strategy_lab_service', True),
 }
-ROOT_FILES = set(LAUNCHERS) | {
+ROOT_FILES = {
+    'run.py',
     '.env.example', '.gitattributes', '.gitignore', '.python-version', 'LICENSE',
     'README.md', 'THIRD_PARTY_NOTICES.md', 'pyproject.toml', 'uv.lock',
 }
@@ -40,17 +40,37 @@ DOCS_AND_LICENSES = {
     'docs/DEVELOPMENT_INTERFACES.md', 'docs/PROJECT_STANDARDS.md', 'docs/REFACTOR_PLAN.md',
     'docs/RELEASE_PROCESS.md', 'docs/REPOSITORY_LAYOUT.md', 'vben/LICENSE',
 }
-ORIGINAL_SQL = {
-    'database/schema.sql', 'database/demo_schema.sql', 'database/demo_credentials_schema.sql',
-    'database/migrations/0001_global_baseline.sql',
+# 已发布的迁移身份由旧路径对应的 Git blob 确认，迁移包仅保留一份 SQL。
+SQL_BASELINE_PATHS = {
+    'core/storage/sql/migrations/0001_global_baseline.sql': (
+        'database/migrations/0001_global_baseline.sql', 'database/schema.sql',
+    ),
+    'core/demo/storage/sql/demo_schema.sql': ('database/demo_schema.sql',),
+    'core/demo/exchange/binance/sql/demo_credentials_schema.sql': (
+        'database/demo_credentials_schema.sql',
+    ),
 } | {
-    'database/demo_migrations/' + name + '.sql' for name in (
+    f'core/demo/storage/sql/migrations/{name}.sql': (f'database/demo_migrations/{name}.sql',)
+    for name in (
         '0001_demo_risk_events', '0002_risk_event_integrity', '0003_native_conditional_orders',
         '0004_entry_risk_reservations', '0005_account_evidence_archive', '0006_research_registry',
         '0007_writer_commands', '0008_research_two_stage', '0009_research_holdout_claims',
     )
 }
-FROZEN_LAYOUT_RESOURCES = ORIGINAL_SQL | {'LICENSE', 'THIRD_PARTY_NOTICES.md', 'vben/LICENSE'}
+FROZEN_LAYOUT_RESOURCES = {
+    path: () for path in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'vben/LICENSE')
+} | SQL_BASELINE_PATHS
+SQL_DOMAINS = ('core/storage/sql/', 'core/demo/storage/sql/', 'core/demo/exchange/binance/sql/')
+# 这些固定输入缺失时，策略规格或只读研究接口会降级，必须随源码归档交付。
+RESEARCH_RUNTIME_RESOURCES = {
+    'core/research/resources/strategy_specs.json', 'docs/S07_REVIEW_20261012.md',
+    'core/research/resources/r11/snapshot/REPORT.json',
+} | {
+    f'core/research/resources/r11/snapshot/{track}_{name}'
+    for track in ('conditional', 'unconditional')
+    for name in ('REPORT.json', 'equity_state.json', 'equity_daily.jsonl', 'ledger_events.jsonl')
+}
+
 
 
 def git(repo, *args, stdout=subprocess.PIPE):
@@ -91,16 +111,9 @@ def matches_guard(node):
     )
 
 
-def matches_call(node, launcher, imported_as):
-    if not isinstance(node, ast.Call) or not is_name(node.func, imported_as) or node.args:
-        return False
-    if not node.keywords:
-        return True
-    return (
-        launcher.allow_launch_file and len(node.keywords) == 1
-        and node.keywords[0].arg == 'launch_file'
-        and is_name(node.keywords[0].value, '__file__')
-    )
+def matches_call(node, imported_as):
+    return (isinstance(node, ast.Call) and is_name(node.func, imported_as)
+            and not node.args and not node.keywords)
 
 
 def launcher_error(source, path, launcher):
@@ -132,7 +145,7 @@ def launcher_error(source, path, launcher):
         if not isinstance(statement, ast.Expr):
             return '原命令需直接调用 main()'
         call = statement.value
-    return None if matches_call(call, launcher, imported_as) else '入口调用不符合原命令合同'
+    return None if matches_call(call, imported_as) else '入口调用不符合原命令合同'
 
 
 def archive_errors(repo, sha, items, paths):
@@ -177,8 +190,15 @@ def verify(repo, candidate, baseline=None):
     errors.extend(f'根目录缺少必需文件：{name}' for name in sorted(ROOT_FILES - root_files))
     if 'risk_preflight' in items:
         errors.append('已退役的 risk_preflight 不能保留在根目录')
-    required = ROOT_FILES | DOCS_AND_LICENSES | ORIGINAL_SQL
-    required |= {name for name in items if name.startswith('database/') and name.endswith('.sql')}
+    for name in sorted(items):
+        if name.startswith('database/') and name.endswith('.sql'):
+            errors.append(f'SQL 必须归入所属业务包：{name}')
+    required = ROOT_FILES | DOCS_AND_LICENSES | set(SQL_BASELINE_PATHS) | set(LAUNCHERS)
+    required.add('core/runtime/entrypoints/__init__.py')
+    required |= RESEARCH_RUNTIME_RESOURCES
+    required |= {name for name, (_, kind, _) in items.items()
+                 if name.startswith('core/research/resources/') and kind != 'tree'}
+    required |= {name for name in items if name.startswith(SQL_DOMAINS) and name.endswith('.sql')}
     for launcher in LAUNCHERS.values():
         required.add(launcher.path)
         directory = Path(launcher.path).parent
@@ -210,8 +230,9 @@ def verify(repo, candidate, baseline=None):
             errors.append(f'{path}：{issue}')
     if baseline:
         known = tree(repo, commit(repo, baseline))
-        for path in sorted(FROZEN_LAYOUT_RESOURCES):
-            if not known.get(path) or not items.get(path) or known[path][2] != items[path][2]:
+        for path, old_paths in sorted(FROZEN_LAYOUT_RESOURCES.items()):
+            original = {known[name][2] for name in (path, *old_paths) if name in known}
+            if path not in items or original != {items[path][2]}:
                 errors.append(f'原始 SQL 或许可证与指定基线不一致：{path}')
     errors.extend(archive_errors(repo, sha, items, required))
     return sha, errors
@@ -232,7 +253,7 @@ def main():
         print(f'目录验收失败：{sha}（{len(errors)} 项）', file=sys.stderr)
         print('\n'.join(errors), file=sys.stderr)
         return 1
-    print(f'目录验收通过：{sha}；{len(ROOT_FILES)} 个根文件、{len(LAUNCHERS)} 个薄入口及发布归档')
+    print(f'目录验收通过：{sha}；{len(ROOT_FILES)} 个根文件、1 个统一入口、{len(LAUNCHERS) - 1} 个内部薄入口及发布归档')
     return 0
 
 

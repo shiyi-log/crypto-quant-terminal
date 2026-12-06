@@ -37,7 +37,7 @@ class Migration:
 
 
 def migration_bundle(migration_dir=None):
-    directory = Path(migration_dir or Path(__file__).resolve().parent.parent.parent / 'database/migrations')
+    directory = Path(migration_dir or Path(__file__).resolve().parent / 'sql' / 'migrations')
     actual = {path.stem: path for path in directory.glob('*.sql')} if directory.is_dir() else {}
     if set(actual) != set(MANIFEST):
         raise MigrationError('global migration bundle incomplete or unknown')

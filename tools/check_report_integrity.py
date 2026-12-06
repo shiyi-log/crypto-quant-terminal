@@ -28,12 +28,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REPORT = ROOT / "research_multi_strategy" / "STRATEGY_EVALUATION_FINDINGS_20261015.md"
+EVIDENCE = ROOT / "core/research/resources/evidence"
+REPORT = EVIDENCE / "STRATEGY_EVALUATION_FINDINGS_20261015.md"
 DOCS = {
     "主报告": REPORT,
-    "执行摘要": ROOT / "research_multi_strategy" / "EXECUTIVE_SUMMARY_20261015.md",
-    "实施规格": ROOT / "research_multi_strategy" / "IMPLEMENTATION_SPEC_retirement_20261015.md",
-    "预注册": ROOT / "research_multi_strategy" / "PREREGISTERED_REVIEW_20261028.md",
+    "执行摘要": EVIDENCE / "EXECUTIVE_SUMMARY_20261015.md",
+    "实施规格": EVIDENCE / "IMPLEMENTATION_SPEC_retirement_20261015.md",
+    "预注册": EVIDENCE / "PREREGISTERED_REVIEW_20261028.md",
     "交接文档": ROOT / "tools" / "codex_bridge" / "DEEPSEEK_HANDOFF.md",
 }
 

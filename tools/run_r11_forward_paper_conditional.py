@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from tools.run_r11_forward_paper_executable import run as executable_run  # noqa: E402
 from tools.run_r11_vol_risk_premium import sha256_file  # noqa: E402
 
-SPEC_PATH = ROOT / "research_multi_strategy/R11_CONDITIONAL_T031_20261025.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_CONDITIONAL_T031_20261025.md"
 OUTPUT_DEFAULT = ROOT / "artifacts/r11_forward_paper_t031_20261025"
 RUN_ID = "r11-forward-paper-t031-20261025-v1"
 LABEL = "com.quant.r11forward.conditional"

@@ -11,16 +11,21 @@ import argparse
 import hashlib
 import json
 import math
+import plistlib
+import shlex
 import statistics
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from core.research.r11_paths import SPECS, require_resume_state, require_writable_root, runtime_root
+from core.runtime.runtime_config import load_environment
 from tools.run_r11_forward_paper_t027 import (
     DAY_MS,
     INITIAL_EQUITY,
@@ -33,8 +38,7 @@ from tools.run_r11_forward_paper_t027 import (
 )
 from tools.run_r11_vol_risk_premium import sha256_file
 
-SPEC_PATH = ROOT / "research_multi_strategy/R11_FORWARD_PAPER_CONDITIONAL_T032_20261025.md"
-OUTPUT_DEFAULT = ROOT / "artifacts/r11_forward_paper_t032_20261025"
+SPEC_PATH = SPECS / "R11_FORWARD_PAPER_CONDITIONAL_T032_20261025.md"
 RUN_ID = "r11-forward-paper-t032-20261025-v1"
 LABEL = "com.quant.r11forward.t032"
 UTC = timezone.utc
@@ -208,22 +212,18 @@ def _track_summary(output: Path, prefix: str, report: dict[str, Any]) -> dict[st
 
 
 def _write_plist(output: Path) -> None:
-    script = ROOT / "tools/run_r11_forward_paper_t032.py"
     plist = output / f"{LABEL}.plist"
-    plist.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>{LABEL}</string>
-<key>ProgramArguments</key><array>
-<string>/usr/bin/python3</string><string>{script}</string>
-<string>--output</string><string>{output}</string><string>--daily</string><string>--record-entry</string>
-</array>
-<key>WorkingDirectory</key><string>{ROOT}</string>
-<key>StartCalendarInterval</key><dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
-<key>StandardOutPath</key><string>{output / 'launchd.log'}</string>
-<key>StandardErrorPath</key><string>{output / 'launchd.error.log'}</string>
-</dict></plist>
-''')
+    output = output.absolute()
+    # 复用当前 uv/Python 环境，并由 plistlib 转义工作区和运行目录。
+    plist.write_bytes(plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": [sys.executable, "-m", "tools.run_r11_forward_paper_t032",
+                             "--output", str(output), "--daily", "--record-entry"],
+        "WorkingDirectory": str(ROOT),
+        "StartCalendarInterval": {"Hour": 8, "Minute": 0},
+        "StandardOutPath": str(output / "launchd.log"),
+        "StandardErrorPath": str(output / "launchd.error.log"),
+    }))
 
 
 def _write_manifest(output: Path, report: dict[str, Any]) -> None:
@@ -253,8 +253,19 @@ def _write_manifest(output: Path, report: dict[str, Any]) -> None:
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 
 
-def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entry: bool = False,
+def run(output: Path | None = None, *, now_ms: int | None = None, record_entry: bool = False,
         daily: bool = False, dry_run_lifecycle: bool = False) -> dict[str, Any]:
+    if output is None:
+        if dry_run_lifecycle:
+            # 试跑也可能写入共享 DVOL 历史，整套输出必须与正式账本分离。
+            with TemporaryDirectory(prefix="quant-r11-dry-run-") as scratch:
+                return run(Path(scratch), now_ms=now_ms, record_entry=record_entry, daily=daily,
+                           dry_run_lifecycle=True)
+        output = runtime_root()
+        require_resume_state(output)
+    require_writable_root(output)
+    if dry_run_lifecycle and output.resolve().is_relative_to(runtime_root().resolve()):
+        raise ValueError("R11 试跑不能写入正式账本，请指定独立的 --output 目录")
     output.mkdir(parents=True, exist_ok=True)
     previous_boundary_ts = None if dry_run_lifecycle else _latest_real_boundary_ts(output, "conditional_")
     conditional = process(output, now_ms=now_ms, record_entry=record_entry, daily=daily,
@@ -349,14 +360,20 @@ def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entr
         "",
         "## Schedule",
         "",
-        f"Cron (UTC): `CRON_TZ=UTC` then `0 0 * * * cd {ROOT} && /usr/bin/python3 tools/run_r11_forward_paper_t032.py --output artifacts/r11_forward_paper_t032_20261025 --daily --record-entry >> artifacts/r11_forward_paper_t032_20261025/cron.log 2>&1`.",
+        f"Cron (UTC): `CRON_TZ=UTC` then `0 0 * * * cd {shlex.quote(str(ROOT))} && {shlex.quote(sys.executable)} -m tools.run_r11_forward_paper_t032 --output {shlex.quote(str(output.absolute()))} --daily --record-entry >> {shlex.quote(str(output.absolute() / 'cron.log'))} 2>&1`.",
         "Launchd on an Asia/Shanghai machine: use the generated `com.quant.r11forward.t032.plist` at local 08:00 (00:00 UTC).",
         "",
     ]
     report_md_path.write_text("\n".join(md))
     if not dry_run_lifecycle:
         reproduce = output / "reproduce.sh"
-        reproduce.write_text("#!/usr/bin/env bash\nset -euo pipefail\ncd \"$(dirname \"$0\")/../..\"\npython3 tools/run_r11_forward_paper_t032.py --output artifacts/r11_forward_paper_t032_20261025 --once --record-entry --dry-run-lifecycle\n# Live daily: --daily --record-entry at 00:00 UTC.\n")
+        reproduce.write_text(
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
+            f"cd {shlex.quote(str(ROOT))}\n"
+            f"{shlex.quote(sys.executable)} -m tools.run_r11_forward_paper_t032 "
+            "--once --record-entry --dry-run-lifecycle\n"
+            "# Live daily: --daily --record-entry at 00:00 UTC.\n"
+        )
         reproduce.chmod(0o755)
         _write_plist(output)
         _write_manifest(output, report)
@@ -364,15 +381,24 @@ def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entr
 
 
 def main() -> None:
+    load_environment(ROOT)
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, default=OUTPUT_DEFAULT)
+    parser.add_argument("--output", type=Path, help="输出目录；试跑默认使用临时目录，正式运行使用已配置账本")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--daily", action="store_true")
     parser.add_argument("--record-entry", action="store_true")
     parser.add_argument("--dry-run-lifecycle", action="store_true")
     parser.add_argument("--timestamp-ms", type=int, default=None)
     args = parser.parse_args()
-    report = run(args.output, now_ms=args.timestamp_ms, record_entry=args.record_entry, daily=args.daily, dry_run_lifecycle=args.dry_run_lifecycle)
+    output = args.output.expanduser() if args.output is not None else None
+    try:
+        if not args.dry_run_lifecycle:
+            output = output if output is not None else runtime_root()
+            require_resume_state(output)
+        report = run(output, now_ms=args.timestamp_ms, record_entry=args.record_entry, daily=args.daily,
+                     dry_run_lifecycle=args.dry_run_lifecycle)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     print(report["run_mode"], report["conditional"]["decision"], report["conditional"]["equity"], report["unconditional"]["equity"])
 
 

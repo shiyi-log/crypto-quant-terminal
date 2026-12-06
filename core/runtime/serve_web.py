@@ -11,11 +11,7 @@
   - .html 与 _app-config*.js  → no-store，每次都取最新
   - /js/ /jse/ /css/ 下的带哈希资源 → 长期缓存（文件名变了自然失效）
 
-用法（通过根启动器）：
-  python3 serve_web.py [--port 8888] [--dir ./web]
-
-直接调用：
-  python3 -m core.runtime.serve_web [--port 8888] [--dir ./web]
+运维入口：uv run python run.py start web
 """
 
 import argparse
@@ -159,22 +155,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             sys.stderr.write("  %s\n" % (fmt % args))
 
 
-def main(launch_file: str | None = None) -> None:
-    """启动前端静态服务器。
-
-    Parameters
-    ----------
-    launch_file:
-        调用方的 ``__file__``。用于计算默认静态目录（取其所在目录 + ``web``）。
-        使用 ``os.path.abspath`` 而非 ``Path.resolve``，以保持软链接路径原样，
-        避免在 worktree 或符号链接部署下意外跟随链接到其他目录。
-        根启动器应显式传入自身 ``__file__``；若不传则使用真实的仓库根。
-    """
+def main() -> None:
+    """从仓库 web 目录提供前端静态文件。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8888)
-    # abspath 不跟随符号链接，保证默认目录锚定在启动文件所在位置。
-    base_dir = os.path.dirname(os.path.abspath(launch_file)) if launch_file else str(ROOT)
-    ap.add_argument("--dir", default=os.path.join(base_dir, "web"))
+    ap.add_argument("--dir", default=str(ROOT / "web"))
     ap.add_argument("--bind", default="127.0.0.1")
     args = ap.parse_args()
 

@@ -23,7 +23,9 @@ def registry_fixture(tmp_path, monkeypatch, ports):
 
 
 def isolated_service(root, monkeypatch):
-    (root / "auth_service.py").touch()
+    entry = manage.services(root)["auth"].script
+    entry.parent.mkdir(parents=True)
+    entry.touch()
     monkeypatch.setattr(manage, "find_processes", lambda *_args, **_kw: [])
     monkeypatch.setattr(ports, "listeners", lambda _port=None: {})
     return manage.services(root)["auth"]

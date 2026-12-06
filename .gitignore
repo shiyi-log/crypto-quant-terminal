@@ -69,12 +69,11 @@ __pycache__/
 !/README.md
 !/THIRD_PARTY_NOTICES.md
 
-# 本地行情缓存和闭盘修复的私有回滚日志。
+# 行情缓存和研究工具生成的本地产物；版本化研究输入放在 core/research/resources/。
 /research_data/
-/artifacts/closed-candle-*/
+/artifacts/
 
-# 本地启动与演示产物（2026-10-22）
-/artifacts/*backup*.jsonl
+# 本地启动与演示产物
 /test_quant.db
 /lefthook.yml
 /量化/

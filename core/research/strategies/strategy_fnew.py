@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from core.research.resource_paths import STRATEGY_SPECS_PATH
+
 from core.research.strategies.strategy_fee_schedule import (
     DEMO_FEE_MODEL_VERSION,
     LEGACY_TAKER_FEE_PER_SIDE,
@@ -24,9 +26,7 @@ from core.research.strategies.strategy_fee_schedule import (
 )
 
 
-# 策略规格仍从项目根目录读取，独立于当前工作目录。
-ROOT = Path(__file__).resolve().parents[3]
-SPECS_PATH = ROOT / "research_multi_strategy" / "strategy_specs.json"
+SPECS_PATH = STRATEGY_SPECS_PATH
 FNEW_DESIGN_VERSION = "fnew-20261012-v1"
 FNEW_SIGNAL_VERSION = "fnew-causal-native-market-separated-signals-v1"
 FNEW_SINGLE_STOP_POLICY = "frozen_entry_atr_close_trigger_next_open_v1"

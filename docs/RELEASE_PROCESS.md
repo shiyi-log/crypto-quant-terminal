@@ -21,9 +21,7 @@
 按上述流程，自动归档发生在新增版本标签之前。标签推送本身不会触发 CD，
 因此应执行第 5 步的标签发布调度。以实际 GitHub Release 和资产核验发布结果。
 
-源码归档遵循受跟踪的 `.gitattributes`。历史 `.venv.broken-20261024`
-通过 `export-ignore` 排除，保留工作区原文件；发布审计须检查真实归档成员，
-不能只按工作区文件列表推断包内容。不得解引用包内本机绝对路径软链接。
+源码归档遵循 `.gitattributes`。发布检查必须核对真实归档成员：唯一根入口、内部启动资源、SQL、冻结输入和许可证，以及 `web-dist/index.html` 与 `build.json`。本机绝对路径软链接不得进入归档。
 
 ## 完成证据
 
@@ -37,8 +35,4 @@ Vitest、TypeScript 类型检查、生产构建和锁定版本 Chromium 的 Play
 读取失败、未知状态、迟到响应、认证恢复入口及环境栏滚动保持。截图与失败
 证据作为 Actions 产物保存，不能替代真实账户、交易或审批验收。
 
-2026-11-17 已核对提交 `7f36e395b066d6dd6b52cec6d0332d8081f0f9e0` 的
-[CI](https://github.com/shiyi-log/crypto-quant-terminal/actions/runs/43940765567)
-和 [main 归档 CD](https://github.com/shiyi-log/crypto-quant-terminal/actions/runs/43941792615)
-成功。该提交仍为 0.2.1 之后的开发代码，没有新的版本标签；main 归档不构成
-新的 GitHub Release。后续发布必须重新核对实际交付 SHA。
+旧版本的精确回执见[历史版本记录](CHANGELOG.md)及[历史索引](HISTORY.md)。

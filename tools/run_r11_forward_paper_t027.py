@@ -66,8 +66,8 @@ def fetch_expiry_premiums(expiry_ts: int, strike: float, now_ms: int, output: Pa
     return float(mark_total), float(ask_total)
 
 
-SPEC_PATH = ROOT / "research_multi_strategy/R11_FORWARD_PAPER_EXECUTABLE_T027_20261025.md"
-T026_SPEC_PATH = ROOT / "research_multi_strategy/R11_EXECUTABLE_SCALE_T026_20261025.md"
+SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_FORWARD_PAPER_EXECUTABLE_T027_20261025.md"
+T026_SPEC_PATH = ROOT / "core/research/resources/r11/specs/R11_EXECUTABLE_SCALE_T026_20261025.md"
 OUTPUT_DEFAULT = ROOT / "artifacts/r11_forward_paper_t027_20261025"
 INITIAL_EQUITY = 50_000.0
 MAX_ACTIVE_POSITIONS = 10

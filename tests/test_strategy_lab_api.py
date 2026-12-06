@@ -82,8 +82,8 @@ class StrategyLabApiTests(unittest.TestCase):
         engine = Mock()
         engine.overview.return_value = {"accounts": []}
         with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "research_multi_strategy" / "strategy_specs.json"
-            path.parent.mkdir()
+            path = Path(root) / "core/research/resources/strategy_specs.json"
+            path.parent.mkdir(parents=True)
             path.write_text(json.dumps(specs), encoding="utf-8")
             with patch.object(self.auth, "ROOT", root), \
                     patch.object(self.auth, "verify_token", return_value="admin"), \

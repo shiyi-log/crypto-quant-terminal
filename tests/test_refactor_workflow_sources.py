@@ -6,6 +6,10 @@ import shlex
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+FORMER_ROOT_LAUNCHERS = {
+    "auth_service.py", "serve_web.py", "data_sync.py", "market_stream.py", "market_live.py",
+    "strategy_lab_service.py",
+}
 
 
 @pytest.mark.parametrize("workflow", ["ci.yml", "cd.yml"])
@@ -23,7 +27,9 @@ def test_refactor_backend_modules_are_compiled_and_linted_in_ci_and_cd(workflow,
         "core/research/strategies/strategy_signals.py",
         "core/research/strategies/strategy_simulation.py",
         "run.py",
+        *(f"core/runtime/entrypoints/{name}" for name in FORMER_ROOT_LAUNCHERS),
         "core/runtime/manage.py",
+        "core/runtime/service_log_view.py",
         "core/demo/evidence/demo_acceptance_service.py",
         "core/demo/evidence/demo_account_collector.py",
         "core/demo/evidence/demo_collection_run.py",
@@ -43,7 +49,6 @@ def test_refactor_backend_modules_are_compiled_and_linted_in_ci_and_cd(workflow,
         "core/research/research_registry_store.py",
         "core/research/research_statistics.py",
         "core/research/research_two_stage.py",
-        "strategy_lab_service.py",
         "core/research/strategy_lab_service.py",
         "core/shared/evidence_redaction.py",
         "core/api/iterations_api.py",
@@ -64,4 +69,6 @@ def test_refactor_backend_modules_are_compiled_and_linted_in_ci_and_cd(workflow,
         # CD 使用 shell 续行；逐行移除续行符后解析，注释不计作源码参数。
         arguments.update(shlex.split(line.rstrip().removesuffix(chr(92)), comments=True))
     missing = required - arguments
+    retired = FORMER_ROOT_LAUNCHERS & arguments
     assert not missing, f"{workflow}: {command} omits {sorted(missing)}"
+    assert not retired, f"{workflow}: {command} still uses root launchers {sorted(retired)}"

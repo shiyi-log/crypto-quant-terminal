@@ -2,13 +2,15 @@
 
 验证项：
   - run.py 存在且 --help 正常退出（exit 0）
-  - 无参数调用不自动启动服务，以非零退出码拒绝（exit 2）
+  - 无参数调用选择所有受管服务，并默认跟随日志
   - 旧入口 manage.py 不再保留于根目录
 """
 
 import subprocess
 import sys
 from pathlib import Path
+
+from core.runtime import manage
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_PY = ROOT / "run.py"
@@ -45,20 +47,17 @@ def test_help_exits_zero():
     assert "usage" in output.lower(), "帮助输出应包含 usage 信息"
 
 
-def test_no_args_exits_nonzero_no_daemon():
-    """无参数调用应立即退出（exit 2），不启动任何后台服务。"""
-    result = subprocess.run(
-        [PYTHON, str(RUN_PY)],
-        capture_output=True,
-        text=True,
-        cwd=ROOT,
-        timeout=10,
-    )
-    assert result.returncode != 0, (
-        "无参数调用不应以 0 退出；必须明确指定子命令"
-    )
-    # 确认没有启动任何子进程（argparse 在解析阶段就退出，不进入 main 逻辑）
-    assert result.returncode == 2, (
-        f"无参数时 argparse 应返回 2，实际 {result.returncode}\n"
-        f"stderr: {result.stderr[:500]}"
-    )
+def test_one_click_selects_registered_services_and_follows_logs(monkeypatch, tmp_path):
+    """以替身生命周期捕获一键操作，避免启动实际服务。"""
+    calls = []
+    monkeypatch.setattr(manage, "ROOT", tmp_path)
+    monkeypatch.setattr(manage, "load_environment", lambda _root: None)
+    monkeypatch.setattr(manage, "run_lifecycle", lambda action, specs, root:
+                        calls.append((action, tuple(s.name for s in specs), root)) or 0)
+    monkeypatch.setattr(manage, "_run_logs", lambda specs, root, *, lines, follow:
+                        calls.append(("logs", tuple(s.name for s in specs), root, lines, follow)),
+                        raising=False)
+    assert manage.main([]) == 0
+    expected = tuple(manage.services(tmp_path))
+    assert {"api", "auth", "web", "market", "sync"} <= set(expected)
+    assert calls == [("start", expected, tmp_path), ("logs", expected, tmp_path, 20, True)]

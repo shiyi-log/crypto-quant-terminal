@@ -7,7 +7,7 @@ existing non-null value are never replaced, and no candle row is ever inserted.
 
 Three official sources are supported, all reconciled to the canonical
 ``flow_imbal`` = quote convention recorded in
-``research_multi_strategy/verified/DECISION_flow_imbal_semantics_20261012.md``:
+``core/research/resources/evidence/methods/DECISION_flow_imbal_semantics_20261012.md``:
 
 ``derived``
     Recompute ``flow_imbal`` / ``flow_imbal_base`` / ``flow_imbal_q`` from the

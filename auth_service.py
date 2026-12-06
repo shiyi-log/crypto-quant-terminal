@@ -52,7 +52,7 @@ from runtime_config import load_environment
 from data_store import DataStore
 from candle_archive import CandleArchiveWriter
 from price_spike import PRICE_SPIKE_METHOD_VERSION
-from orderflow_queries import (
+from core.market.orderflow.orderflow_queries import (
     parse_surge_query, read_surge_detail, read_surge_list, read_surge_statistics,
     read_warmup, validate_surge_event_id,
 )

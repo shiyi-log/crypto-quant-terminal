@@ -16,7 +16,7 @@ from pathlib import Path
 
 from core.market.storage import candle_storage, orderflow_storage
 from core.market.storage.storage_values import number as _number, serializable as _serializable, timestamp as _timestamp
-from orderflow_projection import project_surge_observation
+from core.market.orderflow.orderflow_projection import project_surge_observation
 from price_spike import MATURITY_METHOD_VERSIONS, PRICE_SPIKE_METHOD_VERSION
 
 

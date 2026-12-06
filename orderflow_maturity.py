@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Iterable, Mapping, Sequence
 
-from orderflow_projection import DEFAULT_HORIZONS
+from core.market.orderflow.orderflow_projection import DEFAULT_HORIZONS
 from price_spike import mature_price_spike_observations
 
 

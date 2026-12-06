@@ -6,7 +6,7 @@ import inspect
 import re
 
 from orderflow_detector import METHOD_VERSION as SURGE_METHOD_VERSION
-from orderflow_projection import DEFAULT_HORIZONS, project_surge_observation
+from core.market.orderflow.orderflow_projection import DEFAULT_HORIZONS, project_surge_observation
 
 SURGE_PAIRS = ("BTC/USDT:USDT", "ETH/USDT:USDT")
 

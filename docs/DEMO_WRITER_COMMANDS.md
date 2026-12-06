@@ -13,8 +13,9 @@ strategy_hash、execution_hash、risk_policy_hash、cost_model_hash。所有 SHA
 为64位小写十六进制，namespace 是不可变订单账本引用。构造类型和哈希只验证结构，
 不会认证来源、策略批准或账户所有权。公开 to_dict 返回副本。
 
-DemoCommandStore(data_store, account_id) 构造不连接数据库。显式迁移使用继承的
-ensure_schema，普通业务启动仍应只调用 check_schema；本模块不自动安装 SQL。
+`DemoCommandStore(data_store, account_id)` 构造不连接数据库，也不暴露订单预占、
+提交领取或成交记账接口。显式运维使用 `ensure_schema` 安装共享 Demo 迁移；普通
+业务启动只调用 `check_schema` 核对已安装版本和校验和，缺失时拒绝继续。
 0007 新增三张独立表，不改旧迁移 checksum。
 
 服务端先 register_binding，再 enqueue。命令只有 pause_entries 和

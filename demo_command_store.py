@@ -9,7 +9,8 @@ import logging
 import re
 
 from demo_evidence_store import DemoEvidenceStore, HASHES
-from demo_store import DemoStore
+from demo_schema import check_demo_schema, ensure_demo_schema
+from demo_store import ENVIRONMENT
 
 LOGGER = logging.getLogger(__name__)
 SCOPE = ('environment', 'account_id', 'stage_id', 'strategy_version_id', 'run_id')
@@ -99,12 +100,21 @@ class FrozenCommandBinding:
         return _hash(self.to_dict())
 
 
-class DemoCommandStore(DemoStore):
-    """只有数据库事务；claim票据不证明进程锁、批准或实际执行。"""
+class DemoCommandStore:
+    """仅持久化被动命令；领取票据不证明进程锁、批准或实际执行。"""
 
     def __init__(self, data_store, account_id):
+        self.store = data_store
         self.account_id = _id(account_id)
-        super().__init__(data_store, 'command_control')
+        self.environment = ENVIRONMENT
+
+    def ensure_schema(self):
+        """仅在显式运维操作中安装现有 Demo 迁移。"""
+        return ensure_demo_schema(self.store)
+
+    def check_schema(self):
+        """只读核对已安装迁移及校验和，缺失时禁止继续。"""
+        return check_demo_schema(self.store)
 
     def _account(self):
         return self.environment, self.account_id

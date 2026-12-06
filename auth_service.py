@@ -50,9 +50,11 @@ from psycopg_pool import PoolTimeout
 from runtime_config import load_environment
 from data_store import DataStore
 from candle_archive import CandleArchiveWriter
-from orderflow_detector import METHOD_VERSION as SURGE_METHOD_VERSION
 from price_spike import PRICE_SPIKE_METHOD_VERSION
-from orderflow_queries import accepts_keywords, read_surge_statistics, read_warmup
+from orderflow_queries import (
+    parse_surge_query, read_surge_detail, read_surge_list, read_surge_statistics,
+    read_warmup, validate_surge_event_id,
+)
 import trading_audit
 from gate_registry import GateRegistry, UnknownGateError
 
@@ -700,271 +702,51 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"items": store.get_orderbooks(exchange, market, pair, limit=min(limit, 50))})
         return self._send(404, {"detail": "数据查询接口不存在"})
 
+    def _orderflow_parameters(self):
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+
     def _local_orderflow_surges(self):
         """Return authenticated, immutable BTC/ETH 5m volume-surge evidence."""
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
-
-        query = urllib.parse.parse_qs(
-            urllib.parse.urlsplit(self.path).query, keep_blank_values=True
-        )
-        for name in ("pair", "market", "timeframe", "status", "limit", "start", "end"):
-            if len(query.get(name, [])) > 1:
-                return self._send(400, {"detail": f"{name} 只能指定一次"})
-
-        market = (query.get("market") or ["futures"])[0].strip().lower()
-        if market != "futures":
-            return self._send(400, {"detail": "market 仅支持 futures"})
-        pair = (query.get("pair") or [None])[0]
-        if pair is not None:
-            pair = pair.strip().upper()
-            if pair not in {"BTC/USDT:USDT", "ETH/USDT:USDT"}:
-                return self._send(400, {"detail": "pair 仅支持 BTC/USDT:USDT 或 ETH/USDT:USDT"})
-
-        timeframe = (query.get("timeframe") or ["5m"])[0]
-        if timeframe != "5m":
-            return self._send(400, {"detail": "timeframe 仅支持 5m"})
-
-        status = (query.get("status") or [None])[0]
-        if status is not None and status not in {"unknown", "matured", "invalid"}:
-            return self._send(400, {"detail": "status 仅支持 unknown、matured 或 invalid"})
-
         try:
-            limit_text = (query.get("limit") or ["100"])[0]
-            if not re.fullmatch(r"[0-9]+", limit_text):
-                raise ValueError
-            limit = int(limit_text)
-        except ValueError:
-            return self._send(400, {"detail": "limit 必须是 1 到 500 之间的整数"})
-        if not 1 <= limit <= 500:
-            return self._send(400, {"detail": "limit 必须是 1 到 500 之间的整数"})
-
-        def parse_bound(name):
-            values = query.get(name)
-            if not values:
-                return None
-            value = values[0]
-            if not re.fullmatch(r"[0-9]+", value):
-                raise ValueError
-            timestamp = int(value)
-            if timestamp > 9007199254740991:
-                raise ValueError
-            return timestamp
-
-        try:
-            start = parse_bound("start")
-            end = parse_bound("end")
-        except ValueError:
-            return self._send(400, {"detail": "start 和 end 必须是有效的非负整数毫秒时间戳"})
-        if start is not None and end is not None and start > end:
-            return self._send(400, {"detail": "start 不能晚于 end"})
-
-        store = get_store()
-        read_revisions = getattr(store, "read_orderflow_surges", None)
-        if callable(read_revisions):
-            read_kwargs = {
-                "market": "futures", "pair": pair, "timeframe": "5m",
-                "status": status, "limit": limit, "include_revisions": False,
-            }
-            if accepts_keywords(read_revisions, "method_version"):
-                read_kwargs["method_version"] = SURGE_METHOD_VERSION
-            else:
-                # Old readers must be filtered before applying the public page.
-                read_kwargs["limit"] = None
-            if start is not None:
-                read_kwargs["start"] = start
-            if end is not None:
-                read_kwargs["end"] = end
-            bound_names = [name for name in ("start", "end") if name in read_kwargs]
-            if not accepts_keywords(read_revisions, *bound_names):
-                # Compatibility with a pre-bounds DataStore. Fetch a broad
-                # page and apply the bounds before the public response limit.
-                read_kwargs.pop("start", None)
-                read_kwargs.pop("end", None)
-                read_kwargs["limit"] = None
-            items = read_revisions(**read_kwargs)
-        elif callable(getattr(store, "list_surge_observations", None)):
-            # Old flat stores can limit before version/time filtering.
-            # Request all rows and apply those filters before the public page.
-            list_observations = store.list_surge_observations
-            read_kwargs = {"pair": pair, "timeframe": "5m", "status": status, "limit": None}
-            if start is not None and accepts_keywords(list_observations, "start"):
-                read_kwargs["start"] = start
-            if end is not None and accepts_keywords(list_observations, "end"):
-                read_kwargs["end"] = end
-            items = list_observations(**read_kwargs)
-        else:
+            query = parse_surge_query(
+                self._orderflow_parameters(), allow_status=True, allow_limit=True, allow_bounds=True,
+            )
+        except ValueError as exc:
+            return self._send(400, {"detail": str(exc)})
+        payload = read_surge_list(get_store(), query)
+        if payload is None:
             return self._send(503, {"detail": "订单流突增数据接口暂时不可用"})
-
-        # The canonical query applies these predicates before its SQL LIMIT;
-        # enforce them again for older stores and adapter implementations.
-        items = [item for item in items if item.get("method_version") == SURGE_METHOD_VERSION]
-        if start is not None:
-            items = [item for item in items if int(item.get("timestamp", -1)) >= start]
-        if end is not None:
-            items = [item for item in items if int(item.get("timestamp", -1)) <= end]
-        items = items[:limit]
-
-        return self._send(200, {
-            "items": items,
-            "pair": pair,
-            "timeframe": "5m",
-            "limit": limit,
-            "method_version": SURGE_METHOD_VERSION,
-            "maturity": {
-                "unknown_is_unmatured": True,
-                "unknown_excluded_from_performance_statistics": True,
-                "performance_statistics_status_scope": "horizon",
-                "overall_maturity_requires_all_horizons": True,
-            },
-        })
-
-    @staticmethod
-    def _orderflow_event_id(value):
-        """Accept only opaque event identifiers, never path-like values."""
-        value = urllib.parse.unquote(str(value or ""))
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,255}", value):
-            raise ValueError("event_id 非法")
-        return value
-
-    def _orderflow_query(self, *, allow_status=True, allow_limit=True):
-        """Parse the shared, deliberately narrow order-flow query contract."""
-        query = urllib.parse.parse_qs(
-            urllib.parse.urlsplit(self.path).query, keep_blank_values=True
-        )
-        names = ["pair", "market", "timeframe"]
-        if allow_status:
-            names.append("status")
-        if allow_limit:
-            names.append("limit")
-        for name in names:
-            if len(query.get(name, [])) > 1:
-                raise ValueError(f"{name} 只能指定一次")
-
-        market = (query.get("market") or ["futures"])[0].strip().lower()
-        if market != "futures":
-            raise ValueError("market 仅支持 futures")
-        pair = (query.get("pair") or [None])[0]
-        if pair is not None:
-            pair = pair.strip().upper()
-            if pair not in {"BTC/USDT:USDT", "ETH/USDT:USDT"}:
-                raise ValueError("pair 仅支持 BTC/USDT:USDT 或 ETH/USDT:USDT")
-        timeframe = (query.get("timeframe") or ["5m"])[0]
-        if timeframe != "5m":
-            raise ValueError("timeframe 仅支持 5m")
-        status = None
-        if allow_status:
-            status = (query.get("status") or [None])[0]
-            if status is not None and status not in {"unknown", "matured", "invalid"}:
-                raise ValueError("status 仅支持 unknown、matured 或 invalid")
-        limit = None
-        if allow_limit:
-            text = (query.get("limit") or ["100"])[0]
-            if not re.fullmatch(r"[0-9]+", text):
-                raise ValueError("limit 必须是 1 到 500 之间的整数")
-            limit = int(text)
-            if not 1 <= limit <= 500:
-                raise ValueError("limit 必须是 1 到 500 之间的整数")
-        return market, pair, timeframe, status, limit
+        return self._send(200, payload)
 
     def _local_orderflow_detail(self, event_id):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         try:
-            event_id = self._orderflow_event_id(event_id)
-            market, pair, timeframe, _status, _limit = self._orderflow_query(
-                allow_status=False, allow_limit=False
-            )
+            event_id = validate_surge_event_id(urllib.parse.unquote(event_id))
+            query = parse_surge_query(self._orderflow_parameters())
         except ValueError as exc:
             return self._send(400, {"detail": str(exc)})
-
-        store = get_store()
-        get_observation = getattr(store, "get_surge_observation", None)
-        if callable(get_observation):
-            item = get_observation(event_id)
-            if isinstance(item, dict):
-                # Prefer the store's current observation projection: a single
-                # mature horizon does not make the overall sample mature.
-                item = dict(item)
-                revisions = item.pop("revisions", item.pop("events", []))
-                if (item.get("market", "futures") != market
-                        or item.get("timeframe", "5m") != timeframe
-                        or (pair is not None and item.get("pair") != pair)):
-                    return self._send(404, {"detail": "未找到指定的订单流突增事件"})
-                if not isinstance(revisions, list):
-                    revisions = []
-                return self._send(200, {
-                    "observation": item, "events": revisions,
-                    "item": item, "revisions": revisions,
-                })
-        read_revisions = getattr(store, "read_orderflow_surges", None)
-        if callable(read_revisions):
-            read_kwargs = {"market": market, "pair": pair, "timeframe": timeframe,
-                           "limit": None, "include_revisions": True}
-            if accepts_keywords(read_revisions, "event_id"):
-                read_kwargs["event_id"] = event_id
-            rows = read_revisions(**read_kwargs)
-            if isinstance(rows, list):
-                revisions = [row for row in rows if isinstance(row, dict)
-                             and row.get("event_id") == event_id]
-                if revisions:
-                    revisions.sort(key=lambda row: (row.get("revision_no", 0), row.get("created_at") or ""))
-                    latest = revisions[-1]
-                    # Older stores may expose revisions without the canonical
-                    # detail projection.  When maturity evidence is present,
-                    # reconstruct the same four-horizon overall status while
-                    # preserving the immutable observed row as the identity.
-                    required = ["5m", "30m", "1h", "4h"]
-                    horizon_revisions = {}
-                    for revision in revisions:
-                        result = revision.get("result")
-                        if revision.get("revision_kind") != "maturity" or not isinstance(result, dict):
-                            continue
-                        horizon = result.get("horizon")
-                        if horizon in required:
-                            horizon_revisions[horizon] = revision
-                    # Rebuild the overall observation projection even when an
-                    # older adapter omits horizon metadata.  A raw latest
-                    # maturity revision is per-horizon evidence and must not
-                    # make the detail endpoint disagree with list reads.
-                    item = dict(next(
-                        (revision for revision in revisions
-                         if revision.get("revision_kind") == "observed"),
-                        latest,
-                    ))
-                    completed = []
-                    for horizon in required:
-                        revision = horizon_revisions.get(horizon)
-                        if (revision is not None
-                                and revision.get("status") == "matured"
-                                and (revision.get("result") or {}).get(
-                                    "status", "matured") == "matured"):
-                            completed.append(horizon)
-                    item["completed_horizons"] = completed
-                    item["required_horizons"] = required
-                    latest_status = str(latest.get("status") or "unknown")
-                    item["status"] = (
-                        "matured" if len(completed) == len(required)
-                        else "invalid" if latest_status == "invalid"
-                        else "unknown"
-                    )
-                    return self._send(200, {
-                        "observation": item, "events": revisions,
-                        "item": item, "revisions": revisions,
-                    })
-        return self._send(404, {"detail": "未找到指定的订单流突增事件"})
+        detail = read_surge_detail(get_store(), event_id, query)
+        if detail is None:
+            return self._send(404, {"detail": "未找到指定的订单流突增事件"})
+        item, revisions = detail
+        return self._send(200, {
+            "observation": item, "events": revisions,
+            "item": item, "revisions": revisions,
+        })
 
     def _local_orderflow_stats(self):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
         try:
-            market, pair, timeframe, _status, _limit = self._orderflow_query(
-                allow_status=False, allow_limit=False
-            )
+            query = parse_surge_query(self._orderflow_parameters())
         except ValueError as exc:
             return self._send(400, {"detail": str(exc)})
-
-        payload = read_surge_statistics(get_store(), market=market, pair=pair, timeframe=timeframe)
+        payload = read_surge_statistics(
+            get_store(), market=query.market, pair=query.pair, timeframe=query.timeframe,
+        )
         if payload is None:
             return self._send(503, {"detail": "订单流突增统计接口暂时不可用"})
         return self._send(200, payload)
@@ -972,14 +754,11 @@ class Handler(BaseHTTPRequestHandler):
     def _local_price_spikes(self):
         if not verify_token(self._bearer()):
             return self._send(401, {"detail": "未登录或登录已过期"})
+        query = self._orderflow_parameters()
         try:
-            market, pair, timeframe, _status, limit = self._orderflow_query(
-                allow_status=False, allow_limit=True
-            )
+            filters = parse_surge_query(query, allow_limit=True)
         except ValueError as exc:
             return self._send(400, {"detail": str(exc)})
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query,
-                                      keep_blank_values=True)
         if len(query.get("direction", [])) > 1:
             return self._send(400, {"detail": "direction 只能指定一次"})
         direction = (query.get("direction") or ["any"])[0]
@@ -993,14 +772,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             # Keep not-yet-matured trials visible in the recent list; the stats
             # projection independently excludes unknown and invalid outcomes.
-            items = read(pair=pair, direction=direction, status=None, limit=limit)
-            stats = summary(pair=pair)
-            warmup = read_warmup(store, pair)
+            items = read(pair=filters.pair, direction=direction, status=None, limit=filters.limit)
+            stats = summary(pair=filters.pair)
+            warmup = read_warmup(store, filters.pair)
         except Exception:
             return self._send(503, {"detail": "价格爆发数据暂时不可用"})
         return self._send(200, {
-            "items": items, "stats": stats, "market": market,
-            "timeframe": timeframe, "direction": direction,
+            "items": items, "stats": stats, "market": filters.market,
+            "timeframe": filters.timeframe, "direction": direction,
             "warmup": warmup,
             "sample_scope": "live_online_only",
             "method_version": PRICE_SPIKE_METHOD_VERSION,

@@ -157,4 +157,3 @@ def surge_stats(conn, *, pair=None, timeframe=None, horizon="1h", method_version
         entry["statistics_horizon"] = str(horizon)
     result["by_pair"] = list(by_pair.values())
     return result
-

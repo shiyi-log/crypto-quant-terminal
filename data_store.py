@@ -14,7 +14,9 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+import candle_storage
 import orderflow_storage
+from orderflow_projection import project_surge_observation
 from storage_values import number as _number, serializable as _serializable, timestamp as _timestamp
 from price_spike import MATURITY_METHOD_VERSIONS, PRICE_SPIKE_METHOD_VERSION
 
@@ -357,9 +359,10 @@ class DataStore:
         return _serializable(list(reversed(rows)))
 
     def get_candles(self, exchange, market, pair, timeframe, candle_type="futures", limit=200, start=None, end=None):
-        return self._time_query("candles", "timestamp,open,high,low,close,volume,extras",
-            ["exchange=%s", "market=%s", "pair=%s", "timeframe=%s", "candle_type=%s"],
-            [exchange, market, pair, timeframe, candle_type], limit, start, end)
+        return candle_storage.read_candles(
+            self._connection, exchange=exchange, market=market, pair=pair,
+            timeframe=timeframe, candle_type=candle_type, limit=limit, start=start, end=end,
+        )
 
     def upsert_series(self, source, metric, asset, rows, source_key=None):
         with self._connection() as conn:
@@ -994,36 +997,9 @@ class DataStore:
                                                event_id=str(event_id))
         if not revisions:
             return None
-        revisions.sort(key=lambda row: (row.get("revision_no", 0), row.get("created_at") or ""))
-        # Keep the immutable observed fact as the detail's identity while
-        # applying the same four-horizon overall projection as list reads.
-        original = next((row for row in revisions if row.get("revision_kind") == "observed"), None)
-        if original is None:
-            original = revisions[0]
-        observation = copy.deepcopy(original)
-        required = ["5m", "30m", "1h", "4h"]
-        latest_horizons = {}
-        for revision in revisions:
-            result = revision.get("result")
-            if revision.get("revision_kind") != "maturity" or not isinstance(result, dict):
-                continue
-            horizon = result.get("horizon")
-            if horizon in required:
-                latest_horizons[horizon] = revision
-        completed = [horizon for horizon in required
-                     if latest_horizons.get(horizon, {}).get("status") == "matured"
-                     and (latest_horizons.get(horizon, {}).get("result") or {}).get("status", "matured") == "matured"]
-        observation["completed_horizons"] = completed
-        observation["required_horizons"] = required
-        latest_status = str(revisions[-1].get("status") or "unknown")
-        observation["status"] = (
-            "matured" if len(completed) == len(required)
-            else "invalid" if latest_status == "invalid"
-            else "unknown"
-        )
-        result = copy.deepcopy(observation)
-        result["revisions"] = revisions
-        return result
+        observation, ordered = project_surge_observation(revisions)
+        observation["revisions"] = ordered
+        return observation
 
     def list_surge_events(self, observation_id=None, event_type=None, limit=100):
         conditions = []

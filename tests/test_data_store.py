@@ -252,6 +252,21 @@ class DataStoreIntegrationTests(unittest.TestCase):
         self.assertEqual(self.store.get_candles("binance", "futures", pair, "1m", limit=1)[0]["timestamp"], 2000)
         self.assertEqual(len(self.store.get_candles("binance", "futures", pair, "1m", start=1001)), 1)
 
+    def test_candle_window_is_scoped_and_returns_latest_rows_in_time_order(self):
+        pair = self.key("candle-window")
+        identity = ("binance", "futures", pair, "1m", "futures")
+        close = {**self.candle(3000, 101.25), "extras": {"closed": True, "quote_volume": 90.5}}
+        self.store.upsert_candles(*identity, [
+            self.candle(2000), self.candle(4000), self.candle(1000), close,
+        ])
+        self.store.upsert_candles("binance", "futures", pair, "5m", "futures", [self.candle(3000, 111)])
+        self.store.upsert_candles("binance", "futures", pair, "1m", "orderflow", [self.candle(3000, 222)])
+
+        self.assertEqual(self.store.get_candles(*identity, limit=2, start=1000, end=3000),
+                         [self.candle(2000), close])
+        self.assertEqual(self.store.get_candles(*identity, limit=None, start=3000, end=3000), [close])
+        self.assertEqual(self.store.get_candles(*identity, start=3100, end=3900), [])
+
     def test_batch_failure_rolls_back_previous_upserts(self):
         pair = self.key("rollback")
         self.store.upsert_candles("binance", "futures", pair, "1m", "futures", [self.candle(1000)])

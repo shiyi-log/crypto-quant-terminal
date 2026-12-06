@@ -10,9 +10,9 @@ import threading
 import time as system_time
 from zoneinfo import ZoneInfo
 
-from demo_acceptance import evaluate_acceptance_round
+from core.demo.policy.demo_acceptance import evaluate_acceptance_round
 from demo_evidence_store import DemoEvidenceStore, HASHES
-from demo_round_trip_costs import reconcile_round_trip_costs
+from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 
 SCOPE = ("environment", "account_id", "stage_id", "strategy_version_id", "run_id")
 TYPED = ("account_snapshot", "normal_orders", "conditional_orders", "fills", "cashflows")

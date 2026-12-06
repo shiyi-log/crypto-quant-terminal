@@ -1,6 +1,6 @@
 """Dispatch frozen paper mirrors and the independent forward burst experiment."""
 from demo_execution_service import PaperEventSource
-from demo_price_burst import (
+from core.demo.policy.demo_price_burst import (
     BURST_DEFINITION_KEY, BURST_STRATEGY_ID, BURST_V2_DEFINITION_KEY,
     BURST_V2_STRATEGY_ID, PriceBurstEventSource,
 )

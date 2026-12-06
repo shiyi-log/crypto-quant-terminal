@@ -47,7 +47,7 @@ class MemoryReservation:
         self.context = copy.deepcopy(value)
 
     def reserve_entry(self, source, intent, *, context_id):
-        from demo_entry_decision import propose_entry_decision
+        from core.demo.policy.demo_entry_decision import propose_entry_decision
         self.trace.append('reserve')
         decision = propose_entry_decision(source).to_dict()
         accepted = decision['verdict'] == 'eligible_proposal'

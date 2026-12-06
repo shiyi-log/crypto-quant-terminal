@@ -501,7 +501,7 @@ class DemoEvidenceStore:
         ]
 
     def append_completion(self, scope, completion, source_refs, *, stable_key=None):
-        from demo_round_trip_costs import reconcile_round_trip_costs
+        from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 
         scope = self._scope(scope)
         incoming = _sanitize(completion)

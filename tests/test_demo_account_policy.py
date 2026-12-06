@@ -11,8 +11,8 @@ ETH = "ETH/USDT:USDT"
 
 @pytest.fixture
 def policy():
-    return (importlib.import_module("demo_account_policy")
-            if importlib.util.find_spec("demo_account_policy") else None)
+    return (importlib.import_module("core.demo.policy.demo_account_policy")
+            if importlib.util.find_spec("core.demo.policy.demo_account_policy") else None)
 
 
 def execution(**changes):

@@ -5,7 +5,7 @@ from copy import deepcopy
 import re
 
 from demo_evidence_store import DemoEvidenceStore, HASHES
-from demo_round_trip_costs import reconcile_round_trip_costs
+from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 
 SHA = re.compile(r'[a-f0-9]{64}\Z')
 ID = re.compile(r'[A-Za-z0-9_./:+-]{1,256}\Z')

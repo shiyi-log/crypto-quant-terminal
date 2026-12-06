@@ -18,7 +18,7 @@ import threading
 import time
 
 from demo_store import ABSENT_LOOKUP_TERMINAL_STATUS
-from demo_risk import DemoRiskPolicy
+from core.demo.policy.demo_risk import DemoRiskPolicy
 from gate_registry import GateRegistry
 
 DEMO_POLICY_VERSION = "binance-demo-single-paper-v1"
@@ -551,7 +551,7 @@ class DemoExecutionService:
 
     def _validate_execution_config(self, mode, actual_config):
         """只核对交易所事实，拒绝时保留已有仓位的减仓通道。"""
-        from demo_account_policy import DemoAccountPolicyError, validate_demo_account_policy
+        from core.demo.policy.demo_account_policy import DemoAccountPolicyError, validate_demo_account_policy
         try:
             self._status["account_policy"] = validate_demo_account_policy(
                 self.account["execution"], mode, actual_config)

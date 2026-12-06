@@ -11,7 +11,7 @@ import logging
 import re
 import time
 
-from demo_entry_decision import propose_entry_decision
+from core.demo.policy.demo_entry_decision import propose_entry_decision
 from demo_native_protection import NativeProtectionCoordinator
 
 LOGGER = logging.getLogger(__name__)

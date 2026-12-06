@@ -15,8 +15,8 @@ TRX = 'TRX/USDT:USDT'
 
 @pytest.fixture
 def module():
-    return (importlib.import_module('demo_entry_decision')
-            if importlib.util.find_spec('demo_entry_decision') else None)
+    return (importlib.import_module('core.demo.policy.demo_entry_decision')
+            if importlib.util.find_spec('core.demo.policy.demo_entry_decision') else None)
 
 
 def proposal(**changes):

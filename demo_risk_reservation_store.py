@@ -8,7 +8,7 @@ import logging
 import re
 
 from data_store import _serializable, _timestamp
-from demo_entry_decision import propose_entry_decision, _decimal, _string, _text
+from core.demo.policy.demo_entry_decision import propose_entry_decision, _decimal, _string, _text
 from demo_store import DemoStore
 
 LOGGER = logging.getLogger(__name__)

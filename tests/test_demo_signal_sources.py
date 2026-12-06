@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import unittest
 from unittest.mock import Mock, patch
 
-from demo_price_burst import (
+from core.demo.policy.demo_price_burst import (
     BURST_DEFINITION_KEY, BURST_STRATEGY_ID, BURST_V2_DEFINITION_KEY,
     BURST_V2_STRATEGY_ID, PriceBurstEventSource, _identity,
 )

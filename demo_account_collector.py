@@ -13,7 +13,7 @@ import logging
 import re
 import time
 
-from demo_account_reconciliation import EXTERNAL_TYPES, INTERNAL_TYPES, reconcile_account_risk_evidence
+from core.demo.policy.demo_account_reconciliation import EXTERNAL_TYPES, INTERNAL_TYPES, reconcile_account_risk_evidence
 from demo_evidence_store import _request
 
 LOGGER = logging.getLogger(__name__)

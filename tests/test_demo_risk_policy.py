@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from demo_risk import DemoRiskPolicy
+from core.demo.policy.demo_risk import DemoRiskPolicy
 
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")

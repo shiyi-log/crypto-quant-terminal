@@ -304,15 +304,58 @@ def matches_process(spec: Service, command: str, cwd: Path | None, *, allow_lega
         entry = entry[1:]
     elif executable != "freqtrade":
         return False
-    if not entry or entry[0] != spec.mode or "--config" not in entry:
+    if not entry or entry[0] != spec.mode:
         return False
-    index = entry.index("--config")
-    if index + 1 >= len(entry):
+    return _matches_freqtrade_identity(spec, entry[1:], cwd, allow_legacy=allow_legacy)
+
+
+def _freqtrade_identity(args: list[str], cwd: Path) -> tuple[list[Path], str | None, bool]:
+    """从托管参数提取有序配置、策略和模拟盘标记；拒绝额外覆盖。"""
+    configs = []
+    strategy = None
+    dry_run = False
+    arguments = iter(args)
+    for arg in arguments:
+        option, equals, value = arg.partition("=")
+        if arg == "--dry-run" and not dry_run:
+            dry_run = True
+            continue
+        if option in {"--config", "-c", "--strategy", "-s"}:
+            value = value if equals else next(arguments, "")
+        elif arg.startswith(("-c", "-s")) and len(arg) > 2:
+            option, value = arg[:2], arg[2:]
+        else:
+            raise ValueError("unexpected Freqtrade argument")
+        if not value or value.startswith("-"):
+            raise ValueError("invalid Freqtrade argument")
+        if option in {"--config", "-c"}:
+            configs.append((cwd / value).resolve())
+        elif strategy is None:
+            strategy = value
+        else:
+            raise ValueError("duplicate Freqtrade strategy")
+    if not configs:
+        raise ValueError("missing Freqtrade configuration")
+    return configs, strategy, dry_run
+
+
+def _matches_freqtrade_identity(spec: Service, args: list[str], cwd: Path, *, allow_legacy: bool) -> bool:
+    try:
+        mode_index = spec.command.index(spec.mode)
+        expected, expected_strategy, pinned = _freqtrade_identity(list(spec.command[mode_index + 1:]), spec.cwd)
+        actual, actual_strategy, dry_run = _freqtrade_identity(args, cwd)
+        if allow_legacy:
+            # 同一工作区的旧命令可能仅指定主配置，或没有显式模拟盘标记。
+            # 仅用于定位旧进程，不接受未知配置、调序或其他策略。
+            return actual in (expected, expected[:1]) and actual_strategy in (None, expected_strategy)
+        if actual != expected or actual_strategy != expected_strategy:
+            return False
+        if spec.name == "api" and not pinned:
+            # 监督器和端口探测拿到原始服务描述，按当前配置推导同一标记。
+            pinned = not _service_requests_real_orders(spec)
+        return dry_run == pinned
+    except (OSError, RuntimeError, ValueError):
         return False
-    config = Path(entry[index + 1])
-    config = config if config.is_absolute() else cwd / config
-    expected = spec.command[spec.command.index("--config") + 1]
-    return config.resolve() == (spec.cwd / expected).resolve()
 
 
 def matches_stream_arguments(spec: Service, arguments: list[str], cwd: Path, *, allow_legacy=True) -> bool:
@@ -1218,6 +1261,14 @@ def main(argv: list[str] | None = None) -> int:
                 selected = [Service(**{**spec.__dict__,
                                        "command": spec.command + ("--risk-execution-2x2",)})
                             for spec in selected]
+            if (args.action in {"start", "restart"} and not args.services
+                    and "strategy-lab" in registered and gate_enabled(ROOT, "strategy_lab.enabled")):
+                # 一键启动仅选择已配置的实验室；显式指定时仍由启动校验报告缺失项。
+                missing = [name for name in ("QUANT_STRATEGY_LAB_RESEARCH_ID", "QUANT_STRATEGY_LAB_ACCOUNT_SCOPE")
+                           if not os.getenv(name, "").strip()]
+                if missing:
+                    print(f"策略实验室：缺少 {', '.join(missing)}，跳过启动")
+                    selected = [spec for spec in selected if spec.name != "strategy-lab"]
             if args.action == "status":
                 return status(selected)
             code = run_lifecycle(args.action, selected, ROOT)

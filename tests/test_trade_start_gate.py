@@ -77,3 +77,57 @@ def test_start_pins_verified_paper_mode_in_the_child_command(trade_spec, monkeyp
     monkeypatch.setattr(manage, '_start_listener', capture)
     assert manage.start_service(trade_spec, trade_spec.cwd.parent)
     assert commands == [(*trade_spec.command, '--dry-run')]
+
+
+def _trade_command(*configurations, dry_run=False, strategy='TrendFollowing'):
+    from shlex import join
+
+    arguments = ['python', '-m', 'freqtrade', 'trade']
+    for config in configurations:
+        arguments.extend(('--config', str(config)))
+    arguments.extend(('--strategy', strategy))
+    if dry_run:
+        arguments.append('--dry-run')
+    return join(arguments)
+
+
+@pytest.mark.parametrize('dry_run', [True, False])
+def test_strict_trade_identity_uses_effective_mode_without_a_pinned_spec(trade_spec, dry_run):
+    _write(trade_spec, 'user_data/config_trend_live.json', {'dry_run': dry_run})
+    _write(trade_spec, 'config_api_access_log.json', {})
+    configs = ('user_data/config_trend_live.json', 'config_api_access_log.json')
+    current = _trade_command(*configs, dry_run=dry_run)
+    legacy = _trade_command(*configs, dry_run=not dry_run)
+    assert manage.matches_process(trade_spec, current, trade_spec.cwd, allow_legacy=False)
+    assert not manage.matches_process(trade_spec, legacy, trade_spec.cwd, allow_legacy=False)
+    assert manage.matches_process(trade_spec, legacy, trade_spec.cwd, allow_legacy=True)
+
+
+@pytest.mark.parametrize('changed', ['missing', 'reversed', 'outside', 'extra', 'strategy'])
+def test_pinned_paper_identity_requires_ordered_configs_and_expected_strategy(trade_spec, changed):
+    from dataclasses import replace
+
+    pinned = replace(trade_spec, command=(*trade_spec.command, '--dry-run'))
+    configs = ['user_data/config_trend_live.json', 'config_api_access_log.json']
+    strategy = 'TrendFollowing'
+    if changed == 'missing':
+        configs.pop()
+    elif changed == 'reversed':
+        configs.reverse()
+    elif changed == 'outside':
+        configs[1] = trade_spec.cwd.parent / 'other/config_api_access_log.json'
+    elif changed == 'extra':
+        configs.append('anything_else.json')
+    else:
+        strategy = 'DifferentStrategy'
+    command = _trade_command(*configs, dry_run=True, strategy=strategy)
+    assert not manage.matches_process(pinned, command, trade_spec.cwd, allow_legacy=False)
+    assert manage.matches_process(pinned, command, trade_spec.cwd, allow_legacy=True) is (changed == 'missing')
+
+
+def test_strict_trade_identity_refuses_current_reuse_when_mode_is_unknown(trade_spec):
+    configs = ('user_data/config_trend_live.json', 'config_api_access_log.json')
+    command = _trade_command(*configs, dry_run=True)
+    assert not manage.matches_process(trade_spec, command, trade_spec.cwd, allow_legacy=False)
+    assert manage.matches_process(trade_spec, command, trade_spec.cwd, allow_legacy=True)
+    assert not manage.matches_process(trade_spec, command, trade_spec.cwd.parent, allow_legacy=True)

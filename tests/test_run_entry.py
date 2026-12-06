@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from core.runtime import manage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +52,8 @@ def test_help_exits_zero():
 def test_one_click_selects_registered_services_and_follows_logs(monkeypatch, tmp_path):
     """以替身生命周期捕获一键操作，避免启动实际服务。"""
     calls = []
+    monkeypatch.setenv("QUANT_STRATEGY_LAB_RESEARCH_ID", "test-research")
+    monkeypatch.setenv("QUANT_STRATEGY_LAB_ACCOUNT_SCOPE", "test-scope")
     monkeypatch.setattr(manage, "ROOT", tmp_path)
     monkeypatch.setattr(manage, "load_environment", lambda _root: None)
     monkeypatch.setattr(manage, "run_lifecycle", lambda action, specs, root:
@@ -61,3 +65,37 @@ def test_one_click_selects_registered_services_and_follows_logs(monkeypatch, tmp
     expected = tuple(manage.services(tmp_path))
     assert {"api", "auth", "web", "market", "sync"} <= set(expected)
     assert calls == [("start", expected, tmp_path), ("logs", expected, tmp_path, 20, True)]
+
+
+@pytest.mark.parametrize(("argv", "action"), [([], "start"), (["restart"], "restart")])
+@pytest.mark.parametrize("missing", ["QUANT_STRATEGY_LAB_RESEARCH_ID", "QUANT_STRATEGY_LAB_ACCOUNT_SCOPE"])
+def test_unconfigured_strategy_lab_does_not_block_automatic_start(
+    monkeypatch, tmp_path, capsys, argv, action, missing,
+):
+    calls = []
+    monkeypatch.setattr(manage, "ROOT", tmp_path)
+    monkeypatch.setattr(manage, "load_environment", lambda _root: None)
+    monkeypatch.setenv("QUANT_STRATEGY_LAB_RESEARCH_ID", "test-research")
+    monkeypatch.setenv("QUANT_STRATEGY_LAB_ACCOUNT_SCOPE", "test-scope")
+    monkeypatch.setenv(missing, "  ")
+    monkeypatch.setattr(manage, "run_lifecycle", lambda operation, specs, root:
+                        calls.append((operation, tuple(s.name for s in specs))) or 0)
+    monkeypatch.setattr(manage, "_run_logs", lambda *args, **kwargs: None)
+
+    assert manage.main(argv) == 0
+    assert calls == [(action, tuple(name for name in manage.services(tmp_path) if name != "strategy-lab"))]
+    message = capsys.readouterr().out
+    assert "跳过启动" in message and missing in message
+
+
+def test_explicit_strategy_lab_start_requires_identity(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(manage, "ROOT", tmp_path)
+    monkeypatch.setattr(manage, "load_environment", lambda _root: None)
+    monkeypatch.setattr(manage, "find_processes", lambda *args, **kwargs: [])
+    monkeypatch.delenv("QUANT_STRATEGY_LAB_RESEARCH_ID", raising=False)
+    monkeypatch.delenv("QUANT_STRATEGY_LAB_ACCOUNT_SCOPE", raising=False)
+    monkeypatch.setattr(manage, "run_lifecycle", lambda action, specs, root:
+                        int(not all(manage.start_service(spec, root) for spec in specs)))
+
+    assert manage.main(["start", "strategy-lab", "--detach"]) == 1
+    assert "strategy-lab 缺少风险闸门身份" in capsys.readouterr().err

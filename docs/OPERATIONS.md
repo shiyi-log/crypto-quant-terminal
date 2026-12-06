@@ -33,7 +33,7 @@ uv run python run.py restart auth
 uv run python run.py stop
 ```
 
-`run.py` 无参数等同 `start`，按配置和原有门禁启动。可显式指定服务；默认启动后持续显示各服务输出。`Ctrl+C` 结束日志观看，服务继续运行。`--detach` 在启动后返回；`logs` 可单独查看近期内容或持续跟踪，原日志和轮转文件仍保存在 `logs/`。进程使用 `logs/manage-*.pid`。可用参数以 `run.py --help` 为准。
+`run.py` 无参数等同 `start`，按配置和原有门禁启动。可显式指定服务；默认启动后持续显示各服务输出。未配置研究 ID 或账户范围的策略实验室会在批量启动时跳过；显式启动该服务时会提示补齐配置。`Ctrl+C` 结束日志观看，服务继续运行。`--detach` 在启动后返回；`logs` 可单独查看近期内容或持续跟踪，原日志和轮转文件仍保存在 `logs/`。进程使用 `logs/manage-*.pid`。可用参数以 `run.py --help` 为准。
 
 | 服务 | 职责 | 首选端口 |
 | --- | --- | --- |

@@ -6,10 +6,10 @@
 
 | 入口 | 当前职责和合同 | 演进方式 |
 | --- | --- | --- |
-| `serve_web.py` | 供应前端静态文件，按路径转发 `/auth/*` 和 `/api/*` 到 `auth_service.py`。当前静态代理处理 GET、HEAD、POST、PUT、DELETE 和 OPTIONS。 | 保留同源浏览器入口。新接口沿既有代理链验证，新增 HTTP 方法时同时核对代理和后端。WebSocket 使用独立入口。见[静态服务](../serve_web.py)。 |
-| `auth_service.py` 的 `/auth/*` 和 `/api/locals/*` | 认证以及本地业务路由共用 `Handler`。部分入口按路径前缀分派。现有迭代查询使用 Bearer，返回裸 JSON。Demo 路由先于通用代理分派，并经专用 guard。 | 用精确方法和路径匹配切出领域路由。把原认证、方法、参数、响应及错误状态保留在兼容层。陌生的新量化路由在自己的命名空间结束分派。见[认证和本地路由](../auth_service.py)、[迭代投影](../core/api/iterations_api.py)及[Demo 路由](../core/demo/demo_api.py)。 |
+| `serve_web.py` | 供应前端静态文件，按路径转发 `/auth/*` 和 `/api/*` 到 `auth_service.py`。当前静态代理处理 GET、HEAD、POST、PUT、DELETE 和 OPTIONS。 | 保留同源浏览器入口。新接口沿既有代理链验证，新增 HTTP 方法时同时核对代理和后端。WebSocket 使用独立入口。见[静态服务](../core/runtime/serve_web.py)。 |
+| `auth_service.py` 的 `/auth/*` 和 `/api/locals/*` | 认证以及本地业务路由共用 `Handler`。部分入口按路径前缀分派。现有迭代查询使用 Bearer，返回裸 JSON。Demo 路由先于通用代理分派，并经专用 guard。 | 用精确方法和路径匹配切出领域路由。把原认证、方法、参数、响应及错误状态保留在兼容层。陌生的新量化路由在自己的命名空间结束分派。见[认证和本地路由](../core/api/auth_service.py)、[迭代投影](../core/api/iterations_api.py)及[Demo 路由](../core/demo/demo_api.py)。 |
 | 订单流读取 | 登录后的 `/market/orderflow-stats` 页面经[订单流客户端](../vben/apps/web-antd/src/api/orderflow/index.ts)读取 `GET /api/quant/v1/market/orderflow/surge-stats`。统计归行情数据域，由认证入口验会话，读取 PostgreSQL 的订单流观测与成熟结果。 | 两个旧统计 URL 复用同一校验和投影；列表和详情保留原路由。见下方合同及[订单流 HTTP 测试](../tests/test_orderflow_api.py)。 |
-| Freqtrade `/api/v1/*`、`/api/web/v1/*` | 分别供交易引擎和研究实例访问。第二条路径转发前去除 `/web`。Freqtrade 使用裸 JSON，`ftClient` 也承担部分已有 `/locals/*` 请求。认证代理代持上游凭据，受控交易写入按门禁和审计处理。 | 保留在上游适配器，维护两类实例的请求范围。新增量化用例通过领域客户端访问。见[代理实现](../auth_service.py)、[Freqtrade 客户端](../vben/apps/web-antd/src/api/freqtrade/client.ts)及[现有 API 调用](../vben/apps/web-antd/src/api/freqtrade/index.ts)。 |
+| Freqtrade `/api/v1/*`、`/api/web/v1/*` | 分别供交易引擎和研究实例访问。第二条路径转发前去除 `/web`。Freqtrade 使用裸 JSON，`ftClient` 也承担部分已有 `/locals/*` 请求。认证代理代持上游凭据，受控交易写入按门禁和审计处理。 | 保留在上游适配器，维护两类实例的请求范围。新增量化用例通过领域客户端访问。见[代理实现](../core/api/auth_service.py)、[Freqtrade 客户端](../vben/apps/web-antd/src/api/freqtrade/client.ts)及[现有 API 调用](../vben/apps/web-antd/src/api/freqtrade/index.ts)。 |
 | 前端通用 `requestClient` | `request.ts` 按 Vben 的 `{code,data}` 信封和成功码 `0` 解包。应用会话的失效处理会核对请求发出时的令牌。 | 量化 API 客户端单独声明裸 JSON 的请求和响应类型，复用认证与传输机制。Vben 和 Freqtrade 的解包规则在各自的适配器处理。见[Vben 请求层](../vben/apps/web-antd/src/api/request.ts)。 |
 | `core/market/market_live.py` | `/ws/market` 提供图表行情，`/health` 提供进程内部状态；图表用历史快照加增量更新。`core/market/collection/market_stream.py` 负责独立的市场采集与持久化。 | 图表推送、历史读和入库只能通过约定的事件或查询数据交接。保持已有订阅、首帧鉴权及恢复行为。见[实时行情实现](../core/market/market_live.py)与[行情采集说明](MARKET_STREAM.md)。 |
 | `manage.py`、回测包装器 | `manage.py` 管理服务生命周期和数据库操作。`bot/run_backtest_task.py` 启动隔离回测并产出运行证据。 | 保留命令名、参数、退出码和机器可读结果。调度完成后通过已有证据入口报告验收。见[本机运维](OPERATIONS.md)与[回测证据](BACKTEST_RUN_EVIDENCE.md)。 |
@@ -85,7 +85,7 @@
 
 ## 5. WebSocket、CLI 与日志
 
-- **WebSocket。** 现有 `/ws/market` 拒绝带 query 的连接，并用首条 `{"type":"auth","token":"<会话令牌>"}` 鉴权。收到 `{"type":"ready"}` 后发送 `{"type":"subscribe","subscriptions":[{"pair":"BTC/USDT:USDT","timeframe":"1m"}]}`。服务端由交易对推导市场，订阅消息表示完整集合。以已定义的行情身份合并 K 线，重连后用 REST 历史核对缺口，收盘事实和旧版本按合并规则处理。现有 Freqtrade 消息流使用独立地址和认证，返回的地址含令牌，日志先脱敏。新增消息应声明版本、身份、观测时间、顺序、重复与断线恢复语义。缓冲和并发设上限。见[图表行情](MARKET_STREAM.md)、[旧消息流](../auth_service.py)和[WebSocket 测试](../tests/test_market_live.py)。
+- **WebSocket。** 现有 `/ws/market` 拒绝带 query 的连接，并用首条 `{"type":"auth","token":"<会话令牌>"}` 鉴权。收到 `{"type":"ready"}` 后发送 `{"type":"subscribe","subscriptions":[{"pair":"BTC/USDT:USDT","timeframe":"1m"}]}`。服务端由交易对推导市场，订阅消息表示完整集合。以已定义的行情身份合并 K 线，重连后用 REST 历史核对缺口，收盘事实和旧版本按合并规则处理。现有 Freqtrade 消息流使用独立地址和认证，返回的地址含令牌，日志先脱敏。新增消息应声明版本、身份、观测时间、顺序、重复与断线恢复语义。缓冲和并发设上限。见[图表行情](MARKET_STREAM.md)、[旧消息流](../core/api/auth_service.py)和[WebSocket 测试](../tests/test_market_live.py)。
 - **CLI。** 人工和自动化使用公开命令及明确子命令。查询与变更各有命令，`manage.py status` 与 `manage.py db check` 用于检查，`manage.py db migrate` 明确执行迁移。兼容现有返回码和结构化输出。实现有机器调用方时，将 JSON 协议写在 stdout，诊断走 stderr 或既有日志入口。运行、发布与阶段验收的完成依据分别记录。
 - **日志。** 访问日志主要记录方法、脱敏路径、状态和耗时。业务写入保留授权主体、操作身份和证据引用，按对应审计存储要求保存。令牌、凭据、连接串、完整请求和未经脱敏的上游正文留在各自的可信边界。日志和错误响应使用稳定原因码，必要时用请求标识关联。见[API 访问日志](API_ACCESS_LOGGING.md)。
 

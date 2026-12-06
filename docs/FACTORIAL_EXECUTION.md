@@ -21,7 +21,7 @@
 
 ```python
 from core.storage.data_store import DataStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from core.research.strategies.strategy_data import load_spec_candles, timeframe_milliseconds
 from core.research.strategies.strategy_factorial import load_factorial_specs
 from core.research.strategies.strategy_factorial_signals import normalize_factorial_spec, evaluate_factorial

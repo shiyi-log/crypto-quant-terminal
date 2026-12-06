@@ -54,8 +54,8 @@ s32原热身520根足够当前触发所需501根；s33保留120、s34/s35保留6
 定义接口：
 
 ```python
-from strategy_fnew import load_fnew_specs, normalize_fnew_spec, fnew_rule_hash
-from strategy_fnew_signals import evaluate_fnew
+from core.research.strategies.strategy_fnew import load_fnew_specs, normalize_fnew_spec, fnew_rule_hash
+from core.research.strategies.strategy_fnew_signals import evaluate_fnew
 
 specs = load_fnew_specs()  # 45 definitions; paired entries blocked by default
 spec = next(s for s in specs if

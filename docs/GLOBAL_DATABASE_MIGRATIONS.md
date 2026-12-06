@@ -1,6 +1,6 @@
 # 全局显式数据库迁移
 
-此模块建立重构计划第 4.2 节的全局迁移边界。database_migrations.py 仅操作调用者明确提供的 PostgreSQL 连接，不读取 .env、不创建连接池、不管理数据库进程、不访问交易所。当前源模块仍需由主任务接入 DataStore.initialize 和运维入口；增加本文件不表示普通连接已完成切换。
+全局迁移器位于 [core/storage/database_migrations.py](../core/storage/database_migrations.py)。它仅操作调用者明确提供的 PostgreSQL 连接，不读取 .env、不创建连接池、不管理数据库进程、不访问交易所。通用仓储的普通初始化只调用结构校验；运维入口通过显式命令调用迁移。
 
 ## 当前冻结版本
 
@@ -40,4 +40,4 @@ DataStore.initialize 切换后只建立连接池并调用 check_schema。HTTP、
 
 tools/database_backup.py 已验证 pg_dump 归档和 SHA-256，但原恢复回执 business_validation=pending。该回执不能直接用于本接管关口。实际恢复验证需绑定同一导出快照，比较订单、成交、现金流、风险事件、研究事件、冻结账户身份、序号和触发器；隔离恢复成功不允许覆盖生产数据。代码回滚保留已追加的风险锁、成交和新事件，不能恢复旧库来清空历史。
 
-当前模块测试仅在独立 quant_test 随机 schema；未对运行库迁移、未执行生产备份恢复、未重启服务或发送交易请求。全局普通连接接线、真实恢复演练、权限分离及后续增量版本是主任务的独立交付项。
+当前模块测试仅在独立 quant_test 随机 schema；未对运行库迁移、未执行生产备份恢复、未重启服务或发送交易请求。真实恢复演练、权限分离及后续增量版本分别验收。

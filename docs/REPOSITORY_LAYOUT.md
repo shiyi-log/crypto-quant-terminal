@@ -13,6 +13,8 @@
 | `core/demo/policy/` | Demo 账户政策、风险、准入、对账和成本规则 |
 | `core/execution/` | 强平、费用、滑点、档位与执行预检计算 |
 | `core/research/` | 研究协议、统计与两阶段研究合同 |
+| `core/research/strategies/` | 策略数据、费率与基差策略 |
+| `core/storage/` | 通用数据仓储与全局迁移器 |
 | `database/migrations/`、`database/demo_migrations/` | 主数据库与 Demo 的独立迁移域，既有 SQL 和校验和随代码保留 |
 | `bot/` | Freqtrade 策略及适配，独立运行环境和私有数据按运维流程管理 |
 | `research_multi_strategy/`、`research_orderflow/` | 对应研究的协议、模板和需要保留的可追溯材料 |
@@ -27,9 +29,8 @@
 | --- | --- |
 | `core/api/` | 认证、HTTP 路由和代理适配 |
 | `core/runtime/` | 运行配置、服务监督、端口选择、健康检查和日志 |
-| `core/storage/` | 通用数据仓储和全局数据库迁移器 |
 | `core/demo/` | 在已归位的政策模块外，按职责归入 Demo 仓储、证据、命令和交易适配 |
-| `core/research/` | 研究账本、注册表、策略和模拟实现 |
+| `core/research/` | 研究账本、注册表及尚未迁移的策略和模拟实现 |
 | `tools/` | 截图等独立操作工具，例如根目录的 `shot.py` |
 
 新增业务代码放在所属域，测试跟随被测模块组织。跨域调用通过明确接口；业务规则和写入由各自所属域负责，迁移期间只保留一份实现。

@@ -1,6 +1,6 @@
 # 仓库目录说明
 
-量化终端按业务归属组织。新增实现按本页归位；迁移中的旧路径以当前分支和[重构计划](REFACTOR_PLAN.md)为准。职责、依赖与接口分别见[业务分区](ARCHITECTURE.md)和[开发接口规范](DEVELOPMENT_INTERFACES.md)。
+量化终端按业务归属组织。新增实现放入本页列出的业务包。职责、依赖和接口见[业务分区](ARCHITECTURE.md)与[开发接口规范](DEVELOPMENT_INTERFACES.md)，后续工程切片见[重构计划](REFACTOR_PLAN.md)。
 
 ## 当前目录
 
@@ -11,33 +11,27 @@
 | `core/market/orderflow/` | 订单流检测、成熟度、查询与投影 |
 | `core/market/storage/` | K 线、订单流写入、归档及存储值对象 |
 | `core/demo/policy/` | Demo 账户政策、风险、准入、对账和成本规则 |
-| `core/demo/evidence/` | Demo 证据采集、验收与只读查询 |
-| `core/demo/runtime/` | Demo 执行、原生保护、账户协调和 writer |
-| `core/demo/experiments/` | Demo 手续费、秒级信号与冒烟实验实现 |
-| `core/demo/demo_api.py` | Demo HTTP 路由及其权限适配 |
 | `core/demo/storage/` | Demo 表结构与订单、证据、命令和风险预占仓储 |
 | `core/demo/exchange/binance/` | Binance Demo 交易和专用凭据适配 |
-| `core/execution/` | 强平、费用、滑点、档位与执行预检计算 |
-| `core/research/` | 研究协议、统计、两阶段研究合同、登记仓、产物核验、研究账本与策略实验室 |
-| `core/research/strategies/` | 策略数据、费率、策略规格、信号和执行模拟 |
-| `core/storage/` | 通用数据仓储与全局迁移器 |
+| `core/demo/evidence/` | Demo 账户采集、证据归档和验收 |
+| `core/demo/runtime/`、`core/demo/experiments/` | Demo 运行、执行及独立实验；Demo HTTP 适配位于 `core/demo/demo_api.py` |
+| `core/api/` | 认证、HTTP 路由、迭代接口和代理适配 |
+| `core/runtime/` | 运行配置、端口选择、服务监督、健康检查和日志 |
+| `core/execution/` | 强平、费用、滑点、档位、执行预检及操作审计 |
+| `core/shared/` | 多个业务域复用的证据脱敏 |
+| `core/research/` | 研究协议、统计、两阶段研究合同、登记仓、研究账本、实验室运行和产物核验 |
+| `core/research/strategies/` | 策略数据、信号、费率、策略与模拟实现 |
+| `core/storage/` | 通用数据仓储、历史数据同步与全局迁移器 |
 | `database/migrations/`、`database/demo_migrations/` | 主数据库与 Demo 的独立迁移域，既有 SQL 和校验和随代码保留 |
 | `bot/` | Freqtrade 策略及适配，独立运行环境和私有数据按运维流程管理 |
 | `research_multi_strategy/`、`research_orderflow/` | 对应研究的协议、模板和需要保留的可追溯材料 |
 | `artifacts/` | 研究证据与本地产物，按用途分别管理 |
-| `tests/`、`tools/`、`docs/` | 测试、维护工具、设计和运维文档 |
+| `tests/`、`docs/` | 测试、设计和运维文档 |
+| `tools/` | 维护与验证工具；`manage.py shot` 调用 `tools/shot.py` |
 | [`tools/codex_bridge/`](../tools/codex_bridge/README.md) | 本地智能体协作桥接与操作说明 |
 | `.github/` | CI、发布工作流和 PR 模板 |
 
-根目录仍有迁移中的实现。下表是计划中的路径，实际移动后更新当前目录清单。
-
-| 计划归位 | 实现职责 |
-| --- | --- |
-| `core/api/` | 认证、HTTP 路由和代理适配 |
-| `core/runtime/` | 运行配置、服务监督、端口选择、健康检查和日志 |
-| `tools/` | 截图等独立操作工具，例如 `tools/shot.py`，由 `manage.py shot` 调用 |
-
-新增业务代码放在所属域，测试跟随被测模块组织。跨域调用通过明确接口；业务规则和写入由各自所属域负责，迁移期间只保留一份实现。
+测试跟随被测模块组织。跨域调用使用明确的接口；规则与写入由所属域负责，只保留一份实现。
 
 ## 前端源码与产物
 
@@ -50,27 +44,27 @@
 
 后三项都是生成目录。`vben/packages/` 和 `vben/internal/` 包含共享构建与运行依赖。`vben/apps/` 下的其他 `web-*` 是仍在仓库内的上游模板，后续另批清理。清除模板或本地构建文件前，先核对工作区依赖和当前服务的部署路径。
 
-## 根文件收口规则
+## 根目录允许的文件
 
-最终根层只保留下面这些类型。清单用于验收目标；当前仍留在根层的业务实现、附属说明和内部工具应逐项迁走。
+Git 在根目录跟踪以下 16 个文件。一级目录按上表分类，业务实现不得放回根层。
 
-| 类型 | 目标位置 |
+| 类型 | 根层文件 |
 | --- | --- |
 | 项目框架与主说明 | `LICENSE`、`README.md`、`THIRD_PARTY_NOTICES.md`。第三方声明随发布归档保留；核实上游授权条款和发布消费方对声明位置的要求后，才可在单独变更中调整位置。Vben 许可证保留在 `vben/LICENSE`。 |
 | 项目配置 | `.env.example`、`.gitattributes`、`.gitignore`、`.python-version`、`pyproject.toml`、`uv.lock`。真实 `.env` 及本机配置留在本机。 |
-| 正式启动入口 | `manage.py`、`auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py`。这些脚本收口为薄入口，参数、退出码和受管进程身份沿用现有合同。 |
+| 正式启动入口 | `manage.py`、`auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py`。这七个脚本只转发给业务包中的 `main()`，参数、退出码和受管进程身份沿用原命令合同。 |
 
 旧根入口 `risk_preflight` 调用的目标文件不在源码树中，已退役。账户风险预检仍使用[证据包导出命令](ACCOUNT_RISK_PREFLIGHT_BUNDLE.md)，参数按该命令的文档填写。
 
-薄入口负责参数、退出状态和组装；HTTP 业务路由、仓储、风控或计算逻辑归入相应业务包。内部模块移动后调用方直接使用新路径。`manage.py` 按实际启动脚本、参数和工作目录识别受管进程；移动实现时先保留原脚本路径，避免旧进程无法识别。同样保留指向仓库根的配置、迁移资源、日志、状态和锁路径。非托管命令改用包路径时同步工具、文档和调用方。
+参数解析和依赖组装由包内实现完成。业务调用、测试替身及工具直接引用实现模块。`manage.py` 按实际启动脚本、参数和工作目录识别受管进程，因此保留原启动脚本名。配置、迁移资源、日志、状态和锁仍按原合同定位；非托管命令改用包路径时同步工具、文档和调用方。
 
 ## 目录变更怎样交付
 
 按[项目规范的 PR 流程](PROJECT_STANDARDS.md#5-pull-request-流程)走主题分支、Draft PR、独立审查和 CI。目录迁移的 PR 应写明原路径、新路径、是否保留兼容入口、验证方式和回退办法。
 
-1. 从候选提交的 Git 跟踪清单核对根文件。区分真实移动与重复实现，复查静态导入、动态导入、测试替身、`manage.py audit` 和 CI/CD 的编译及 Ruff 源码清单。收口后把最终根文件白名单纳入 CI，缺失必需文件或新增未分类文件应失败。
+1. CI 和 CD 在实际检出的提交上执行 `uv run --no-project --python 3.15 python tools/check_repository_layout.py`。检查根层白名单、薄入口及源码归档；多余根文件、缺少必需文件或启动入口不符均使任务失败。评审还需复查静态导入、动态导入、测试替身、`manage.py audit` 和 CI/CD 的编译及 Ruff 源码清单。
 2. 在隔离环境验证受影响的入口、测试及冻结策略身份。移动托管服务实现时，核对原脚本名、真实路径、参数和工作目录识别；使用隔离进程或已有契约用例。数据库路径检查、迁移和恢复测试使用隔离库。
-3. 从候选提交解包 `git archive` 检查代码、包、入口、SQL、许可证和第三方声明。验证正式 CD 归档时另外核对 `web-dist/index.html` 以及[发布身份](RELEASE_PROCESS.md)。PR 更新后复核实际 head、base、合并候选及最新 CI，记录与候选一致的证据。
+3. 目录检查器用 `git archive` 核对入口、实现、包标记、SQL、许可证和第三方声明，确认必需文件与候选 Git 内容一致。迁移评审可传 `--baseline <提交>` 对照原始 SQL 和许可证。正式 CD 归档还要核对 `web-dist/index.html` 与[发布身份](RELEASE_PROCESS.md)。PR 更新后重新核对 head、base、合并候选和对应 CI。
 4. 核对文档中的链接、命令和配置是否与候选实现一致，尤其是端口归属、前端构建命令和本机部署路径。
 
 ## 本机状态与历史产物

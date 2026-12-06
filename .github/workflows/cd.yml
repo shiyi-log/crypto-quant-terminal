@@ -104,6 +104,9 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
+      - name: 校验根目录与源码归档
+        run: uv run --no-project --python 3.15 python tools/check_repository_layout.py
+
       - name: 校验后端依赖与源码
         run: |
           uv lock --check

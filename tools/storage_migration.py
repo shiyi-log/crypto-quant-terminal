@@ -17,7 +17,7 @@ import sys
 from typing import Iterable, Iterator
 import uuid
 
-from runtime_config import StorageLayout, load_environment, storage_layout
+from core.runtime.runtime_config import StorageLayout, load_environment, storage_layout
 
 
 DEFAULT_PATHS = (

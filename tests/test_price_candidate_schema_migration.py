@@ -4,7 +4,7 @@ import unittest
 import uuid
 
 from core.storage.data_store import DataStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 

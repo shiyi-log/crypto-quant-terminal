@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from core.storage import data_store
-import service_supervision
-from service_state import desired_state, set_desired
+import core.runtime.service_supervision as service_supervision
+from core.runtime.service_state import desired_state, set_desired
 
 
 class Manager:

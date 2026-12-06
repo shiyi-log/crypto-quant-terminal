@@ -25,7 +25,7 @@ from core.storage.data_store import DataStore  # noqa: E402
 from demo_api import create_demo_api  # noqa: E402
 from demo_smoke_trade import VERSION, _hash, run_smoke_trade  # noqa: E402
 from demo_store import DemoStore  # noqa: E402
-from runtime_config import load_environment  # noqa: E402
+from core.runtime.runtime_config import load_environment  # noqa: E402
 
 _IDENTITY_VERSION = "manual-smoke-operator-v1"
 _RISK_GATE_IDENTITY_FIELDS = ("research_id", "event_id", "boundary_hash", "inputs_hash",

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core.storage.data_store import DataStore, _number, _timestamp
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 
 load_environment()

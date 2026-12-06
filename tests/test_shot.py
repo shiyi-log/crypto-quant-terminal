@@ -20,7 +20,7 @@ import shot
 )
 def test_screenshot_cli_only_auto_logs_into_current_managed_frontend(monkeypatch, owned_port, override, expected):
     monkeypatch.delenv('FE', raising=False)
-    monkeypatch.setitem(sys.modules, 'local_service_ports', SimpleNamespace(
+    monkeypatch.setitem(sys.modules, 'core.runtime.local_service_ports', SimpleNamespace(
         active_port=lambda root, name, default=None: owned_port if name == 'web' else default,
     ))
     monkeypatch.setattr(sys, 'argv', ['shot.py', *(['--fe', override] if override else [])])
@@ -39,7 +39,7 @@ def test_screenshot_cli_only_auto_logs_into_current_managed_frontend(monkeypatch
 
 def test_screenshot_without_an_owned_frontend_does_not_open_an_assumed_port(monkeypatch, capsys):
     monkeypatch.delenv('FE', raising=False)
-    monkeypatch.setitem(sys.modules, 'local_service_ports', SimpleNamespace(active_port=lambda *_: None))
+    monkeypatch.setitem(sys.modules, 'core.runtime.local_service_ports', SimpleNamespace(active_port=lambda *_: None))
     monkeypatch.setattr(sys, 'argv', ['shot.py'])
 
     async def no_browser(*_):
@@ -54,7 +54,7 @@ def test_screenshot_without_an_owned_frontend_does_not_open_an_assumed_port(monk
 
 def test_auto_login_uses_owned_auth_only_for_the_current_frontend(monkeypatch):
     ports = {'web': 8941, 'auth': 8962}
-    monkeypatch.setitem(sys.modules, 'local_service_ports', SimpleNamespace(
+    monkeypatch.setitem(sys.modules, 'core.runtime.local_service_ports', SimpleNamespace(
         active_port=lambda root, name, default=None: ports.get(name, default),
     ))
     contacted = []

@@ -22,7 +22,7 @@ from core.storage.data_store import DataStore
 from demo_api import DemoApi, DemoApiError
 from demo_runner_controller import DemoRunnerController
 from demo_store import DemoStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry
 from tests.test_demo_contract_integration import BTC, NOW, SYMBOL, ExchangeStub, PaperStub
 

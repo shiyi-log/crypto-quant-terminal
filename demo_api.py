@@ -631,7 +631,7 @@ def create_demo_api(data_store, *, auth_dir, gate_registry=None):
     from demo_store import DemoStore
     from demo_runner_controller import DemoRunnerController
     from demo_signal_sources import DemoSignalSources
-    from gate_registry import GateRegistry
+    from core.runtime.gate_registry import GateRegistry
 
     credentials = DemoCredentialStore(data_store, master_key_path=auth_dir / "demo_master.key")
     from demo_runner_controller import STATE_KEY

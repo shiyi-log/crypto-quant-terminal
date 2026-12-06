@@ -19,7 +19,7 @@ import time
 
 from demo_store import ABSENT_LOOKUP_TERMINAL_STATUS
 from core.demo.policy.demo_risk import DemoRiskPolicy
-from gate_registry import GateRegistry
+from core.runtime.gate_registry import GateRegistry
 
 DEMO_POLICY_VERSION = "binance-demo-single-paper-v1"
 HOST = "demo-fapi.binance.com"

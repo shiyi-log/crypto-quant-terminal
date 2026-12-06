@@ -13,7 +13,7 @@ import unittest
 import urllib.error
 from unittest.mock import Mock, patch
 
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ class _AuthContractCase(unittest.TestCase):
         # auth_service prepares its signing key on import. Redirect both the
         # environment loader and AUTH_DIR before importing; never load real .env.
         with patch.dict(os.environ, {"QUANT_AUTH_DIR": str(temp_root / "auth")}), \
-             patch("runtime_config.load_environment", side_effect=lambda: load_environment(temp_root)):
+             patch("core.runtime.runtime_config.load_environment", side_effect=lambda: load_environment(temp_root)):
             spec.loader.exec_module(cls.auth)
 
     def setUp(self):

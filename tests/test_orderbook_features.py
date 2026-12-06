@@ -366,7 +366,7 @@ class FeatureServiceTests(unittest.TestCase):
 class FeaturePublicationDatabaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from runtime_config import load_environment
+        from core.runtime.runtime_config import load_environment
         load_environment()
         test_dsn = os.getenv("QUANT_TEST_DATABASE_URL")
         if not test_dsn or test_dsn == os.getenv("QUANT_DATABASE_URL"):

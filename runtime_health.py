@@ -9,7 +9,7 @@ from pathlib import Path
 import shutil
 from typing import Any, Callable, Mapping
 
-from runtime_config import storage_layout
+from core.runtime.runtime_config import storage_layout
 from tools.storage_migration import probe_volume
 
 

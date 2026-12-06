@@ -20,7 +20,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from strategy_simulation import SAMPLE_QUALITY_CUTOFF_MS, sample_annotation
 
 

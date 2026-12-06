@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import local_service_ports as ports
+import core.runtime.local_service_ports as ports
 import manage
 
 
@@ -32,7 +32,7 @@ def isolated_service(root, monkeypatch):
 def test_occupied_primary_skips_other_service_slots_and_uses_registered_fallback(tmp_path, monkeypatch):
     registry_fixture(tmp_path, monkeypatch, [8888, 8889, 8890, 8891, 8892, 8893, 8899])
     spec = isolated_service(tmp_path, monkeypatch)
-    from local_service_ports import select_port
+    from core.runtime.local_service_ports import select_port
 
     assert select_port(tmp_path, spec.name, spec.port, "127.0.0.1",
                        busy=lambda _host, port: port in {8890, 8893}) == 8899
@@ -41,7 +41,7 @@ def test_occupied_primary_skips_other_service_slots_and_uses_registered_fallback
 def test_exhausted_range_refuses_before_starting_child(tmp_path, monkeypatch):
     registry_fixture(tmp_path, monkeypatch, [8888, 8889, 8890, 8891, 8892])
     spec = isolated_service(tmp_path, monkeypatch)
-    from local_service_ports import select_port
+    from core.runtime.local_service_ports import select_port
 
     with pytest.raises(RuntimeError, match="8888.*9000"):
         select_port(tmp_path, spec.name, spec.port, "127.0.0.1", busy=lambda _host, _port: True)
@@ -49,7 +49,7 @@ def test_exhausted_range_refuses_before_starting_child(tmp_path, monkeypatch):
 
 def test_conflicting_registry_fails_closed(tmp_path, monkeypatch):
     registry_fixture(tmp_path, monkeypatch, [8890, 8894])
-    from local_service_ports import select_port
+    from core.runtime.local_service_ports import select_port
 
     with pytest.raises(RuntimeError):
         select_port(tmp_path, "auth", 8890, "127.0.0.1", busy=lambda _host, _port: False)
@@ -57,7 +57,7 @@ def test_conflicting_registry_fails_closed(tmp_path, monkeypatch):
 
 def test_same_service_keeps_previous_port_when_it_is_available(tmp_path, monkeypatch):
     registry_fixture(tmp_path, monkeypatch, [8890, 8899])
-    from local_service_ports import record_port, select_port
+    from core.runtime.local_service_ports import record_port, select_port
 
     record_port(tmp_path, "auth", 8899)
     assert select_port(tmp_path, "auth", 8890, "127.0.0.1", busy=lambda _host, _port: False) == 8899
@@ -232,7 +232,7 @@ def test_supervisor_adopts_verified_listener_without_starting_child(tmp_path, mo
 
 
 def test_bind_probes_detect_loopback_and_wildcard_without_connecting():
-    from local_service_ports import bind_busy
+    from core.runtime.local_service_ports import bind_busy
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("0.0.0.0", 0))
@@ -243,7 +243,7 @@ def test_bind_probes_detect_loopback_and_wildcard_without_connecting():
 
 
 def test_unexpected_bind_error_is_not_an_occupied_port(monkeypatch):
-    from local_service_ports import bind_busy
+    from core.runtime.local_service_ports import bind_busy
 
     @contextmanager
     def denied(*_args):

@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import research_ledger
-from gate_registry import GateRegistry
+from core.runtime.gate_registry import GateRegistry
 
 ROOT = Path(__file__).resolve().parent
 BAR_MS = 300_000
@@ -932,7 +932,7 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.interval <= 60:
         parser.error("interval must be between 1 and 60 seconds")
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
     from core.storage.data_store import DataStore
     from strategy_simulation import StrategySimulation
     load_environment(ROOT)

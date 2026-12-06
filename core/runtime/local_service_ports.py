@@ -11,7 +11,7 @@ import socket
 import subprocess
 import sys
 
-from service_state import atomic_json
+from core.runtime.service_state import atomic_json
 
 PORT_RANGE = range(8888, 9001)
 PREFERRED = {"web": 8888, "api": 8889, "auth": 8890, "webserver": 8891, "market-live": 8892}

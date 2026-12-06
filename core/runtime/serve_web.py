@@ -81,7 +81,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return False
         upstream = UPSTREAM
         if os.environ.get("QUANT_MANAGED_PORTS") == "1":
-            from local_service_ports import active_port
+            from core.runtime.local_service_ports import active_port
 
             port = active_port(ROOT, "auth")
             if port is None:

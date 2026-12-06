@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 def load_environment(root: str | Path | None = None) -> Path:
     """读取项目根目录的 .env；保留终端或 CI 已经设置的环境变量。"""
-    project_root = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
+    project_root = Path(root).resolve() if root is not None else Path(__file__).resolve().parents[2]
     load_dotenv(project_root / ".env", override=False)
     return project_root
 
@@ -37,7 +37,7 @@ def storage_layout(root: str | Path | None = None, *,
                    environ: Mapping[str, str] | None = None) -> StorageLayout:
     """显式配置外盘时映射运行文件；未配置继续使用原路径。"""
     settings = os.environ if environ is None else environ
-    project = Path(root).resolve() if root is not None else Path(__file__).resolve().parent
+    project = Path(root).resolve() if root is not None else Path(__file__).resolve().parents[2]
     configured = settings.get("QUANT_DATA_ROOT", "").strip()
     if not configured:
         return StorageLayout(project, project)

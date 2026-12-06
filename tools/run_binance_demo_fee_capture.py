@@ -33,7 +33,7 @@ from core.storage.data_store import DataStore  # noqa: E402
 from demo_api import create_demo_api  # noqa: E402
 from demo_fee_capture import expected_risk_gate_target_binding, run_fee_capture  # noqa: E402
 from demo_store import DemoStore  # noqa: E402
-from runtime_config import load_environment  # noqa: E402
+from core.runtime.runtime_config import load_environment  # noqa: E402
 from tools.run_binance_demo_second_level import (  # noqa: E402
     OperatorPreflightError, ledger_preflight,
 )

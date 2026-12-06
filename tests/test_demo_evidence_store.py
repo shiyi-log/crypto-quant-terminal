@@ -14,7 +14,7 @@ import pytest
 
 from core.storage.data_store import DataStore
 from demo_store import DemoStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from tests.test_demo_round_trip_costs import evidence
 
 load_environment()

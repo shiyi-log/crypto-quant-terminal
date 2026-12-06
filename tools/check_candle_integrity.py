@@ -28,7 +28,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from gate_registry import GateRegistry
+from core.runtime.gate_registry import GateRegistry
 from tools.candle_integrity_runtime import (
     atomic_write_json, inspect_window, load_policies, normalize_policy, read_database_windows,
 )
@@ -721,7 +721,7 @@ def main(argv: list[str] | None = None) -> int:
     # A managed service inherits the project environment, but a direct CLI run
     # should not fail only because ``.env`` was not exported by hand.
     with suppress(Exception):
-        from runtime_config import load_environment
+        from core.runtime.runtime_config import load_environment
         load_environment(Path(__file__).resolve().parents[1])
 
     parser = argparse.ArgumentParser(description=__doc__)

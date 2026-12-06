@@ -651,7 +651,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     coins = [item.strip() for item in args.coins.split(",") if item.strip()]
     from core.storage.data_store import DataStore
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
     load_environment(HERE.parent)
     store = DataStore(root=HERE.parent)
     try:

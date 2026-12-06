@@ -12,7 +12,7 @@ from binance_demo_credentials import DemoCredentialStore
 from core.storage.data_store import DataStore
 from demo_api import DemoApi, DemoApiError
 from demo_store import DemoStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 

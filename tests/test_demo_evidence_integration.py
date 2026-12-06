@@ -11,7 +11,7 @@ import uuid
 from core.storage.data_store import DataStore
 from demo_evidence import DemoEvidenceError, read_demo_evidence
 from demo_store import DemoStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry
 
 load_environment()

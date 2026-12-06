@@ -48,7 +48,7 @@ from pathlib import Path
 import psycopg
 from psycopg_pool import PoolTimeout
 
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from core.storage.data_store import DataStore
 from core.market.storage.candle_archive import CandleArchiveWriter
 from core.market.orderflow.price_spike import PRICE_SPIKE_METHOD_VERSION
@@ -57,7 +57,7 @@ from core.market.orderflow.orderflow_queries import (
     read_warmup, validate_surge_event_id,
 )
 import trading_audit
-from gate_registry import GateRegistry, UnknownGateError
+from core.runtime.gate_registry import GateRegistry, UnknownGateError
 
 load_environment()
 
@@ -335,7 +335,7 @@ def managed_ports_enabled() -> bool:
 
 
 def _managed_port(service: str) -> int | None:
-    from local_service_ports import active_port
+    from core.runtime.local_service_ports import active_port
 
     return active_port(Path(ROOT), service)
 

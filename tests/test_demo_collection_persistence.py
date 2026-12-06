@@ -11,7 +11,7 @@ from core.demo.evidence.demo_account_collector import CollectionError
 from core.demo.evidence.demo_collection_run import DemoCollectionRun, FrozenCollectionBinding
 from demo_evidence_store import DemoEvidenceStore, HASHES
 from demo_store import DemoStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from tests.test_demo_account_collector import row
 from tests.test_demo_collection_run import EvidenceAdapter
 

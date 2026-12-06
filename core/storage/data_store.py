@@ -59,7 +59,7 @@ class DataStore:
     def __init__(self, root=None, dsn=None, db_path=None, schema="quant", max_connections=6):
         self.root = Path(root or Path(__file__).resolve().parent.parent.parent)
         try:
-            from runtime_config import load_environment
+            from core.runtime.runtime_config import load_environment
         except ImportError:
             load_environment = None
         if load_environment is not None:

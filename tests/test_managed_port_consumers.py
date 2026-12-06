@@ -25,13 +25,13 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def managed(monkeypatch, tmp_path):
     endpoints = {}
-    resolver = ModuleType("local_service_ports")
+    resolver = ModuleType("core.runtime.local_service_ports")
     resolver.active_port = lambda root, name, default=None: endpoints.get(name, default)
-    monkeypatch.setitem(sys.modules, "local_service_ports", resolver)
+    monkeypatch.setitem(sys.modules, "core.runtime.local_service_ports", resolver)
     monkeypatch.setenv("QUANT_MANAGED_PORTS", "1")
     monkeypatch.setenv("QUANT_AUTH_DIR", str(tmp_path / "auth"))
     monkeypatch.delenv("QUANT_LIVE_WS_URL", raising=False)
-    monkeypatch.setattr("runtime_config.load_environment", lambda: None)
+    monkeypatch.setattr("core.runtime.runtime_config.load_environment", lambda: None)
     spec = importlib.util.spec_from_file_location("managed_ports_auth_test", ROOT / "auth_service.py")
     auth = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(auth)

@@ -15,7 +15,7 @@ from core.storage.data_store import DataStore
 from demo_schema import apply_migrations
 from demo_store import (DemoStore, binance_fill, binance_order,
                         scrub_exchange_raw, scrub_payload)
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 

@@ -9,7 +9,7 @@ from demo_second_level_runner import (
     recover_second_level_session, run_second_level_session,
 )
 from demo_store import DemoStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from tests.test_demo_second_level_runner import Adapter, Clock, Source
 
 load_environment()

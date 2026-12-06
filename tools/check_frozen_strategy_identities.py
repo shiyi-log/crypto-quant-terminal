@@ -376,7 +376,7 @@ def main(argv=None):
             stage = "population_build"
             requested = build_requested_specs(flags)
             stage = "database_read"
-            from runtime_config import load_environment
+            from core.runtime.runtime_config import load_environment
             load_environment(ROOT)
             rows = read_frozen_rows(os.getenv("QUANT_DATABASE_URL", ""), args.schema)
             stage = "identity_audit"

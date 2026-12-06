@@ -10,7 +10,7 @@ import uuid
 
 import pytest
 
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 load_environment()
 ROOT = Path(__file__).resolve().parents[1]

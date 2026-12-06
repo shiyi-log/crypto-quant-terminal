@@ -292,7 +292,7 @@ def _missing_dates(frame, start_ms, end_ms):
 
 
 def _load_dsn():
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
     load_environment()
     dsn = os.environ.get("QUANT_DATABASE_URL", "")
     if not dsn:

@@ -146,7 +146,7 @@ class FrozenIdentityGateTests(unittest.TestCase):
     def test_ci_entry_point_never_opens_database_or_loads_environment(self):
         output = io.StringIO()
         with patch.object(gate, "read_frozen_rows", side_effect=AssertionError("DB forbidden")), \
-                patch("runtime_config.load_environment", side_effect=AssertionError("env forbidden")), \
+                patch("core.runtime.runtime_config.load_environment", side_effect=AssertionError("env forbidden")), \
                 redirect_stdout(output):
             code = gate.main(["--ci", "--json"])
         self.assertEqual(code, 0)

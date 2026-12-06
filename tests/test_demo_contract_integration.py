@@ -18,7 +18,7 @@ from binance_demo_adapter import BinanceDemoAdapter
 from core.storage.data_store import DataStore
 from demo_execution_service import DemoExecutionService, DemoRunnerConfig
 from demo_store import DemoStore, binance_fill, binance_order
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry
 
 load_environment()

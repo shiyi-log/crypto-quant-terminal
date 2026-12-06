@@ -288,7 +288,7 @@ def isolated_postgres_store():
     import psycopg
     from psycopg import sql
     from psycopg.conninfo import conninfo_to_dict
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
 
     load_environment()
     dsn = os.getenv('QUANT_TEST_DATABASE_URL')

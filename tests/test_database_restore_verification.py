@@ -119,7 +119,7 @@ def test_cli_rejects_dsn_arguments_and_uses_environment_only(capsys):
 
 @pytest.fixture
 def database():
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
     load_environment()
     dsn = os.getenv('QUANT_TEST_DATABASE_URL')
     if not dsn:

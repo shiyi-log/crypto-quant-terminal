@@ -119,7 +119,7 @@ class GateRegistry:
         storage_dir: str | Path | None = None,
         environ: Mapping[str, str] | None = None,
     ):
-        project_root = Path(root or Path(__file__).resolve().parent)
+        project_root = Path(root or Path(__file__).resolve().parents[2])
         self.storage_dir = Path(storage_dir or project_root / "auth")
         self.path = self.storage_dir / "gates.json"
         self.audit_path = self.storage_dir / "gate_audit.jsonl"

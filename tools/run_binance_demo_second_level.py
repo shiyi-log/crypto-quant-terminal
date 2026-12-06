@@ -36,7 +36,7 @@ from demo_second_level_signals import (  # noqa: E402
     FrozenSecondLevelSignalSource, POLICY_HASH, latest_closed_snapshot,
 )
 from demo_store import DemoStore  # noqa: E402
-from runtime_config import load_environment  # noqa: E402
+from core.runtime.runtime_config import load_environment  # noqa: E402
 
 _CHECKPOINT_VERSION = "second-level-operator-checkpoint-v1"
 _PAIR_NAMES = {"BTC": "BTC/USDT:USDT", "ETH": "ETH/USDT:USDT", "TRX": "TRX/USDT:USDT"}

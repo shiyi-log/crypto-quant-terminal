@@ -22,7 +22,7 @@ import uuid
 
 from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
 from core.market.orderflow.orderflow_maturity import OrderflowMaturityWorker
-from gate_registry import GateRegistry
+from core.runtime.gate_registry import GateRegistry
 from core.market.collection.baseline_recovery import fetch_closed_baseline, BASELINE_SOURCE
 
 LOG = logging.getLogger("market_stream")
@@ -1502,7 +1502,7 @@ def parse_config(argv: list[str] | None = None) -> StreamConfig:
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
     load_environment(ROOT)
     config = parse_config()
     if not config.enabled:

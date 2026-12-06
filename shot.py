@@ -35,7 +35,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
 def service_origin(name):
-    from local_service_ports import active_port
+    from core.runtime.local_service_ports import active_port
 
     port = active_port(Path(ROOT), name)
     return f"http://127.0.0.1:{port}" if port is not None else None

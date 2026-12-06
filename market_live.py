@@ -746,7 +746,7 @@ def create_app(**options: Any) -> web.Application:
 
 
 def main() -> None:
-    from runtime_config import load_environment
+    from core.runtime.runtime_config import load_environment
     load_environment()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", default=os.environ.get("QUANT_LIVE_BIND", "127.0.0.1"))

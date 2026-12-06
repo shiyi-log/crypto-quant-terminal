@@ -31,7 +31,7 @@ DEFAULT_LOCK_PATH = ROOT / "database/runtime/orderbook_features.lock"
 class ReadOnlyFeatureStore:
     """Preview uses an enforced read-only transaction without DataStore's DDL."""
     def __init__(self, *, schema="quant"):
-        from runtime_config import load_environment
+        from core.runtime.runtime_config import load_environment
         load_environment(ROOT)
         from psycopg import connect, sql
         from psycopg.rows import dict_row

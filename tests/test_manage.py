@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import manage
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 
 
 class ProcessIdentityTests(unittest.TestCase):
@@ -140,10 +140,10 @@ class ProcessIdentityTests(unittest.TestCase):
             spec = manage.services(root)["auth"]
             spec.script.touch()
             with patch("manage.find_processes", return_value=[]), \
-                 patch("local_service_ports.managed_ports_required", return_value=True), \
-                 patch("local_service_ports.registered_ports", return_value={8890, 8891}), \
-                 patch("local_service_ports.listeners", return_value={}), \
-                 patch("local_service_ports.bind_busy", return_value=True), \
+                 patch("core.runtime.local_service_ports.managed_ports_required", return_value=True), \
+                 patch("core.runtime.local_service_ports.registered_ports", return_value={8890, 8891}), \
+                 patch("core.runtime.local_service_ports.listeners", return_value={}), \
+                 patch("core.runtime.local_service_ports.bind_busy", return_value=True), \
                  patch("manage._spawn_service") as spawn:
                 with self.assertRaisesRegex(RuntimeError, "其他进程"):
                     manage.start_service(spec, root)

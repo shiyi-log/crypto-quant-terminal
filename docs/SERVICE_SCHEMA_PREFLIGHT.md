@@ -1,6 +1,6 @@
 # 服务启动前的只读结构检查
 
-普通服务启动只核对已安装的 PostgreSQL 全局迁移，结构安装、升级和无版本旧库接管使用独立的 `manage.py db migrate` 运维命令。`service_supervision.py` 不调用 `migrate_schema`、业务 `initialize` 或任何 DDL 修复入口。
+普通服务启动只核对已安装的 PostgreSQL 全局迁移，结构安装、升级和无版本旧库接管使用独立的 `manage.py db migrate` 运维命令。`core/runtime/service_supervision.py` 不调用 `migrate_schema`、业务 `initialize` 或任何 DDL 修复入口。
 
 ## 依赖范围
 

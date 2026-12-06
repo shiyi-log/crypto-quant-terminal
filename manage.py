@@ -26,10 +26,10 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 import uuid
 
-from runtime_config import load_environment
-from gate_registry import GateRegistry
-import local_service_ports
-import service_supervision
+from core.runtime.runtime_config import load_environment
+from core.runtime.gate_registry import GateRegistry
+import core.runtime.local_service_ports as local_service_ports
+import core.runtime.service_supervision as service_supervision
 from service_logs import start_sink
 
 ROOT = Path(__file__).resolve().parent
@@ -945,7 +945,7 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | Non
 
 def audit(root: Path = ROOT, skip_frontend: bool = False) -> int:
     # 只检查运维与业务数据层，避免审计命令调用模型研究或训练入口。
-    names = ("manage.py", "runtime_config.py", "auth_service.py", "serve_web.py",
+    names = ("manage.py", "core/runtime/runtime_config.py", "auth_service.py", "serve_web.py",
              "core/runtime/serve_web.py", "shot.py",
              "core/storage/data_store.py", "data_sync.py", "market_stream.py", "market_live.py", "core/market/storage/candle_archive.py")
     for name in names:
@@ -1105,7 +1105,7 @@ def main(argv: list[str] | None = None) -> int:
                         raise RuntimeError("database_connection_missing")
                     destination = args.output
                     if destination is None:
-                        from runtime_config import storage_layout
+                        from core.runtime.runtime_config import storage_layout
                         from tools.storage_migration import validate_storage
 
                         layout = storage_layout(ROOT)

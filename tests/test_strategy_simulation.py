@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
 from core.storage.data_store import DataStore
-from runtime_config import load_environment
+from core.runtime.runtime_config import load_environment
 from strategy_simulation import (BAR_MS, PAIRS, TIMEFRAME_MS, StrategySimulation, _mark,
                                  apply_closed_batch, execution_identity, initial_state)
 

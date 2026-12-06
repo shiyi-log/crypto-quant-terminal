@@ -7,8 +7,8 @@ from logging.handlers import RotatingFileHandler
 import json
 from pathlib import Path
 
-from local_service_ports import managed_ports_required
-from service_state import atomic_json, desired_state, lifecycle_lock, set_desired, timestamp
+from core.runtime.local_service_ports import managed_ports_required
+from core.runtime.service_state import atomic_json, desired_state, lifecycle_lock, set_desired, timestamp
 
 
 DATABASE_SERVICES = frozenset({

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize("command", ["python -m compileall -q", "ruff check"])
 def test_refactor_backend_modules_are_compiled_and_linted_in_ci_and_cd(workflow, command):
     required = {
+        "core/runtime/manage.py",
         "demo_acceptance_service.py",
         "core/demo/evidence/demo_account_collector.py",
         "core/demo/evidence/demo_collection_run.py",

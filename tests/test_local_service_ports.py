@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import core.runtime.local_service_ports as ports
-import manage
+import core.runtime.manage as manage
 
 
 def registry_fixture(tmp_path, monkeypatch, ports):

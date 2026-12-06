@@ -11,7 +11,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-import manage
+import core.runtime.manage as manage
 from core.runtime.runtime_config import load_environment
 
 
@@ -121,16 +121,16 @@ class ProcessIdentityTests(unittest.TestCase):
 
     def test_breadth_collector_requires_explicit_enablement(self):
         spec = self.specs["market-breadth"]
-        with patch("manage.find_processes", return_value=[]), \
-             patch("manage.subprocess.Popen") as spawn, \
+        with patch("core.runtime.manage.find_processes", return_value=[]), \
+             patch("core.runtime.manage.subprocess.Popen") as spawn, \
              patch.dict("os.environ", {"QUANT_BREADTH_STREAM_ENABLED": "false"}, clear=False):
             self.assertTrue(manage.start_service(spec, self.root))
         spawn.assert_not_called()
 
     def test_start_reuses_existing_service(self):
-        with patch("manage.find_processes", return_value=[42]), \
-             patch("manage.health", return_value="HTTP 200"), \
-             patch("manage.subprocess.Popen") as spawn:
+        with patch("core.runtime.manage.find_processes", return_value=[42]), \
+             patch("core.runtime.manage.health", return_value="HTTP 200"), \
+             patch("core.runtime.manage.subprocess.Popen") as spawn:
             self.assertTrue(manage.start_service(self.specs["auth"], self.root))
             spawn.assert_not_called()
 
@@ -139,12 +139,12 @@ class ProcessIdentityTests(unittest.TestCase):
             root = Path(temporary)
             spec = manage.services(root)["auth"]
             spec.script.touch()
-            with patch("manage.find_processes", return_value=[]), \
+            with patch("core.runtime.manage.find_processes", return_value=[]), \
                  patch("core.runtime.local_service_ports.managed_ports_required", return_value=True), \
                  patch("core.runtime.local_service_ports.registered_ports", return_value={8890, 8891}), \
                  patch("core.runtime.local_service_ports.listeners", return_value={}), \
                  patch("core.runtime.local_service_ports.bind_busy", return_value=True), \
-                 patch("manage._spawn_service") as spawn:
+                 patch("core.runtime.manage._spawn_service") as spawn:
                 with self.assertRaisesRegex(RuntimeError, "其他进程"):
                     manage.start_service(spec, root)
                 spawn.assert_not_called()
@@ -153,10 +153,10 @@ class ProcessIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             spec = manage.services(root)["auth"]
-            with patch("manage.find_processes", return_value=[42]), \
-                 patch("manage.process_commands", return_value={42: "python auth_service.py"}), \
-                 patch("manage.process_cwd", return_value=Path("/tmp/other-project")), \
-                 patch("manage.os.kill") as kill:
+            with patch("core.runtime.manage.find_processes", return_value=[42]), \
+                 patch("core.runtime.manage.process_commands", return_value={42: "python auth_service.py"}), \
+                 patch("core.runtime.manage.process_cwd", return_value=Path("/tmp/other-project")), \
+                 patch("core.runtime.manage.os.kill") as kill:
                 self.assertTrue(manage.stop_service(spec, root))
                 kill.assert_not_called()
 
@@ -239,7 +239,7 @@ class RuntimeEnvironmentTests(unittest.TestCase):
         command = ["python", "data_sync.py", "--dsn", "private-connection-string",
                    "--token=private-token"]
         output = StringIO()
-        with patch("manage.subprocess.run") as run, redirect_stdout(output):
+        with patch("core.runtime.manage.subprocess.run") as run, redirect_stdout(output):
             manage.run_command(command)
         self.assertNotIn("private-connection-string", output.getvalue())
         self.assertNotIn("private-token", output.getvalue())
@@ -249,7 +249,7 @@ class RuntimeEnvironmentTests(unittest.TestCase):
         extras = ["/profile?token=synthetic-route-marker", "--fe",
                   "http://127.0.0.1:8999/synthetic-origin-marker", "--out", "/tmp/synthetic-output-marker"]
         output = StringIO()
-        with (patch("manage.load_environment"), patch("manage.subprocess.run") as run,
+        with (patch("core.runtime.manage.load_environment"), patch("core.runtime.manage.subprocess.run") as run,
               redirect_stdout(output)):
             self.assertEqual(manage.main(["shot", *extras]), 0)
         run.assert_called_once_with([sys.executable, "-m", "tools.shot", *extras],
@@ -310,13 +310,13 @@ class PostgresOperationsTests(unittest.TestCase):
             root = Path(temporary)
             environment = root / ".env"
             environment.write_text("existing")
-            with patch("manage.run_command") as run:
+            with patch("core.runtime.manage.run_command") as run:
                 with self.assertRaisesRegex(RuntimeError, "拒绝覆盖"):
                     manage.postgres_initialize(root)
                 run.assert_not_called()
             environment.unlink()
             cluster = self.initialized(root)
-            with patch("manage.run_command") as run:
+            with patch("core.runtime.manage.run_command") as run:
                 with self.assertRaisesRegex(RuntimeError, "拒绝初始化"):
                     manage.postgres_initialize(root)
                 run.assert_not_called()
@@ -330,7 +330,7 @@ class PostgresOperationsTests(unittest.TestCase):
             runtime = root / "database/runtime"
             runtime.mkdir(parents=True)
             (runtime / "postgres").symlink_to(external, target_is_directory=True)
-            with patch("manage.run_command") as run:
+            with patch("core.runtime.manage.run_command") as run:
                 with self.assertRaisesRegex(RuntimeError, "符号链接"):
                     manage.postgres_start(root)
                 run.assert_not_called()
@@ -339,16 +339,16 @@ class PostgresOperationsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             cluster = self.initialized(root)
-            with patch("manage.postgres_running", return_value=False), \
-                 patch("manage.port_busy", return_value=False), \
-                 patch("manage.postgres_binary", return_value="/pg/bin/pg_ctl"), \
-                 patch("manage.run_command") as run:
+            with patch("core.runtime.manage.postgres_running", return_value=False), \
+                 patch("core.runtime.manage.port_busy", return_value=False), \
+                 patch("core.runtime.manage.postgres_binary", return_value="/pg/bin/pg_ctl"), \
+                 patch("core.runtime.manage.run_command") as run:
                 manage.postgres_start(root)
                 self.assertEqual(run.call_args.args[0][:3], ["/pg/bin/pg_ctl", "-D", str(cluster)])
                 self.assertEqual(run.call_args.args[0][-1], "start")
-            with patch("manage.postgres_running", return_value=True), \
-                 patch("manage.postgres_binary", return_value="/pg/bin/pg_ctl"), \
-                 patch("manage.run_command") as run:
+            with patch("core.runtime.manage.postgres_running", return_value=True), \
+                 patch("core.runtime.manage.postgres_binary", return_value="/pg/bin/pg_ctl"), \
+                 patch("core.runtime.manage.run_command") as run:
                 manage.postgres_stop(root)
                 self.assertEqual(run.call_args.args[0],
                     ["/pg/bin/pg_ctl", "-D", str(cluster), "-m", "fast", "-w", "-t", "30", "stop"])
@@ -357,8 +357,8 @@ class PostgresOperationsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.initialized(root)
-            with patch("manage.postgres_running", return_value=False), \
-                 patch("manage.port_busy", return_value=True), patch("manage.run_command") as run:
+            with patch("core.runtime.manage.postgres_running", return_value=False), \
+                 patch("core.runtime.manage.port_busy", return_value=True), patch("core.runtime.manage.run_command") as run:
                 with self.assertRaisesRegex(RuntimeError, "其他服务"):
                     manage.postgres_start(root)
                 run.assert_not_called()
@@ -371,11 +371,11 @@ class PostgresOperationsTests(unittest.TestCase):
                         "postgresql://localhost.evil:5433/db", "not a connection string",
                         "host=localhost hostaddr=203.0.113.1 port=5433 dbname=db"):
                 with self.subTest(dsn=dsn), patch.dict(os.environ, {"QUANT_DATABASE_URL": dsn}), \
-                     patch("manage.postgres_start") as start:
+                     patch("core.runtime.manage.postgres_start") as start:
                     manage.ensure_local_postgres(root)
                     start.assert_not_called()
             with patch.dict(os.environ, {"QUANT_DATABASE_URL": "postgresql://127.0.0.1:5433/db"}), \
-                 patch("manage.postgres_start") as start:
+                 patch("core.runtime.manage.postgres_start") as start:
                 manage.ensure_local_postgres(root)
                 start.assert_called_once_with(root)
 
@@ -390,13 +390,13 @@ class PostgresOperationsTests(unittest.TestCase):
                 (cluster / "postgresql.conf").write_text("# 默认配置\n")
 
             output = StringIO()
-            with patch("manage.port_busy", return_value=False), \
-                 patch("manage.postgres_binary", side_effect=lambda name: f"/pg/bin/{name}"), \
-                 patch("manage.run_command", side_effect=initialize_files), \
-                 patch("manage.postgres_start"), \
-                 patch("manage.secrets.token_urlsafe", return_value="PRIVATE_DB_PASSWORD"), \
+            with patch("core.runtime.manage.port_busy", return_value=False), \
+                 patch("core.runtime.manage.postgres_binary", side_effect=lambda name: f"/pg/bin/{name}"), \
+                 patch("core.runtime.manage.run_command", side_effect=initialize_files), \
+                 patch("core.runtime.manage.postgres_start"), \
+                 patch("core.runtime.manage.secrets.token_urlsafe", return_value="PRIVATE_DB_PASSWORD"), \
                  patch("psycopg.connect", return_value=connection), \
-                 patch("manage.load_environment"), redirect_stdout(output):
+                 patch("core.runtime.manage.load_environment"), redirect_stdout(output):
                 manage.postgres_initialize(root)
             self.assertEqual((root / ".env").stat().st_mode & 0o777, 0o600)
             self.assertEqual((cluster / "socket").stat().st_mode & 0o777, 0o700)
@@ -411,9 +411,9 @@ class PostgresOperationsTests(unittest.TestCase):
             root = Path(temporary)
             sentinel = root / "unrelated.txt"
             sentinel.write_text("preserved")
-            with patch("manage.port_busy", return_value=False), \
-                 patch("manage.postgres_binary", return_value="/pg/bin/initdb"), \
-                 patch("manage.run_command", side_effect=subprocess.CalledProcessError(1, "initdb")):
+            with patch("core.runtime.manage.port_busy", return_value=False), \
+                 patch("core.runtime.manage.postgres_binary", return_value="/pg/bin/initdb"), \
+                 patch("core.runtime.manage.run_command", side_effect=subprocess.CalledProcessError(1, "initdb")):
                 with self.assertRaisesRegex(RuntimeError, "初始化失败"):
                     manage.postgres_initialize(root)
             self.assertFalse((root / "database/runtime/postgres").exists())

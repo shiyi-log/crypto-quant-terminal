@@ -1881,7 +1881,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"detail": "未登录或登录已过期"})
         import subprocess
         from pathlib import Path
-        from manage import service_snapshot
+        from core.runtime.manage import service_snapshot
 
         def proc_pid(pat):
             try:

@@ -46,7 +46,7 @@ uv run python manage.py start
 
 运维说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，数据接入见 [docs/DATA_SYNC.md](docs/DATA_SYNC.md)，采集范围和限制见 [docs/MARKET_STREAM.md](docs/MARKET_STREAM.md)。CI 在每次推送和 PR 时运行后端 PostgreSQL 集成测试及前端类型检查、构建。
 
-本地托管服务在 `8888–9000` 范围内选用已登记的端口。前端首选 `8888`，Freqtrade 交易 API 首选 `8889`，认证代理首选 `8890`，Freqtrade 回测与下载 API 首选 `8891`。启动时遇到占用会尝试其他可用端口；用 `uv run python manage.py status web auth` 查看实际地址。公网部署前应自行配置认证、网络隔离与交易所权限。
+启用本地端口登记时，托管服务在 `8888–9000` 范围内选择已登记的端口。前端首选 `8888`，Freqtrade 交易 API 首选 `8889`，认证代理首选 `8890`，Freqtrade 的 `webserver`（回测与下载 API）首选 `8891`。`strategy-lab` 是独立模拟任务，没有托管 HTTP 端口。启动时遇到占用会尝试其他可用端口；用 `uv run python manage.py status` 查看所有托管服务的状态和已确认的端口。端口登记和部署细节见[运维说明](docs/OPERATIONS.md)。公网部署前应自行配置认证、网络隔离与交易所权限。
 
 行情图表通过 `market-live`（首选端口 `8892`）共享 WebSocket 订阅当前选币及周期，首次加载历史后增量更新当前 K 线，策略信号独立刷新；断线重连后补取历史。实时显示不等待 PostgreSQL 归档。连接、数据新鲜度与事件延迟在图表中显示，配置见 [运维说明](docs/OPERATIONS.md)。
 

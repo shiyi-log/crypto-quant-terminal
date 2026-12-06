@@ -727,7 +727,7 @@ class AuthDemoBridgeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory()
         spec = importlib.util.spec_from_file_location("auth_demo_bridge_test",
-            Path(__file__).resolve().parents[1] / "auth_service.py")
+            Path(__file__).resolve().parents[1] / "core" / "api" / "auth_service.py")
         cls.auth = importlib.util.module_from_spec(spec)
         with patch.dict(os.environ, {"QUANT_AUTH_DIR": cls.temporary.name}):
             spec.loader.exec_module(cls.auth)

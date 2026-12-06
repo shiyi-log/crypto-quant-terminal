@@ -32,7 +32,7 @@ def managed(monkeypatch, tmp_path):
     monkeypatch.setenv("QUANT_AUTH_DIR", str(tmp_path / "auth"))
     monkeypatch.delenv("QUANT_LIVE_WS_URL", raising=False)
     monkeypatch.setattr("core.runtime.runtime_config.load_environment", lambda: None)
-    spec = importlib.util.spec_from_file_location("managed_ports_auth_test", ROOT / "auth_service.py")
+    spec = importlib.util.spec_from_file_location("managed_ports_auth_test", ROOT / "core" / "api" / "auth_service.py")
     auth = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(auth)
     monkeypatch.setattr(auth, "verify_token", lambda value: "synthetic-user" if value else None)

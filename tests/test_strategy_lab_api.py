@@ -1,16 +1,27 @@
 """Strategy-account HTTP projection requires auth and cannot drive the trading clock."""
+import importlib.util
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import auth_service
-
-
 class StrategyLabApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        auth_dir = tempfile.TemporaryDirectory(prefix="quant_strategy_lab_auth_")
+        cls.addClassCleanup(auth_dir.cleanup)
+        source = Path(__file__).resolve().parents[1] / "core" / "api" / "auth_service.py"
+        spec = importlib.util.spec_from_file_location("quant_strategy_lab_auth_test", source)
+        assert spec is not None and spec.loader is not None
+        cls.auth = importlib.util.module_from_spec(spec)
+        # 导入时准备签名密钥；仅在导入期间使用临时目录，避免影响其他测试。
+        with patch.dict(os.environ, {"QUANT_AUTH_DIR": auth_dir.name}):
+            spec.loader.exec_module(cls.auth)
+
     def handler(self, query=""):
-        h = object.__new__(auth_service.Handler)
+        h = object.__new__(self.auth.Handler)
         h.path = "/api/locals/strategy-lab" + query
         h._bearer = Mock(return_value="test")
         h._read_body = Mock()
@@ -18,8 +29,8 @@ class StrategyLabApiTests(unittest.TestCase):
         return h
 
     def test_unauthenticated_request_never_reads_database(self):
-        with patch.object(auth_service, "verify_token", return_value=None), \
-                patch.object(auth_service, "get_store") as store:
+        with patch.object(self.auth, "verify_token", return_value=None), \
+                patch.object(self.auth, "get_store") as store:
             code, _ = self.handler().do_GET()
         self.assertEqual(code, 401)
         store.assert_not_called()
@@ -29,16 +40,16 @@ class StrategyLabApiTests(unittest.TestCase):
                       "?strategy_id=x&strategy_id=y", "?other=x",
                       "?strategy_id=s01.arbitrary", "?strategy_id=s01_orb_breakout_B15m_R50_k9.0_100x_maker"):
             with self.subTest(query=query), \
-                    patch.object(auth_service, "verify_token", return_value="admin"), \
-                    patch.object(auth_service, "get_store") as store:
+                    patch.object(self.auth, "verify_token", return_value="admin"), \
+                    patch.object(self.auth, "get_store") as store:
                 self.assertEqual(self.handler(query).do_GET()[0], 400)
                 store.assert_not_called()
 
     def test_overview_is_readonly_with_explicit_execution_limits(self):
         engine = Mock()
         engine.overview.return_value = {"accounts": [{"strategy_id": "s01"}]}
-        with patch.object(auth_service, "verify_token", return_value="admin"), \
-                patch.object(auth_service, "get_store", return_value=Mock()), \
+        with patch.object(self.auth, "verify_token", return_value="admin"), \
+                patch.object(self.auth, "get_store", return_value=Mock()), \
                 patch("strategy_simulation.StrategySimulation", return_value=engine), \
                 patch("strategy_lab_service.read_service_status", return_value={"running": True}):
             code, body = self.handler().do_GET()
@@ -74,9 +85,9 @@ class StrategyLabApiTests(unittest.TestCase):
             path = Path(root) / "research_multi_strategy" / "strategy_specs.json"
             path.parent.mkdir()
             path.write_text(json.dumps(specs), encoding="utf-8")
-            with patch.object(auth_service, "ROOT", root), \
-                    patch.object(auth_service, "verify_token", return_value="admin"), \
-                    patch.object(auth_service, "get_store", return_value=Mock()), \
+            with patch.object(self.auth, "ROOT", root), \
+                    patch.object(self.auth, "verify_token", return_value="admin"), \
+                    patch.object(self.auth, "get_store", return_value=Mock()), \
                     patch("strategy_simulation.StrategySimulation", return_value=engine), \
                     patch("strategy_lab_service.read_service_status", return_value={}):
                 code, body = self.handler().do_GET()
@@ -94,8 +105,8 @@ class StrategyLabApiTests(unittest.TestCase):
     def test_account_is_scoped_or_404(self):
         engine = Mock()
         engine.account_detail.return_value = None
-        with patch.object(auth_service, "verify_token", return_value="admin"), \
-                patch.object(auth_service, "get_store", return_value=Mock()), \
+        with patch.object(self.auth, "verify_token", return_value="admin"), \
+                patch.object(self.auth, "get_store", return_value=Mock()), \
                 patch("strategy_simulation.StrategySimulation", return_value=engine):
             self.assertEqual(self.handler("?strategy_id=s01&limit=15").do_GET()[0], 404)
         engine.account_detail.assert_called_once_with("s01", limit=15)
@@ -109,8 +120,8 @@ class StrategyLabApiTests(unittest.TestCase):
             with self.subTest(strategy_id=strategy_id):
                 engine = Mock()
                 engine.account_detail.return_value = {"account": {"strategy_id": strategy_id}}
-                with patch.object(auth_service, "verify_token", return_value="admin"), \
-                        patch.object(auth_service, "get_store", return_value=Mock()), \
+                with patch.object(self.auth, "verify_token", return_value="admin"), \
+                        patch.object(self.auth, "get_store", return_value=Mock()), \
                         patch("strategy_simulation.StrategySimulation", return_value=engine), \
                         patch("strategy_lab_service.read_service_status", return_value={"running": True}):
                     code, body = self.handler(f"?strategy_id={strategy_id}").do_GET()
@@ -126,8 +137,8 @@ class StrategyLabApiTests(unittest.TestCase):
             with self.subTest(strategy_id=strategy_id):
                 engine = Mock()
                 engine.account_detail.return_value = {"account": {"strategy_id": strategy_id}}
-                with patch.object(auth_service, "verify_token", return_value="admin"), \
-                        patch.object(auth_service, "get_store", return_value=Mock()), \
+                with patch.object(self.auth, "verify_token", return_value="admin"), \
+                        patch.object(self.auth, "get_store", return_value=Mock()), \
                         patch("strategy_simulation.StrategySimulation", return_value=engine):
                     code, body = self.handler(f"?strategy_id={strategy_id}").do_GET()
                 self.assertEqual(code, 200)

@@ -945,7 +945,7 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None) -> Path | Non
 
 def audit(root: Path = ROOT, skip_frontend: bool = False) -> int:
     # 只检查运维与业务数据层，避免审计命令调用模型研究或训练入口。
-    names = ("manage.py", "core/runtime/runtime_config.py", "auth_service.py", "serve_web.py",
+    names = ("manage.py", "core/runtime/runtime_config.py", "auth_service.py", "core/api/auth_service.py", "serve_web.py",
              "core/runtime/serve_web.py", "tools/shot.py",
              "core/storage/data_store.py", "data_sync.py", "core/storage/data_sync.py", "market_stream.py", "core/market/collection/market_stream.py", "market_live.py", "core/market/market_live.py", "core/market/storage/candle_archive.py")
     for name in names:

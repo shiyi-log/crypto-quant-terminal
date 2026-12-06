@@ -12,7 +12,7 @@ import pytest
 
 @pytest.fixture
 def auth(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "auth_service.py"
+    source = Path(__file__).resolve().parents[1] / "core" / "api" / "auth_service.py"
     spec = importlib.util.spec_from_file_location("runtime_health_auth_test", source)
     value = importlib.util.module_from_spec(spec)
     with patch.dict(os.environ, {"QUANT_AUTH_DIR": str(tmp_path)}):

@@ -58,7 +58,7 @@ def main(directory):
             raise RuntimeError("The browser fixture must not connect to upstream services")
 
     sys.addaudithook(guard_socket)
-    import auth_service
+    import core.api.auth_service as auth_service
 
     schema = "quant_browser_test_" + uuid.uuid4().hex
     with psycopg.connect(dsn, autocommit=True) as admin:

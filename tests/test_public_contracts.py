@@ -25,7 +25,7 @@ class AutoLoginContractTests(unittest.TestCase):
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="quant_auth_test_")
         cls.addClassCleanup(cls.temp_dir.cleanup)
         spec = importlib.util.spec_from_file_location(
-            "quant_auth_contract_test", ROOT / "auth_service.py"
+            "quant_auth_contract_test", ROOT / "core" / "api" / "auth_service.py"
         )
         assert spec is not None and spec.loader is not None
         cls.auth = importlib.util.module_from_spec(spec)
@@ -192,7 +192,7 @@ class OrderflowSurgePublicContractTests(unittest.TestCase):
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="quant_orderflow_contract_")
         cls.addClassCleanup(cls.temp_dir.cleanup)
         spec = importlib.util.spec_from_file_location(
-            "quant_auth_orderflow_contract_test", ROOT / "auth_service.py"
+            "quant_auth_orderflow_contract_test", ROOT / "core" / "api" / "auth_service.py"
         )
         assert spec is not None and spec.loader is not None
         cls.auth = importlib.util.module_from_spec(spec)
@@ -304,7 +304,7 @@ class ForwardPaperPublicContractTests(unittest.TestCase):
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="quant_forward_contract_")
         cls.addClassCleanup(cls.temp_dir.cleanup)
         spec = importlib.util.spec_from_file_location(
-            "quant_auth_forward_contract_test", ROOT / "auth_service.py"
+            "quant_auth_forward_contract_test", ROOT / "core" / "api" / "auth_service.py"
         )
         assert spec is not None and spec.loader is not None
         cls.auth = importlib.util.module_from_spec(spec)

@@ -755,7 +755,7 @@ def main() -> None:
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
     # These imports intentionally happen here, never during unit-test imports.
-    import auth_service
+    from core.api import auth_service
     from core.market.storage.candle_archive import CandleArchiveWriter
     archive = CandleArchiveWriter(auth_service.get_store)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

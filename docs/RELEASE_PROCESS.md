@@ -5,10 +5,11 @@
 
 ## 发布顺序
 
-1. 按小节完成测试、中文台账与独立中文提交，推送 main。
-2. 项目版本以 `pyproject.toml` 为唯一权威，同步 `uv.lock`；变更记录写入
-   `docs/CHANGELOG.md`。版本必须为 X.Y.Z。
-3. 等待待交付精确 SHA 的 push CI 成功。main 成功会自动产生源码/前端归档。
+1. 按变更范围完成测试、中文台账与独立中文提交。发布版本以 `pyproject.toml` 为准，
+   同步 `uv.lock`，并更新 `docs/CHANGELOG.md`。版本必须为 X.Y.Z。
+2. 通过[项目 PR 流程](PROJECT_STANDARDS.md#5-pull-request-流程)将候选变更合入远端 main。
+3. 合并后重新核对远端 main 上本次发版的提交 SHA，等待该 SHA 的 push CI 成功。
+   PR 检查只用于合并前验收。main 的 push CI 成功后自动产生源码和前端归档。
 4. 在已通过的同一提交创建唯一的附注标签 `vX.Y.Z` 并推送。标签与项目版本
    必须完全相同；不能在同一提交增加多个发布标签。
 5. 显式触发 CD 的 `workflow_dispatch`，输入 `ref=vX.Y.Z`。工作流只接受 main
@@ -17,8 +18,8 @@
    作为 Actions 产物。独立 Release job 重新核验远端标签、包名、校验和和
    build.json 身份，然后创建 GitHub Release。已有 Release 不覆盖。
 
-main 成功事件只自动打包。标签在 main CI 成功之后才创建，因此必须执行第
-5 步的标签发布调度；不能把 main 的成功归档当成已经有 Release。
+按上述流程，自动归档发生在新增版本标签之前。标签推送本身不会触发 CD，
+因此应执行第 5 步的标签发布调度。以实际 GitHub Release 和资产核验发布结果。
 
 源码归档遵循受跟踪的 `.gitattributes`。历史 `.venv.broken-20261024`
 通过 `export-ignore` 排除，保留工作区原文件；发布审计须检查真实归档成员，

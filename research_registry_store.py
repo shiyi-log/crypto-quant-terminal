@@ -137,6 +137,53 @@ def _load_family(conn, account_id, family_id):
     return value
 
 
+def _load_holdout(conn, account_id, family_id):
+    """在调用方已持有账户锁的事务内重放留出历史，不另开连接或提交。"""
+    row = conn.execute(
+        "SELECT * FROM refactor_research_holdout_claims WHERE account_id=%s AND family_id=%s",
+        (account_id, family_id),
+    ).fetchone()
+    value = _verified(row)
+    if value is None:
+        return None
+    events = conn.execute(
+        "SELECT * FROM refactor_research_holdout_events WHERE account_id=%s AND claim_id=%s "
+        "ORDER BY sequence_id",
+        (account_id, value["claim_id"]),
+    ).fetchall()
+    # 按账本序号重放，并核对摘要与事件身份，避免把损坏的记录当成正常终态。
+    status = "consumed"
+    last = value["claimed_ms"]
+    for event in events:
+        payload = _verified(event)
+        if (
+            payload["event_id"] != event["event_id"]
+            or payload["event_type"] != event["event_type"]
+            or payload["observed_ms"] != event["observed_ms"]
+            or payload["observed_ms"] < last
+            or event["claim_id"] != value["claim_id"]
+            or status in HOLDOUT_CLOSED
+        ):
+            raise RuntimeError("holdout event sequence integrity failure")
+        status = payload["event_type"]
+        last = payload["observed_ms"]
+    result = conn.execute(
+        "SELECT * FROM refactor_research_candidate_results WHERE account_id=%s AND claim_id=%s",
+        (account_id, value["claim_id"]),
+    ).fetchone()
+    if result:
+        payload = _verified(result)
+        if payload["claim_id"] != value["claim_id"]:
+            raise RuntimeError("candidate result claim mismatch")
+        status = "completed"
+    return {
+        "claim": value,
+        "state": status,
+        "events": [_verified(event) for event in events],
+        "result": None if result is None else _verified(result),
+    }
+
+
 class ResearchRegistryStore:
     """One account lock serializes registrations, attempts and final consumption."""
 
@@ -154,7 +201,7 @@ class ResearchRegistryStore:
 
     @contextmanager
     def _account_transaction(self):
-        """Serialize account-scoped operations inside the committed store transaction."""
+        """用原有账户锁串行化同账户的读写，锁随存储事务提交或回滚释放。"""
         with self.store._connection() as conn:
             conn.execute(
                 "SELECT pg_advisory_xact_lock(hashtext(%s))",
@@ -465,53 +512,9 @@ class ResearchRegistryStore:
                 )
         return value
 
-    def _claim(self, conn, family_id):
-        row = conn.execute(
-            "SELECT * FROM refactor_research_holdout_claims WHERE account_id=%s AND family_id=%s",
-            (self.account_id, family_id),
-        ).fetchone()
-        value = _verified(row)
-        if value is None:
-            return None
-        events = conn.execute(
-            "SELECT * FROM refactor_research_holdout_events WHERE account_id=%s AND claim_id=%s "
-            "ORDER BY sequence_id",
-            (self.account_id, value["claim_id"]),
-        ).fetchall()
-        status = "consumed"
-        last = value["claimed_ms"]
-        for event in events:
-            payload = _verified(event)
-            if (
-                payload["event_id"] != event["event_id"]
-                or payload["event_type"] != event["event_type"]
-                or payload["observed_ms"] != event["observed_ms"]
-                or payload["observed_ms"] < last
-                or event["claim_id"] != value["claim_id"]
-                or status in HOLDOUT_CLOSED
-            ):
-                raise RuntimeError("holdout event sequence integrity failure")
-            status = payload["event_type"]
-            last = payload["observed_ms"]
-        result = conn.execute(
-            "SELECT * FROM refactor_research_candidate_results WHERE account_id=%s AND claim_id=%s",
-            (self.account_id, value["claim_id"]),
-        ).fetchone()
-        if result:
-            payload = _verified(result)
-            if payload["claim_id"] != value["claim_id"]:
-                raise RuntimeError("candidate result claim mismatch")
-            status = "completed"
-        return {
-            "claim": value,
-            "state": status,
-            "events": [_verified(event) for event in events],
-            "result": None if result is None else _verified(result),
-        }
-
     def get_holdout(self, family_id):
         with self._account_transaction() as conn:
-            return self._claim(conn, _id(family_id))
+            return _load_holdout(conn, self.account_id, _id(family_id))
 
     def claim_holdout(
         self,
@@ -534,7 +537,7 @@ class ResearchRegistryStore:
             raise ValueError("base and stress attempts need distinct identities")
         receipt = None
         with self._account_transaction() as conn:
-            old = self._claim(conn, family_id)
+            old = _load_holdout(conn, self.account_id, family_id)
             family = _load_family(conn, self.account_id, family_id)
             if family is None:
                 raise ValueError("registered family required")
@@ -631,7 +634,7 @@ class ResearchRegistryStore:
                     "execution_ticket": True,
                     "committed": True,
                 }
-        # Ticket is returned only after the connection context committed successfully.
+        # 只有账户事务成功提交后才返回出票结果；回滚时调用方拿不到执行票据。
         return receipt
 
     def record_holdout_outcome(self, claim_id, event_type, *, event_id, observed_ms, error_code):
@@ -657,7 +660,7 @@ class ResearchRegistryStore:
             ).fetchone()
             if query is None:
                 raise ValueError("consumed holdout claim required")
-            current = self._claim(conn, query["family_id"])
+            current = _load_holdout(conn, self.account_id, query["family_id"])
             old = conn.execute(
                 "SELECT * FROM refactor_research_holdout_events WHERE account_id=%s AND event_id=%s",
                 (self.account_id, event_id),
@@ -741,7 +744,7 @@ class ResearchRegistryStore:
                 if recorded != supplied:
                     raise ValueError("immutable candidate result conflict")
                 return previous["public"]
-            state = self._claim(conn, claim["family_id"])
+            state = _load_holdout(conn, self.account_id, claim["family_id"])
             if state["state"] in HOLDOUT_RESULT_BLOCKED:
                 raise ValueError("candidate result cannot follow terminal holdout outcome")
             family = _load_family(conn, self.account_id, claim["family_id"])

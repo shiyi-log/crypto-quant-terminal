@@ -2,7 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import hashlib
 import importlib
+import json
 import os
 from unittest.mock import patch
 import uuid
@@ -333,6 +335,46 @@ def test_failure_unknown_and_restart_never_reset_holdout_consumption(registry):
     assert claim(registry)["state"] == "failed"
     with pytest.raises(ValueError, match="consumed"):
         claim(registry, claim_id="claim-new")
+
+
+def test_holdout_replay_reads_uncommitted_event_without_committing(registry):
+    family_id = family_spec()["family_id"]
+    receipt = claim(registry)
+    committed = registry.get_holdout(family_id)
+    event = {
+        "claim_id": receipt["claim"]["claim_id"],
+        "event_id": "fixture-unknown",
+        "event_type": "unknown",
+        "observed_ms": 365 * DAY + 2,
+        "error_code": "WorkerDisconnected",
+    }
+    canonical = json.dumps(event, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+
+    # 仅在测试事务内写入事件：快照应读到本次写入，回滚后仍只能读到已提交的领取记录。
+    class RollbackFixture(Exception):
+        pass
+
+    with pytest.raises(RollbackFixture), registry._account_transaction() as conn:
+        conn.execute(
+            "INSERT INTO refactor_research_holdout_events(account_id,claim_id,event_id,event_type,"
+            "observed_ms,payload_sha256,payload) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+            (
+                registry.account_id,
+                event["claim_id"],
+                event["event_id"],
+                event["event_type"],
+                event["observed_ms"],
+                hashlib.sha256(canonical.encode()).hexdigest(),
+                registry.store._json(event),
+            ),
+        )
+        replay = api()._load_holdout(conn, registry.account_id, family_id)
+        assert replay == {**committed, "state": "unknown", "events": [event]}
+        assert api()._load_holdout(conn, "unrelated-research-account", family_id) is None
+        raise RollbackFixture
+
+    assert registry.get_holdout(family_id) == committed
+    assert claim(registry) == {**receipt, "execution_ticket": False}
 
 
 def test_claim_rollback_cannot_leave_ticket_or_half_registered_attempts(registry):

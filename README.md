@@ -6,9 +6,11 @@
 
 ## 项目结构
 
+详细目录说明见[仓库目录说明](docs/REPOSITORY_LAYOUT.md)。
+
 | 目录 / 文件 | 用途 |
 | --- | --- |
-| `vben/apps/web-antd/` | Vue 前端与量化页面 |
+| `vben/apps/web-antd/` | 唯一量化前端（Vue 3 + AntD） |
 | `auth_service.py` | 登录、权限校验、Freqtrade API 代理与本地数据接口 |
 | `bot/` | 现有策略、数据采集和研究代码 |
 | `database/` | 统一数据库结构与运行配置 |

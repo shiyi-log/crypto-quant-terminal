@@ -78,3 +78,21 @@ __pycache__/
 /test_quant.db
 /lefthook.yml
 /量化/
+
+# 浏览器工具输出（Playwright CLI 页面快照）
+/.playwright-cli/
+
+# Playwright 测试产物（截图、报告、trace）
+/output/playwright/
+/vben/test-results/
+
+# 损坏的虚拟环境（仅保留归档排除规则，不再跟踪）
+/.venv.broken-*/
+
+# IDE 缓存
+/.idea/
+/.vscode/
+
+# 构建缓存
+/.build/
+/.turbo/

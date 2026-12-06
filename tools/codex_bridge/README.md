@@ -1,4 +1,13 @@
-# DeepSeek 与 Codex 双向直接联动
+# 跨助手通信
+
+2026-12-06 起，项目协作使用 Agent Bus（项目 `quant`，团队 `quant-local`）。
+当前接入、MCP 收件、任务签收与低等待协作流程见
+[本地联合开发说明](LOCAL_COLLABORATION.md)。常规收发复用已连接的 MCP；
+助手完成任务后立即回报结果和验证证据。
+
+以下 DeepSeek 桌面直连文档为旧实现，保留供历史参考，不作为当前默认入口。
+
+## 历史：DeepSeek 与 Codex 双向直接联动
 
 > 2026-12-06：当前本地多助手协作已迁移至 Agent Bus。接入配置、收信方式、
 > 逐助手验收与限制见 [LOCAL_COLLABORATION.md](LOCAL_COLLABORATION.md)。

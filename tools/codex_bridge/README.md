@@ -1,5 +1,9 @@
 # DeepSeek 与 Codex 双向直接联动
 
+> 2026-12-06：当前本地多助手协作已迁移至 Agent Bus。接入配置、收信方式、
+> 逐助手验收与限制见 [LOCAL_COLLABORATION.md](LOCAL_COLLABORATION.md)。
+> 下文是旧桌面直连实现文档，其历史成功记录不代表当前仍然连通。
+
 当前跨助手消息使用 `desktop_link.py`，复用双方已经打开的桌面会话与模型设置。消息直接投递，不进入队列。
 
 - Codex → DeepSeek：Harness `session/prompt`，固定 `mode=steer`。

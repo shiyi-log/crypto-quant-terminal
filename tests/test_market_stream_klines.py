@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from market_stream import MarketCollector, StreamConfig, normalize_message
+from core.market.collection.market_stream import MarketCollector, StreamConfig, normalize_message
 
 
 def kline(interval="5m"):

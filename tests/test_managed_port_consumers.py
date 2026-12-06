@@ -15,7 +15,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
-from market_live import MarketLiveService
+from core.market.market_live import MarketLiveService
 from core.runtime import serve_web
 
 

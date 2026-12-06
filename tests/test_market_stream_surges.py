@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market_stream import FileSpool, MarketCollector, StreamConfig, normalize_message
+from core.market.collection.market_stream import FileSpool, MarketCollector, StreamConfig, normalize_message
 from core.market.orderflow.orderflow_detector import VolumeSurgeDetector
 from tests.test_market_stream import MemoryStore, book, trade
 
@@ -132,7 +132,7 @@ class CollectorSurgeTests(unittest.IsolatedAsyncioTestCase):
 
     async def seed(self, rows, *, now_ms=900_000):
         self.store.history[("futures", PAIR)] = rows
-        with patch("market_stream.time.time", return_value=now_ms / 1000):
+        with patch("core.market.collection.market_stream.time.time", return_value=now_ms / 1000):
             await self.collector.seed_surge_detector()
 
     def pending_events(self, collector=None):
@@ -148,7 +148,7 @@ class CollectorSurgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_closed_candle_and_nested_observation_are_durable_before_return(self):
         await self.seed([archived_candle(0, 10, closed=True),
                          archived_candle(300_000, 10, closed=True)])
-        with patch("market_stream.time.time", return_value=900):
+        with patch("core.market.collection.market_stream.time.time", return_value=900):
             await self.collector.receive(kline())
 
         self.assertEqual(self.store.candles, {})

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market_stream import FileSpool
+from core.market.collection.market_stream import FileSpool
 
 
 def disk_error():
@@ -62,7 +62,7 @@ def faulty_temporary_file(stage):
             return FaultyHandle(handle, stage)
         return handle
 
-    with patch("market_stream.Path.open", open_file):
+    with patch("core.market.collection.market_stream.Path.open", open_file):
         yield
 
 
@@ -77,7 +77,7 @@ def directory_fsync_failure():
             raise disk_error()
         return original_fsync(descriptor)
 
-    with patch("market_stream.os.fsync", fsync):
+    with patch("core.market.collection.market_stream.os.fsync", fsync):
         yield failed_descriptors
 
 
@@ -109,7 +109,7 @@ class FileSpoolStorageFailureTests(unittest.TestCase):
 
     def test_open_failure_creates_no_batch_and_retry_is_recoverable(self):
         spool = FileSpool(self.directory / "spool")
-        with patch("market_stream.Path.open", side_effect=disk_error()):
+        with patch("core.market.collection.market_stream.Path.open", side_effect=disk_error()):
             with self.assertRaises(OSError):
                 spool.persist(self.events)
         self.assertEqual(FileSpool(spool.directory).pending(), [])
@@ -128,7 +128,7 @@ class FileSpoolStorageFailureTests(unittest.TestCase):
             with self.subTest(stage=stage):
                 spool = FileSpool(self.directory / stage)
                 fault = (faulty_temporary_file("write") if stage == "write" else
-                         patch("market_stream.json.dump", interrupted_dump))
+                         patch("core.market.collection.market_stream.json.dump", interrupted_dump))
                 with fault:
                     with self.assertRaises(OSError):
                         spool.persist(self.events)
@@ -154,7 +154,7 @@ class FileSpoolStorageFailureTests(unittest.TestCase):
                     fault = faulty_temporary_file("flush")
                 else:
                     operation = "os.fsync" if stage == "file_fsync" else "os.replace"
-                    fault = patch(f"market_stream.{operation}", side_effect=disk_error())
+                    fault = patch(f"core.market.collection.market_stream.{operation}", side_effect=disk_error())
                 with fault:
                     with self.assertRaises(OSError):
                         spool.persist(self.events)
@@ -167,7 +167,7 @@ class FileSpoolStorageFailureTests(unittest.TestCase):
         for stage in ("directory_open", "directory_fsync"):
             with self.subTest(stage=stage):
                 spool = FileSpool(self.directory / stage)
-                fault = (patch("market_stream.os.open", side_effect=disk_error())
+                fault = (patch("core.market.collection.market_stream.os.open", side_effect=disk_error())
                          if stage == "directory_open" else directory_fsync_failure())
                 with fault as descriptors:
                     with self.assertRaises(OSError):
@@ -183,7 +183,7 @@ class FileSpoolStorageFailureTests(unittest.TestCase):
         spool = FileSpool(self.directory / "spool")
         path = spool.persist(self.events)
         original = path.read_bytes()
-        with patch("market_stream.Path.unlink", side_effect=disk_error()):
+        with patch("core.market.collection.market_stream.Path.unlink", side_effect=disk_error()):
             with self.assertRaises(OSError):
                 spool.acknowledge(path)
         restarted, pending = self.restarted_batch(spool, ".json")
@@ -207,7 +207,7 @@ class FileSpoolStorageFailureTests(unittest.TestCase):
         path = spool.directory / "interrupted.tmp"
         original = b'{"version":1,"events":['
         path.write_bytes(original)
-        with patch("market_stream.os.replace", side_effect=disk_error()):
+        with patch("core.market.collection.market_stream.os.replace", side_effect=disk_error()):
             with self.assertRaises(OSError):
                 spool.quarantine(path)
         restarted, pending = self.restarted_batch(spool, ".tmp")

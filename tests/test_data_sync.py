@@ -18,7 +18,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from data_sync import (
+from core.storage.data_sync import (
     DataSynchronizer, candle_close_timestamp, candle_identity, exclusive_sync, main,
     sqlite_snapshot, temporary_source, timestamp_ms,
 )
@@ -149,13 +149,13 @@ class DataSyncTests(unittest.TestCase):
                 handlers[signal.SIGTERM](signal.SIGTERM, None)
             return {"errors": 0}
 
-        with patch("data_sync.exclusive_sync", return_value=nullcontext()), \
+        with patch("core.storage.data_sync.exclusive_sync", return_value=nullcontext()), \
              patch("core.storage.data_store.DataStore") as store, \
-             patch("data_sync.DataSynchronizer") as synchronizer, \
-             patch("data_sync.signal.signal", side_effect=lambda number, handler:
+             patch("core.storage.data_sync.DataSynchronizer") as synchronizer, \
+             patch("core.storage.data_sync.signal.signal", side_effect=lambda number, handler:
                    handlers.update({number: handler})), \
-             patch("data_sync.time.monotonic", side_effect=[100., 100.99, 101.01, 102.]), \
-             patch("data_sync.time.sleep", side_effect=sleep), \
+             patch("core.storage.data_sync.time.monotonic", side_effect=[100., 100.99, 101.01, 102.]), \
+             patch("core.storage.data_sync.time.sleep", side_effect=sleep), \
              redirect_stdout(StringIO()):
             synchronizer.return_value.run.side_effect = run
             result = main(["--daemon", "--fast", "--interval", "1",
@@ -263,7 +263,7 @@ class DataSyncTests(unittest.TestCase):
         observed = pd.Timestamp("2026-10-12T16:05:19Z").timestamp()
         os.utime(path, (observed, observed))
         store = MemoryStore()
-        with patch("data_sync.time.time", return_value=observed):
+        with patch("core.storage.data_sync.time.time", return_value=observed):
             result = DataSynchronizer(store, self.project).run()
         self.assertEqual(result["errors"], 0)
         rows = list(store.candles.values())
@@ -280,7 +280,7 @@ class DataSyncTests(unittest.TestCase):
         store = MemoryStore()
         sync = DataSynchronizer(store, self.project)
         # Even a forced import after 16:00 must respect the file's 15:30 snapshot.
-        with patch("data_sync.time.time", return_value=captured + 7200):
+        with patch("core.storage.data_sync.time.time", return_value=captured + 7200):
             result = sync.run()
             self.assertEqual(result["rows"], 2)
             self.assertEqual([row["extras"]["closed"] for row in store.candles.values()], [True, False])
@@ -296,7 +296,7 @@ class DataSyncTests(unittest.TestCase):
         observed = pd.Timestamp("2026-10-12T15:30:00Z").timestamp()
         os.utime(path, (observed + 7200, observed + 7200))
         store = MemoryStore()
-        with patch("data_sync.time.time", return_value=observed):
+        with patch("core.storage.data_sync.time.time", return_value=observed):
             self.assertEqual(DataSynchronizer(store, self.project).run()["errors"], 0)
         self.assertIs(next(iter(store.candles.values()))["extras"]["closed"], False)
 
@@ -903,11 +903,11 @@ class DataSyncTests(unittest.TestCase):
         write_json(self.project, "research_summary.json", {"round": 1})
         store = MemoryStore()
         output = StringIO()
-        with patch("data_sync.exclusive_sync", return_value=nullcontext()), \
+        with patch("core.storage.data_sync.exclusive_sync", return_value=nullcontext()), \
              patch("core.storage.data_store.DataStore", return_value=store), \
              patch.object(store, "initialize", create=True) as initialize, \
              patch.object(store, "set_sync_state", side_effect=OSError("disk full")), \
-             patch("data_sync.signal.signal"), \
+             patch("core.storage.data_sync.signal.signal"), \
              redirect_stdout(output):
             result = main(["--once", "--fast", "--root", str(self.project)])
 

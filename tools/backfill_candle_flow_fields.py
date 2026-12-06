@@ -44,7 +44,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from data_sync import derived_flow_imbalance
+from core.storage.data_sync import derived_flow_imbalance
 from tools.backfill_orderflow_fields import Backup, merge_missing
 from tools.check_candle_integrity import (fetch_rest_klines, pair_to_symbol,
                                           timeframe_milliseconds)

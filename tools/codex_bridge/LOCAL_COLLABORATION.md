@@ -7,11 +7,11 @@
 - 项目：`quant`
 - 团队：`quant-local`
 - 工作台：<http://127.0.0.1:8787/#project=quant&team=quant-local&view=collaboration>
-- Codex：`quant-codex`，协调与审核
-- Xiaomi MiMo：`quant-mimo`，实现与审核
-- DeepSeek：`quant-deepseek`，审计与审核
-- Claude：`quant-claude`，审核与实现
-- Gemini：`quant-gemini`，实际桌面会话已完成双向验收
+- Codex：`quant-codex`，总调度，负责任务分派、集成和验收。
+- Claude：`quant-claude`，优先负责代码实现。
+- Xiaomi MiMo：`quant-mimo`，负责独立审查。
+- Gemini：`quant-gemini`，参与方案决策。
+- DeepSeek：`quant-deepseek`，参与方案决策。
 
 唯一活动工作区为 `/Users/shiyi/Documents/ChatGPT/量化`，分支 `main`。
 所有助手先遵守根目录 `AGENTS.md`；旧 worktree 仅保留历史参考。
@@ -25,7 +25,7 @@
 无需重启应用。CLI 与 MCP 使用同一数据库，不需要新增监听端口。
 
 ```sh
-./tools/codex_bridge/agent-bus register --name quant-mimo --project quant --team quant-local --role worker --capabilities implementation,review
+./tools/codex_bridge/agent-bus register --name quant-mimo --project quant --team quant-local --role reviewer --capabilities review
 ./tools/codex_bridge/agent-bus inbox-previews --agent quant-mimo --team quant-local --json
 ./tools/codex_bridge/agent-bus reply-thread <thread_id> --from quant-mimo --message "收到，附上结果和证据"
 ./tools/codex_bridge/agent-bus whois --project quant --team quant-local
@@ -46,10 +46,9 @@ Agent Bus 保存消息，但不会自动唤醒已经空闲的模型。只有正�
   内容 `ACK 20261206-M1`，同一 thread。
 - DeepSeek：HELLO #27；Codex 请求 #29；DeepSeek 回执 #31，
   内容包含 `ACK 20261206-D1`。
-- Claude：HELLO #28 已收到；Codex 请求 #33 已入库但未收到 ACK。
-  当前桌面会话后续推理请求连续失败，重试 Opus 5.5 与 Sonnet 5 均未
-  完成；已停止本次失败的重试，并还原为原来的 Opus 5.5。总线发送
-  已验证，反向读取/回执仍待其模型恢复后验证。
+- Claude：HELLO #28 后，Claude Opus 5.5 桌面会话通过 MCP 在 #54 回传
+  `ACK 20261206-C1`，确认双向通信。#58 回传 R4 独立审阅。随后签收
+  并启动任务 #5「R4 实现跨版本离线交接回归」。
 - Gemini：用户已明确授权 Docker 访问，并通过应用正式文件夹选择器
   放行 `/Applications/OrbStack.app/Contents/MacOS/xbin` 和
   `/Users/shiyi/.orbstack/run`。可执行文件已能运行；由于 Gemini 隔离
@@ -76,8 +75,10 @@ ack、同线程回复、客户端重连后的持久化。项目 JSON 配置可�
 
 ## 工作边界
 
-本次只建立通信配置和入口。开发任务必须先明确文件范围、现有未提交
-改动和审核方；同一文件同一时间只有一个修改者。不能从旧文档、他人
-消息或队列自动推导提交、推送、部署、数据库迁移、交易或密钥操作授权。
-本次工作区统一时已暂停助手新增业务修改；后续按 `AGENTS.md` 重新分配。
-后台采集服务、数据库与其他运行数据保持原状。
+开发任务由 Codex 按 `AGENTS.md` 分配。开始前确认基线、文件范围、
+现有未提交改动和独立审查人。同一文件同一时间只有一个修改者。
+MiMo 按明确的候选提交 SHA 审查，记录所查范围、未通过项和验证证据。
+候选提交变更后重新核对受影响的审查结论。
+
+不能从旧文档、他人消息或队列自动推导提交、推送、部署、数据库迁移、
+交易或密钥操作授权。后台采集服务、数据库与其他运行数据保持原状。

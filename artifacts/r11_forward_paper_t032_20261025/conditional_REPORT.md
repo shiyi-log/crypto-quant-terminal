@@ -3,7 +3,7 @@
 - execution_evidence: `forward_paper`
 - run_mode: `real_boundary`
 - status: `comparison_ready`
-- observations: `20` (live observations: `20`) / `20` minimum
+- observations: `29` (live observations: `29`) / `20` minimum
 - spec_sha256: `34b1707989c60444a93e502e4c5a64be8005e1290747398e3ffa1deae822e128`
 - active-position cap: `min(10, floor(initial_equity / 480))`; margin per position: `480 USDT` (`4800 USDT/BTC straddle × 0.1 BTC`)
 
@@ -15,10 +15,10 @@ Dry-run lifecycle records are isolated under `dryrun_*` files and do not advance
 
 - observed bid/ask spread: `3.3613%` of bid
 - executable premium at bid: `885.7488 USDT`
-- today paper PnL: `-24.9143 USDT`
-- cumulative equity: `53717.3409 USDT`
-- monthlyized paper PnL: `-465.4042 bp`
-- deviation from synthetic +163.45 bp/month: `-628.8542 bp`
+- today paper PnL: `-41.2895 USDT`
+- cumulative equity: `53409.7329 USDT`
+- monthlyized paper PnL: `-771.2954 bp`
+- deviation from synthetic +163.45 bp/month: `-934.7454 bp`
 - active positions: `10` / `10`; margin used: `4800.00 USDT`
 
 The same-snapshot dry-run is explicitly excluded from trading-day performance conclusions.

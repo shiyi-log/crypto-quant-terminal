@@ -4,6 +4,10 @@
   "conditional_rule": "entry_dvol_1h >= median(previous_252_valid_entry_observations)",
   "execution_evidence": "forward_paper",
   "files": {
+    "artifacts/r11_forward_paper_t032_20261025/ADJUDICATION_20261128.md": {
+      "bytes": 1353,
+      "sha256": "c3bceb2a03f75642299078e118561b2476900977bdb7c221e868bc492e513133"
+    },
     "artifacts/r11_forward_paper_t032_20261025/ANOMALY_20261112_MARK_ROLLOVER.md": {
       "bytes": 1217,
       "sha256": "bfb6152f298b0f184e9e0eccefbdfd6988665cad8648c211355a605864a1f590"
@@ -13,8 +17,8 @@
       "sha256": "09ca0d416aecce7437fc4f9c6561c2b656496f0aec5324a62012d4c41084662d"
     },
     "artifacts/r11_forward_paper_t032_20261025/FORWARD_STATUS.md": {
-      "bytes": 1379,
-      "sha256": "d05e28f2bc097fc7c870f5f4c74a589f3d559e447deebcb2733efca27409d447"
+      "bytes": 1376,
+      "sha256": "c8d6fef0d40d305ad72f1962a4ec0965fc9ddb23d1e111765d2381a8af530178"
     },
     "artifacts/r11_forward_paper_t032_20261025/REPORT 2.json": {
       "bytes": 13721,
@@ -25,12 +29,12 @@
       "sha256": "689f1654905e5b97a7e8b94dda178051050e3c42770aab711ad1bff09b1b8aee"
     },
     "artifacts/r11_forward_paper_t032_20261025/REPORT.json": {
-      "bytes": 21659,
-      "sha256": "673664a8d1e222cee02149a74b4cfe3e87ca98ae31ba03a95d335f5742fad697"
+      "bytes": 21649,
+      "sha256": "4ed11d057dde70a93dc658cedb7e7a8fcef439ebc73224e70a36a2071fd6e608"
     },
     "artifacts/r11_forward_paper_t032_20261025/REPORT.md": {
-      "bytes": 2003,
-      "sha256": "51da194abc0317e7b50bf9fa6bc08bfaa86f8d107ba9f62c70c77098b82a0ecc"
+      "bytes": 2001,
+      "sha256": "e0501b822476ec0cbe6234f51f40082e25768a296193d8b67ea3cc18933c0f01"
     },
     "artifacts/r11_forward_paper_t032_20261025/com.quant.r11forward.t032 2.plist": {
       "bytes": 954,
@@ -49,16 +53,16 @@
       "sha256": "ca23c4f15a175bb19d86d24c6e34f9fccee3b6b8535c8fc1f4a41babeffaad7c"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_REPORT.json": {
-      "bytes": 8922,
-      "sha256": "43666572597e7c9f791969fabbab425383e056b1dde2548f2fcb8ce02135ed13"
+      "bytes": 8923,
+      "sha256": "d77b489000bfb1e9c38cf9be31be700aaf2eee8c741c6898985e8dbd4d6d8e07"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_REPORT.md": {
       "bytes": 1719,
-      "sha256": "92111b3aca22f2bcbd7fd23cfe065fab79da26aab5cc7cfa6e153e503dc2e85a"
+      "sha256": "0e2a9b093462fb0df21dd954478720b4786cc5fb04cdcb165bbc9472ea404eb2"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_api_requests.jsonl": {
-      "bytes": 36402,
-      "sha256": "ab714326a5fd79601707dde3a6782e471e38ecb48a4a7e60c9c9acd733cf96ee"
+      "bytes": 49506,
+      "sha256": "8a67f7ebb361037725ad993bbc2bfaa379fb48099d7ebe87ccc9f6ef7f02dbbf"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_dryrun_REPORT 2.json": {
       "bytes": 5689,
@@ -121,12 +125,12 @@
       "sha256": "92f99b1f071a9da7a938b01fd5b5cb9539a7585a99485c96542b5a1b324524ba"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_dvol_history.jsonl": {
-      "bytes": 14362,
-      "sha256": "d599d24fd17f894a6a58cef98d4cd983ae348449ad41ca92fbdabb8cba549b0c"
+      "bytes": 14741,
+      "sha256": "a262c399922ba370c36d2b6a19563ba8e8c96c049b2ea9221051f6e755245889"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_equity_daily.jsonl": {
-      "bytes": 11541,
-      "sha256": "679a2941394740d3d3f00ab56e6880b3d58191fb4b23afb3a0167914b7f4f54f"
+      "bytes": 17094,
+      "sha256": "a7ae64a20e869d21498c103cbf7114ae6a486e0709653649aa37c845fd709a1e"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_equity_daily.jsonl.bak_20261109_capture_row": {
       "bytes": 6596,
@@ -145,16 +149,16 @@
       "sha256": "eeef4fc489e7b6614381b5303363adc7243214b5305cd33a35775049cffd7742"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_equity_state.json": {
-      "bytes": 3269,
-      "sha256": "b2b35d60730c25a4287892d9f054d400f54d6b87047a9a149110a56c5047e25c"
+      "bytes": 3461,
+      "sha256": "0398f997dcc27c34236f4e14d5422f6b6f62821b4e2def08ac96bfdddffcfc25"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_ledger_events.jsonl": {
-      "bytes": 210984,
-      "sha256": "e447ec308d09ff82bcb5ce5ed87b26c3d0ccf1d84d1f99d0248b1990000b379c"
+      "bytes": 326637,
+      "sha256": "151c40a088ae9a4152ce7078e882645a60632b3f1e4aa63d3ad1881190459062"
     },
     "artifacts/r11_forward_paper_t032_20261025/conditional_snapshots.jsonl": {
-      "bytes": 109968,
-      "sha256": "313a23d7bc57d7a1efb9976a9dc5ef4faad92dfdb1ce54cbf62019eeef1334fc"
+      "bytes": 149596,
+      "sha256": "e55165a6fd83e1b39925450b1b2545147e82bcd6b4d1d5d0f0396655d4d2a78a"
     },
     "artifacts/r11_forward_paper_t032_20261025/dryrun_FORWARD_STATUS.md": {
       "bytes": 1111,
@@ -181,8 +185,8 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     "artifacts/r11_forward_paper_t032_20261025/logs/watchdog.log": {
-      "bytes": 6323,
-      "sha256": "54a3af81509c0da042d3d10bb72c53dbe5ba69cce183deaef5397fa8afd25b7b"
+      "bytes": 7466,
+      "sha256": "4abe697b32690fb4658b0edd063aec051f022a122f271e35491eaeb22db26c54"
     },
     "artifacts/r11_forward_paper_t032_20261025/manifest 2.json": {
       "bytes": 6125,
@@ -261,16 +265,16 @@
       "sha256": "32dd27c57acbbc1a960179215fe41ea8b37300c0f029abacb3f23d954ae8ed81"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_REPORT.json": {
-      "bytes": 5645,
-      "sha256": "57ad5c35df9c635a4a5cf1e0d4d4bec23f47ef98072a54b5ca625db66aef46a9"
+      "bytes": 5641,
+      "sha256": "1e7bbaba869dfa3008ab1789d43b4566e0777fb45a33c97cfdac7f003bb03029"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_REPORT.md": {
-      "bytes": 1719,
-      "sha256": "64f6c71168c7899fbd1f91bcd7ee1ef3c83e37e8d207ca657072dae9f241d33d"
+      "bytes": 1718,
+      "sha256": "8bfc347235a1ed3a733b1835eedfeed6f23a541d5dc158e75b9d31dca68c14f7"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_api_requests.jsonl": {
-      "bytes": 36400,
-      "sha256": "ecc561399c1bc32ca99aaa4e9d6b7ad011e13c2a017cb10694eef10b4a6d53db"
+      "bytes": 49504,
+      "sha256": "3eec20b73d06699a3178944a70dac6269434c3517a4785ed88687cd4a4bba5b8"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_dryrun_REPORT 2.json": {
       "bytes": 5159,
@@ -329,8 +333,8 @@
       "sha256": "920f5c424ff274747e4f8a2a8e256230b3c50e154ed0c1f646794176f6a08174"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_equity_daily.jsonl": {
-      "bytes": 13587,
-      "sha256": "4c3f3ae2398da4c18e30f8411c73db8093efdbcebc5190a63af480ca5b1353d3"
+      "bytes": 19136,
+      "sha256": "d896182ca82c505e3d9d5a15b328f9455bea4ac165d72b04460e5ee58a24146a"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_equity_daily.jsonl.bak_20261111_capture_row": {
       "bytes": 8622,
@@ -341,20 +345,20 @@
       "sha256": "49ce651b9589ce72cff2e5082cd0b0311df2d59c9795317eb7605a7075abeb26"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_equity_state.json": {
-      "bytes": 3220,
-      "sha256": "853a267506437702d257aeb282b688deb29c69b5dd4bd2ee3117a01452e1ef59"
+      "bytes": 3130,
+      "sha256": "5e559f3bdb2f22aa06216c38d2cbb8a6b029eaa61c67af9c0f5a347b2056c38b"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_ledger_events.jsonl": {
-      "bytes": 269865,
-      "sha256": "16d25a6b29e3f65a492ae72f67061b93529f03fe0041a9e8bc9fe6ccd902bea7"
+      "bytes": 357478,
+      "sha256": "56a38bdb273e6dab8350b0f45fe759f86c10d3caa141dfd588f7534dfdd080c4"
     },
     "artifacts/r11_forward_paper_t032_20261025/unconditional_snapshots.jsonl": {
-      "bytes": 71005,
-      "sha256": "0e215c7cacabe430bf0171363d360502e4cff7e03a5675045a14577b1f1753fc"
+      "bytes": 96574,
+      "sha256": "dcca425c1f3d1e96a8c83e3f50dd8025e78eff28831121e838f39d82b37e8b49"
     }
   },
-  "generated_at_utc": "2026-11-27T00:00:06.859083+00:00",
-  "git_commit": "37071dd73cce44ca938bf5b51f10191d697d665f",
+  "generated_at_utc": "2026-12-06T00:00:06.253529+00:00",
+  "git_commit": "89565db4763ae0fc016bbcb19a44f180729d7563",
   "git_dirty": true,
   "run_id": "r11-forward-paper-t032-20261025-v1",
   "spec_sha256": "207f140d6d43ab5f67d989aac9826b2793ed015b434e2a6077b75bc62891f094",

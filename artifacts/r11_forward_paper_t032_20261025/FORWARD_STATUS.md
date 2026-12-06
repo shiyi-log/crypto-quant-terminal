@@ -6,24 +6,24 @@
 
 ## Conditional
 
-- observations: `20 / 20`
+- observations: `29 / 20`
 - decision: `enter`
-- entry IV: `52.42`
+- entry IV: `102.37`
 - trailing median: `38.894999999999996`
-- equity: `53717.34089337914`; cumulative PnL: `3717.3408933791434` USDT
+- equity: `53409.73285866097`; cumulative PnL: `3409.732858660973` USDT
 - active positions: `10`; cap: `10`; margin: `4800.0` / `480.0` USDT per position; spread: `3.3613431621572305`%
-- annualized: `115.95%`; Sharpe: `3.988`; maxDD: `-0.32%`; CVaR99: `-0.08%`
+- annualized: `75.06%`; Sharpe: `3.053`; maxDD: `-0.90%`; CVaR99: `-0.09%`
 - gate: `comparison_ready`
 
 ## Unconditional
 
-- observations: `23 / 20`
+- observations: `32 / 20`
 - decision: `unconditional`
 - entry IV: `unknown`
 - trailing median: `unknown`
-- equity: `54617.78839893999`; cumulative PnL: `4617.7883989399925` USDT
-- active positions: `10`; cap: `10`; margin: `4800.0` / `480.0` USDT per position; spread: `3.3613431621572305`%
-- annualized: `158.14%`; Sharpe: `3.718`; maxDD: `-0.36%`; CVaR99: `-0.05%`
+- equity: `54344.50885285514`; cumulative PnL: `4344.508852855142` USDT
+- active positions: `9`; cap: `10`; margin: `4320.0` / `480.0` USDT per position; spread: `3.3613431621572305`%
+- annualized: `102.84%`; Sharpe: `2.979`; maxDD: `-0.86%`; CVaR99: `-0.10%`
 - gate: `comparison_ready`
 
 ## Missed Dates

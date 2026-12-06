@@ -29,11 +29,11 @@ async function readQuantProjectVersion() {
   return version;
 }
 
-export default defineConfig(async ({ command }) => {
+export default defineConfig(async (config) => {
   const quantVersion = await readQuantProjectVersion();
   // 手动启动 Vite 时，从 manage.py status auth 确认端口后显式传入。
   const authPort =
-    command === 'serve' ? process.env.QUANT_DEV_AUTH_PORT : undefined;
+    config?.command === 'serve' ? process.env.QUANT_DEV_AUTH_PORT : undefined;
   if (
     authPort !== undefined &&
     (!/^\d{4}$/.test(authPort) || +authPort < 8888 || +authPort > 9000)

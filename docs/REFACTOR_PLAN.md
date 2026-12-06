@@ -2,7 +2,7 @@
 
 本计划把现有调用链逐步收敛到有明确业务归属的模块。每个 PR 独立验证、可独立回退。交易政策、验收轮次和实盘阶段继续以[产品与实盘计划](REFACTOR_PLAN_LIVE_TRADING_20261116.md)和当轮冻结证据为准。这里的目标模块是迁移方向，当前入口和完成状态以仓库实现为准。
 
-开发与审查按[项目规范](PROJECT_STANDARDS.md)和[开发接口规范](DEVELOPMENT_INTERFACES.md)执行。以下阶段编号只表示工程顺序，适合按依赖并行的切片仍通过文件范围约定避免并发写同一文件。
+开发与审查按[项目规范](PROJECT_STANDARDS.md)、[业务分区](ARCHITECTURE.md)、[开发接口规范](DEVELOPMENT_INTERFACES.md)和[代码规范](CODE_STANDARDS.md)执行。以下阶段编号表示工程顺序，适合按依赖并行的切片仍通过文件范围约定避免并发写同一文件。
 
 ## 基线与优先级
 
@@ -40,16 +40,16 @@
 
 ### R3｜收敛研究的版本、查询和一次性消费
 
-- **首个 PR** 从 `ResearchRegistryStore.get_family` 和 `get_holdout` 提取最小研究查询实现，由现有存储类委托，测试仍通过原公开方法验证。当前以现有测试和已知调用点为准，接入真实 worker 时再迁它的调用。数据库映射保持原表和历史身份。后续 PR 梳理 `register_artifact`、`claim_holdout` 与 `record_holdout_outcome` 的事务接口，先验证原持久领取合同，再移除对完整 `DemoStore` 公共面的依赖。保留冻结时间窗、hash 计算和账户范围。
+- **首个 PR** 从 `ResearchRegistryStore.get_family` 提取查询实现，由原公开方法委托，保留原表、账户范围及历史身份。`get_holdout` 读取领取与结果事件时持有事务锁，和 `claim_holdout` 一起留待事务切片。后续 PR 梳理 `register_artifact`、`get_holdout`、`claim_holdout` 与 `record_holdout_outcome` 的事务接口，先验证原领取合同时使用的连接与锁，再移除对完整 `DemoStore` 公共面的依赖。保留冻结时间窗、hash 计算和账户范围。
 - **前置与验收** `R2` 已确定连接和事务边界。运行 `tests/test_research_registry_store.py`、`tests/test_research_two_stage_protocol.py`、`tests/test_research_two_stage_migration.py`、`tests/test_frozen_identity_gate.py`。以旧快照对照规范化结果、数据和策略身份、事件 ID、产物哈希。验证同身份重试、不同事实冲突、并发领取、提交失败和失败保留消费。`claim_holdout_v2` 在真实计算器和受信来源接通前继续返回拒绝结果。
-- **回退与退役** 按包回退调用和查询实现，保留已写交易、研究证据与已消费票据。旧读取封装在调用方迁完后删除。把未接通的 v2 研究能力转为可执行功能需另立任务，提交前完成两阶段证据一致性验证。
+- **回退与退役** 事务或存储切片在隔离库记录领取、尝试及结果事件的身份、状态、顺序和摘要。用拟回退版本复读同一证据，验证终态保留、已消费票据无法再次领取。旧读取封装在调用方迁完后删除。把 v2 研究能力接入可执行流程需另立任务并验证两阶段证据一致性。
 
 ### R4｜分开纯计算、交易事实和 Demo writer 生命周期
 
 - **首个 PR** 独立解决已知强平断言的合同歧义。后续切片选择一条只计算不发单的调用链，例如 `LiquidationModel` 与 `tier_math` 的档位边界。用独立预期覆盖长短方向、档位端点、mark/trade、价格 tick 和精确金额。计算保持当前模块，只有调用方和目标模块已有清晰归属才移动代码。
 - **下一 PR** 以 `demo_writer_composition.py` 为显式组装入口，把 `DemoCommandStore` 的接受、领取、状态查询与 `DemoRunnerController` 的账户动作区分开。先让 `get/events` 等读取合同适配现有账本，再整理领取、回执、保护和交接的状态机。依赖包含只读账户来源、命令账本和 venue adapter。一个账户只保留一个能发命令的 writer，接线前证明旧进程的锁和归属。
-- **前置与验收** 计算链可在 `R0` 后并行，账户持久化依赖 `R2`。运行 `tests/unit/execution/`、`tests/test_demo_command_store.py`、`tests/test_demo_writer.py`、`tests/test_demo_controller_handoff.py`、`tests/test_demo_native_protection.py` 与 `tests/test_demo_round_trip_costs.py`。以离线 adapter 和隔离库验收重复、未知提交、部分成交保护覆盖、确认新保护后撤旧、重启恢复、回执失败和风控暂停。构造预检与启用分别验证，读到未知状态禁止重发或新增风险。
-- **回退与退役** 通过单一组装入口恢复原读取与协调实现。切回写入前完成独占检查、未决命令和普通/条件订单对账。保持风险锁、近期成交和有效原生保护。旧提交路径在所有已支持账户的权限、兼容入口、恢复和审计证据齐备后逐项移除。
+- **前置与验收** 计算链可在 `R0` 后并行，账户持久化依赖 `R2`。运行 `tests/unit/execution/`、`tests/test_demo_command_store.py`、`tests/test_demo_writer.py`、`tests/test_demo_controller_handoff.py`、`tests/test_demo_native_protection.py` 与 `tests/test_demo_round_trip_costs.py`。用离线 adapter 和隔离库验收重复、未知提交、部分成交保护覆盖、确认新保护后撤旧、重启恢复、回执失败和风控暂停。组装验证无副作用，启动预检核对身份与旧进程状态，激活与每轮执行核验排他锁和写入权。读到未知状态时先查原请求和订单。
+- **回退与退役** 通过单一组装入口恢复原读取与协调实现。切换 Demo writer 时暂停新增风险，盘点未领取、已领取和结果未知的命令，核对实际仓位、普通单和条件单。确认旧进程不再接收新执行、释放写入锁，再由接管方取得账户写入权。用命令 ID、状态和事件摘要验证回退版本可继续读取未决事实，保持风险锁、近期成交和有效原生保护。旧提交路径在相应账户的接管、恢复和审计验收后逐项移除。
 
 ### R5｜前端按业务归属接线
 

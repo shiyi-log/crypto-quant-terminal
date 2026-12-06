@@ -9,7 +9,7 @@ import time
 
 from core.demo.evidence.demo_account_collector import (ARCHIVE_REASONS, CollectionError, DemoAccountCollector,
                                     _digest, _receipt, _stamp)
-from demo_evidence_store import DemoEvidenceStore, HASHES, _id, _request
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES, _id, _request
 
 # 保留迁移前的日志名称，既有过滤规则仍可匹配。
 LOGGER = logging.getLogger('demo_collection_run')

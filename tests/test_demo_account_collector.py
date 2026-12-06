@@ -7,8 +7,8 @@ import json
 import pytest
 
 from core.demo.evidence.demo_account_collector import DailyBoundarySlot, DemoAccountCollector
-from demo_evidence_store import DemoEvidenceStore
-from binance_demo_adapter import normalize_conditional_order, normalize_order
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
+from core.demo.exchange.binance.binance_demo_adapter import normalize_conditional_order, normalize_order
 from tests.test_binance_demo_adapter import BTC, order
 from tests.test_binance_demo_native_orders import algo
 

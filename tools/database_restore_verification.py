@@ -424,7 +424,7 @@ def validate_database_invariants(conn, *, schema='quant', allow_legacy_baseline=
             if demo_tables and not demo_present:
                 raise VerificationError('Demo migration history missing')
             if demo_present:
-                from demo_schema import migration_bundle, validate_migration_records
+                from core.demo.storage.demo_schema import migration_bundle, validate_migration_records
                 records = _rows(conn, sql.SQL('SELECT migration_id,checksum FROM {}.demo_schema_migrations ORDER BY migration_id')
                                 .format(sql.Identifier(schema)))
                 existing = {row['migration_id']: row['checksum'] for row in records}

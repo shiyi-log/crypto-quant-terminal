@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from demo_evidence_store import DemoEvidenceStore, HASHES
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES
 from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 from tests.test_demo_round_trip_costs import evidence
 from tests.test_demo_safety_runtime import context

@@ -19,9 +19,9 @@ from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
-from binance_demo_credentials import DemoCredentialError, DemoCredentialStore
+from core.demo.exchange.binance.binance_demo_credentials import DemoCredentialError, DemoCredentialStore
 from demo_runner_controller import DemoHandoffError
-from demo_store import COMPARISON_VIEWS
+from core.demo.storage.demo_store import COMPARISON_VIEWS
 
 PREFIX = "/api/locals/binance-demo"
 MAX_BODY_BYTES = 4096
@@ -231,7 +231,7 @@ class DemoApi:
         self._demo_store = demo_store
         self._ledger_provider = ledger_provider
         if session_factory is None:
-            from demo_store import DemoStore
+            from core.demo.storage.demo_store import DemoStore
             def session_factory(key):
                 return DemoStore(data_store, virtual_account_key=key)
         self.session_factory = session_factory
@@ -382,11 +382,11 @@ class DemoApi:
         if suffix == "/accounts":
             items = self.account_provider()
         elif suffix == "/orders":
-            from demo_store import binance_order
+            from core.demo.storage.demo_store import binance_order
             items = [binance_order(row) for row in
                      ledger.list_orders(limit=limit)]
         elif suffix == "/fills":
-            from demo_store import binance_fill
+            from core.demo.storage.demo_store import binance_fill
             items = [binance_fill(row) for row in
                      ledger.list_fills(limit=limit)]
         elif suffix == "/comparisons":
@@ -525,7 +525,7 @@ class DemoApi:
         raise DemoApiError("demo_route_not_found", 404)
 
     def check(self):
-        from binance_demo_adapter import ALLOWED_PAIRS, BinanceDemoAdapter, PAIR_SYMBOLS
+        from core.demo.exchange.binance.binance_demo_adapter import ALLOWED_PAIRS, BinanceDemoAdapter, PAIR_SYMBOLS
 
         if not self._check_lock.acquire(blocking=False):
             raise DemoApiError("demo_check_in_progress", 409)
@@ -628,7 +628,7 @@ def _read_acceptance_approval(data_store, account_scope):
 
 
 def create_demo_api(data_store, *, auth_dir, gate_registry=None):
-    from demo_store import DemoStore
+    from core.demo.storage.demo_store import DemoStore
     from demo_runner_controller import DemoRunnerController
     from demo_signal_sources import DemoSignalSources
     from core.runtime.gate_registry import GateRegistry

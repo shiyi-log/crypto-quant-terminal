@@ -9,7 +9,7 @@ import re
 
 from core.demo.evidence.demo_account_collector import _digest, _receipt
 from core.demo.evidence.demo_collection_run import DemoCollectionRun, FrozenCollectionBinding, SCHEMA as COLLECTION_SCHEMA
-from demo_evidence_store import DemoEvidenceStore
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
 
 # 保留迁移前的日志名称，既有过滤规则仍可匹配。
 LOGGER = logging.getLogger('demo_equity_observation')

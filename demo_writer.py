@@ -8,8 +8,8 @@ import os
 import threading
 import time
 
-from demo_command_store import DemoCommandStore, FrozenCommandBinding, _hash, _id, _stamp, SHA
-from demo_evidence_store import DemoEvidenceStore
+from core.demo.storage.demo_command_store import DemoCommandStore, FrozenCommandBinding, _hash, _id, _stamp, SHA
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
 from demo_runner_controller import DemoRunnerController
 
 LOGGER = logging.getLogger(__name__)

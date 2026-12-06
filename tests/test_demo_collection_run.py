@@ -7,7 +7,7 @@ import importlib.util
 import pytest
 
 from core.demo.evidence.demo_account_collector import CollectionError, DemoAccountCollector
-from demo_evidence_store import DemoEvidenceStore, HASHES
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES
 from tests.test_demo_account_collector import Adapter, SCOPE as LEGACY_SCOPE, envelope, row
 from tests.test_demo_archive_providers import MemorySQL
 

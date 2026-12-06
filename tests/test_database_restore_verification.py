@@ -286,7 +286,7 @@ def test_legacy_restore_distinguishes_known_pending_demo_migrations_from_current
     tool = capability()
     conn.execute('DROP TABLE demo_orders,demo_fills')
     import core.storage.database_migrations as database_migrations
-    from demo_schema import migration_bundle
+    from core.demo.storage.demo_schema import migration_bundle
     database_migrations.migrate_schema(conn, schema=schema)
     conn.execute(Path('database/demo_schema.sql').read_text(), prepare=False)
     conn.execute('CREATE TABLE demo_schema_migrations(migration_id text PRIMARY KEY,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP)')
@@ -378,7 +378,7 @@ def install_real_demo_prefix(conn, schema, count=None):
     from pathlib import Path
     from psycopg import sql
     import core.storage.database_migrations as database_migrations
-    from demo_schema import migration_bundle
+    from core.demo.storage.demo_schema import migration_bundle
     conn.execute('DROP TABLE demo_orders,demo_fills')
     database_migrations.migrate_schema(conn, schema=schema)
     conn.execute(sql.SQL('SET search_path TO {},pg_catalog').format(sql.Identifier(schema)))
@@ -397,7 +397,7 @@ def test_history_without_physical_demo_objects_never_claims_migrations_current(d
     tool = capability()
     conn.execute('DROP TABLE demo_orders,demo_fills')
     import core.storage.database_migrations as database_migrations
-    from demo_schema import migration_bundle
+    from core.demo.storage.demo_schema import migration_bundle
     database_migrations.migrate_schema(conn, schema=schema)
     conn.execute('''CREATE TABLE demo_schema_migrations(migration_id text PRIMARY KEY,
         checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP)''')

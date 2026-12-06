@@ -6,10 +6,10 @@ import logging
 from pathlib import Path
 
 from core.storage.data_store import DataStore
-from demo_command_store import DemoCommandStore
-from demo_evidence_store import DemoEvidenceStore
+from core.demo.storage.demo_command_store import DemoCommandStore
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
 from demo_runner_controller import DemoRunnerController
-from demo_store import DemoStore
+from core.demo.storage.demo_store import DemoStore
 from demo_writer import DemoWriterDriver, FrozenWriterTarget
 
 LOGGER = logging.getLogger(__name__)

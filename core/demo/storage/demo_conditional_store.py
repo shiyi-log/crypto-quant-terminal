@@ -6,9 +6,9 @@ import logging
 import re
 
 from core.storage.data_store import _timestamp
-from demo_store import DemoStore, _digest, _payload, _text
+from core.demo.storage.demo_store import DemoStore, _digest, _payload, _text
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger('demo_conditional_store')
 CLIENT_ID = re.compile(r"qd-[a-f0-9]{32}\Z")
 PAIRS = {'BTC/USDT:USDT', 'ETH/USDT:USDT', 'TRX/USDT:USDT'}
 ALGO_STATUSES = {'NEW', 'TRIGGERING', 'TRIGGERED', 'FINISHED', 'REJECTED', 'EXPIRED', 'CANCELED'}

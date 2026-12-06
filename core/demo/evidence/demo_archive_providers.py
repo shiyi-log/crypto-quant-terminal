@@ -4,7 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 import re
 
-from demo_evidence_store import DemoEvidenceStore, HASHES
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES
 from core.demo.policy.demo_round_trip_costs import reconcile_round_trip_costs
 
 SHA = re.compile(r'[a-f0-9]{64}\Z')
@@ -277,7 +277,7 @@ def archive_runtime_factory(bridge):
                     or acceptance_round['execution_hash'] != bridge.hashes['execution_hash']
                     or acceptance_round['status'] != 'active'):
                 raise ValueError('acceptance binding mismatch')
-        from demo_risk_reservation_store import DemoRiskReservationStore
+        from core.demo.storage.demo_risk_reservation_store import DemoRiskReservationStore
         from demo_safety_runtime import SafetyRuntime
         reservations = DemoRiskReservationStore(ledger.store, account_scope, ledger.virtual_account_key)
         return SafetyRuntime(reservations, account_scope=account_scope, account_lock=account_lock,

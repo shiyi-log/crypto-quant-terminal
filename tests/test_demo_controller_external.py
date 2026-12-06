@@ -11,10 +11,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from demo_command_store import DemoCommandStore, FrozenCommandBinding
+from core.demo.storage.demo_command_store import DemoCommandStore, FrozenCommandBinding
 from demo_runner_controller import (DemoHandoffError, DemoRunnerController,
                                     SHARED_STATE_KEY, STATE_KEY)
-from demo_risk_reservation_store import _hash as risk_hash
+from core.demo.storage.demo_risk_reservation_store import _hash as risk_hash
 
 
 class Documents:

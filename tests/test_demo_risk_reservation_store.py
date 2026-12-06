@@ -10,7 +10,7 @@ import uuid
 import pytest
 
 from core.storage.data_store import DataStore
-from demo_store import DemoStore
+from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 from tests.test_demo_entry_decision import proposal, BTC, ETH, TRX
 
@@ -18,8 +18,8 @@ load_environment()
 
 
 def cls():
-    assert importlib.util.find_spec('demo_risk_reservation_store'), 'account risk reservation implementation missing'
-    return importlib.import_module('demo_risk_reservation_store').DemoRiskReservationStore
+    assert importlib.util.find_spec('core.demo.storage.demo_risk_reservation_store'), 'account risk reservation implementation missing'
+    return importlib.import_module('core.demo.storage.demo_risk_reservation_store').DemoRiskReservationStore
 
 
 def context(account, **changes):
@@ -251,7 +251,7 @@ def test_partial_or_boolean_only_release_facts_are_refused(ledger):
 
 
 def archive_flat(ledger, *, fact_id='flat-1', observed_ms=1400):
-    import demo_risk_reservation_store as module
+    import core.demo.storage.demo_risk_reservation_store as module
     refs = {}
     hashes = ledger.local_fact_hashes()
     for kind in ('positions', 'orders', 'conditional_orders', 'fills', 'cashflows'):

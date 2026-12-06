@@ -10,7 +10,7 @@ from unittest.mock import patch
 import ccxt
 import pytest
 
-from binance_demo_adapter import BinanceDemoAdapter, DemoRequestError, DemoSafetyError
+from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter, DemoRequestError, DemoSafetyError
 from tests.test_binance_demo_adapter import BTC, FakeClient, order
 from tests.test_binance_demo_native_orders import algo
 
@@ -195,7 +195,7 @@ def test_concurrent_order_reads_keep_their_own_path_params_and_transport_digest(
         client._quant_last_response_hash_basis = 'raw_http_response_bytes'
         return value
     client.request = transport
-    from binance_demo_adapter import normalize_order
+    from core.demo.exchange.binance.binance_demo_adapter import normalize_order
     def blocked_validator(*args, **kwargs):
         # 第一条 HTTP 已写入摘要，但证据尚未冻结；此时另一个请求不能进入传输。
         validator_started.set()
@@ -204,7 +204,7 @@ def test_concurrent_order_reads_keep_their_own_path_params_and_transport_digest(
     def second_read():
         second_started.set()
         return adapter.fetch_open_conditional_orders(with_evidence=True)
-    with patch('binance_demo_adapter.normalize_order', side_effect=blocked_validator):
+    with patch('core.demo.exchange.binance.binance_demo_adapter.normalize_order', side_effect=blocked_validator):
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(adapter.fetch_open_orders, BTC, with_evidence=True)
             try:

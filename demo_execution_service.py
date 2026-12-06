@@ -17,7 +17,7 @@ import logging
 import threading
 import time
 
-from demo_store import ABSENT_LOOKUP_TERMINAL_STATUS
+from core.demo.storage.demo_store import ABSENT_LOOKUP_TERMINAL_STATUS
 from core.demo.policy.demo_risk import DemoRiskPolicy
 from core.runtime.gate_registry import GateRegistry
 
@@ -922,7 +922,7 @@ class DemoExecutionService:
             if self.account_coordinator is None:
                 row, _ = self.store.reserve_order(intent)
             else:
-                from demo_store import DemoPairOwnershipError
+                from core.demo.storage.demo_store import DemoPairOwnershipError
                 try:
                     row, _ = self.store.reserve_order(intent, exclusive_pair=True)
                 except DemoPairOwnershipError as exc:
@@ -977,7 +977,7 @@ class DemoExecutionService:
 
     def _base_intent(self, event, pair, side, role, qty, price, now, *, raw=None):
         signal_id = str(event["event_id"])
-        from binance_demo_adapter import stable_client_order_id
+        from core.demo.exchange.binance.binance_demo_adapter import stable_client_order_id
         client_id = stable_client_order_id(self.config.virtual_account_key + ":" + self.config.strategy_id,
                                            signal_id, pair, side, role)
         return {**self._evidence(signal_id, event["data_fingerprint"]),
@@ -1017,7 +1017,7 @@ class DemoExecutionService:
         progress = [[row["client_id"], str(row["filled_quantity"])] for row in self._orders()
                     if row["pair"] == pair and row.get("reduce_only") and row["status"] in TERMINAL]
         batch = _hash(sorted(progress))[:16]
-        from binance_demo_adapter import stable_client_order_id
+        from core.demo.exchange.binance.binance_demo_adapter import stable_client_order_id
         intent["client_id"] = stable_client_order_id(self.config.virtual_account_key + ":" + self.config.strategy_id,
             str(signal_id), pair, intent["side"], "exit:" + batch)
         intent["intent_key"] += ":" + batch

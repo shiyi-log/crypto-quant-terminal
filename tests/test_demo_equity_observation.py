@@ -8,7 +8,7 @@ import logging
 import pytest
 
 from core.demo.evidence.demo_collection_run import FrozenCollectionBinding
-from demo_evidence_store import DemoEvidenceStore
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
 from tests.test_demo_archive_providers import MemorySQL
 from tests.test_demo_collection_run import EvidenceAdapter, IDENTITY, SCOPE, setup
 from tests.test_demo_collection_run import rebuild_collection_rows
@@ -446,7 +446,7 @@ def test_behavioral_decimal_string_is_not_permitted_to_override_numeric_parsing(
 
 
 def test_real_guarded_adapter_v3_account_contract_feeds_the_observation_offline():
-    from binance_demo_adapter import BinanceDemoAdapter
+    from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
     from tests.test_binance_demo_adapter import FakeClient
     client = FakeClient()
     raw = account()

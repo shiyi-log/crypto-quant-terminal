@@ -9,7 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 import threading
 
-from demo_store import PENDING_STATUSES
+from core.demo.storage.demo_store import PENDING_STATUSES
 
 SHARED_ACCOUNT_POLICY = "one_way_dynamic_pair_exclusive_v1"
 

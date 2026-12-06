@@ -5,7 +5,7 @@ import hashlib
 import json
 import unittest
 
-from binance_demo_adapter import DemoExchangeRejected, DemoSafetyError, DemoSubmissionUnknown
+from core.demo.exchange.binance.binance_demo_adapter import DemoExchangeRejected, DemoSafetyError, DemoSubmissionUnknown
 from demo_second_level_runner import (
     SecondLevelConfig, build_entry_plan, recover_second_level_session,
     expected_risk_gate_target_binding, run_second_level_session, _Session,
@@ -669,7 +669,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.adapter.posts, [])
 
     def test_persisted_http_time_fields_survive_real_demo_payload_scrubber(self):
-        from demo_store import _payload
+        from core.demo.storage.demo_store import _payload
         result = self.run_session()
         ledger = self.ledgers["maker"]
         timing = next(value for stage, value in ledger.comparisons if stage == "submission_timing")

@@ -9,8 +9,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from demo_command_store import DemoCommandStore, FrozenCommandBinding
-from demo_evidence_store import DemoEvidenceStore
+from core.demo.storage.demo_command_store import DemoCommandStore, FrozenCommandBinding
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
 from demo_runner_controller import DemoRunnerController, SHARED_STATE_KEY, STATE_KEY
 from tests.test_demo_archive_providers import MemorySQL, Result
 

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from binance_demo_adapter import DemoSubmissionUnknown, stable_client_order_id
-from demo_conditional_store import DemoConditionalStore
+from core.demo.exchange.binance.binance_demo_adapter import DemoSubmissionUnknown, stable_client_order_id
+from core.demo.storage.demo_conditional_store import DemoConditionalStore
 
 BTC = 'BTC/USDT:USDT'
 PARENT = stable_client_order_id('coordinator-test', 'entry-1', BTC, 'buy')
@@ -58,7 +58,7 @@ class MemoryLedger(DemoConditionalStore):
         return copy.deepcopy(self._replay(self.intents[client], self.journal[client]))
 
     def _event(self, client, kind, payload, stamp):
-        from demo_store import _digest
+        from core.demo.storage.demo_store import _digest
         event = {'event_type': kind, 'payload': copy.deepcopy(payload), 'observed_ms': stamp}
         event['payload_hash'] = _digest({'client_algo_id': client, 'event_type': kind,
                                         'observed_ms': stamp, 'payload': payload})
@@ -66,7 +66,7 @@ class MemoryLedger(DemoConditionalStore):
         return self._row(client)
 
     def reserve_conditional(self, value):
-        from demo_store import _digest
+        from core.demo.storage.demo_store import _digest
         fixed = self._intent(value)
         client = fixed['client_algo_id']
         if client in self.intents:

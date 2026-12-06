@@ -13,7 +13,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from demo_schema import check_demo_schema, ensure_demo_schema
+from core.demo.storage.demo_schema import check_demo_schema, ensure_demo_schema
 from core.shared.evidence_redaction import scrub_text
 from core.research.research_protocol import FrozenResearchEvidence, freeze_experiment_family, evaluate_candidate
 

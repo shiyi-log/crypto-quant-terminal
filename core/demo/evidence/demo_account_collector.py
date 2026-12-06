@@ -14,7 +14,7 @@ import re
 import time
 
 from core.demo.policy.demo_account_reconciliation import EXTERNAL_TYPES, INTERNAL_TYPES, reconcile_account_risk_evidence
-from demo_evidence_store import _request
+from core.demo.storage.demo_evidence_store import _request
 
 # 保留迁移前的日志名称，既有过滤规则仍可匹配。
 LOGGER = logging.getLogger('demo_account_collector')

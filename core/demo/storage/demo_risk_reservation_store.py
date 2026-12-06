@@ -9,9 +9,9 @@ import re
 
 from core.storage.data_store import _serializable, _timestamp
 from core.demo.policy.demo_entry_decision import propose_entry_decision, _decimal, _string, _text
-from demo_store import DemoStore
+from core.demo.storage.demo_store import DemoStore
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger('demo_risk_reservation_store')
 CLIENT = re.compile(r'qd-[a-f0-9]{32}\Z')
 CONTEXT_FLAGS = ('account_reconciled', 'exposure_complete', 'margin_evidence_complete',
                  'risk_entries_enabled', 'funding_complete', 'costs_complete', 'native_protection_verified')

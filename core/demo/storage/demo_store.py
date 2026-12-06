@@ -13,7 +13,7 @@ import statistics
 import time
 
 from core.storage.data_store import _decimal, _serializable, _timestamp
-from demo_schema import check_demo_schema, ensure_demo_schema
+from core.demo.storage.demo_schema import check_demo_schema, ensure_demo_schema
 from core.shared.evidence_redaction import scrub_text
 
 ENVIRONMENT = "binance_demo"

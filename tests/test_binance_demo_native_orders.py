@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import ccxt
 import pytest
 
-from binance_demo_adapter import (
+from core.demo.exchange.binance.binance_demo_adapter import (
     BinanceDemoAdapter, DemoExchangeRejected, DemoRequestError, DemoSafetyError,
     DemoSubmissionUnknown, _build_client, _request_allowed, stable_client_order_id,
 )

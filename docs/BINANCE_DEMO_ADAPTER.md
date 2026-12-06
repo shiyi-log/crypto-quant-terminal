@@ -1,6 +1,6 @@
 # Binance Demo 专用适配器
 
-`binance_demo_adapter.py` 提供 USDⓈ-M 永续 Demo 传输边界，当前合同版本
+`core/demo/exchange/binance/binance_demo_adapter.py` 提供 USDⓈ-M 永续 Demo 传输边界，当前合同版本
 `binance-demo-usdm-v1`，CCXT 版本 `4.5.85`。默认只读；实现及测试不需要现有实盘
 密钥，不读取 `.env`、Freqtrade 实盘配置或任何旧账户凭据。
 
@@ -10,7 +10,7 @@
 切勿将 key、secret、签名 URL 或请求头写入代码、日志、交易原始记录或 Git。
 
 ```python
-from binance_demo_adapter import BinanceDemoAdapter
+from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
 
 # demo_key / demo_secret 由独立加密凭据提供方注入；示例不包含实际凭据。
 adapter = BinanceDemoAdapter(api_key=demo_key, api_secret=demo_secret)

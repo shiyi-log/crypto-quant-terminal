@@ -10,7 +10,7 @@ import uuid
 
 from core.storage.data_store import DataStore
 from demo_evidence import DemoEvidenceError, read_demo_evidence
-from demo_store import DemoStore
+from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry
 
@@ -121,7 +121,7 @@ class DemoEvidenceIntegrationTests(unittest.TestCase):
                 patch.object(DataStore, "initialize", side_effect=AssertionError("no setup")), \
                 patch.object(DataStore, "_connection", side_effect=AssertionError("no pool")), \
                 patch.object(DemoStore, "ensure_schema", side_effect=AssertionError("no DDL")), \
-                patch("binance_demo_credentials.DemoCredentialStore.load_credentials",
+                patch("core.demo.exchange.binance.binance_demo_credentials.DemoCredentialStore.load_credentials",
                       side_effect=AssertionError("no credentials")), \
                 patch("requests.sessions.Session.request", side_effect=AssertionError("no exchange")):
             report = read_demo_evidence(reader, self.namespace)
@@ -203,7 +203,7 @@ class DemoEvidenceIntegrationTests(unittest.TestCase):
 
     def test_real_runner_rejection_classification_comes_from_persisted_signal_comparison(self):
         import ccxt
-        from binance_demo_adapter import BinanceDemoAdapter
+        from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
         from demo_execution_service import DemoExecutionService, DemoRunnerConfig
         from tests.test_demo_contract_integration import ExchangeStub, NOW, PaperStub
         class RejectingClient(ExchangeStub):

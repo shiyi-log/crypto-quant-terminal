@@ -15,7 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SELF = Path(__file__).resolve()
 SOURCE_PATHS = (
-    "binance_demo_adapter.py", "binance_demo_credentials.py", "demo_store.py",
+    "core/demo/exchange/binance/binance_demo_adapter.py", "core/demo/exchange/binance/binance_demo_credentials.py",
+    "core/demo/storage/demo_store.py",
     "demo_execution_service.py", "demo_runner_controller.py", "demo_api.py",
     "database/demo_schema.sql", "database/demo_credentials_schema.sql",
 )

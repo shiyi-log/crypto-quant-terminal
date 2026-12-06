@@ -3,7 +3,7 @@ from copy import deepcopy
 from decimal import Decimal
 import unittest
 
-from binance_demo_adapter import DemoSafetyError, DemoSubmissionUnknown
+from core.demo.exchange.binance.binance_demo_adapter import DemoSafetyError, DemoSubmissionUnknown
 from demo_fee_capture import expected_risk_gate_target_binding
 
 

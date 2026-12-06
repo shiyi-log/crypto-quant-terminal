@@ -2,7 +2,7 @@ import copy
 import unittest
 from decimal import Decimal
 
-from binance_demo_adapter import DemoSubmissionUnknown, DemoSafetyError
+from core.demo.exchange.binance.binance_demo_adapter import DemoSubmissionUnknown, DemoSafetyError
 from demo_smoke_trade import run_smoke_trade, _common_step, VERSION, _hash
 
 

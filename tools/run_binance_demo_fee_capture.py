@@ -28,11 +28,11 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from binance_demo_adapter import ALLOWED_PAIRS, BinanceDemoAdapter, DEMO_HOST  # noqa: E402
+from core.demo.exchange.binance.binance_demo_adapter import ALLOWED_PAIRS, BinanceDemoAdapter, DEMO_HOST  # noqa: E402
 from core.storage.data_store import DataStore  # noqa: E402
 from demo_api import create_demo_api  # noqa: E402
 from demo_fee_capture import expected_risk_gate_target_binding, run_fee_capture  # noqa: E402
-from demo_store import DemoStore  # noqa: E402
+from core.demo.storage.demo_store import DemoStore  # noqa: E402
 from core.runtime.runtime_config import load_environment  # noqa: E402
 from tools.run_binance_demo_second_level import (  # noqa: E402
     OperatorPreflightError, ledger_preflight,

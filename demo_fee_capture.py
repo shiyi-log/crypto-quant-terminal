@@ -13,7 +13,7 @@ import time
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 
-from binance_demo_adapter import (
+from core.demo.exchange.binance.binance_demo_adapter import (
     ALLOWED_PAIRS, DEMO_HOST, DemoExchangeRejected, DemoRequestError,
     DemoSafetyError, DemoSubmissionUnknown, stable_client_order_id,
 )

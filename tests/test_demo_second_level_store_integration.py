@@ -8,7 +8,7 @@ from demo_second_level_runner import (
     SecondLevelConfig, expected_risk_gate_target_binding,
     recover_second_level_session, run_second_level_session,
 )
-from demo_store import DemoStore
+from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 from tests.test_demo_second_level_runner import Adapter, Clock, Source
 

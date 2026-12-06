@@ -13,7 +13,7 @@ import uuid
 import pytest
 
 from core.storage.data_store import DataStore
-from demo_store import DemoStore
+from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 from tests.test_demo_round_trip_costs import evidence
 
@@ -21,8 +21,8 @@ load_environment()
 
 
 def cls():
-    assert importlib.util.find_spec("demo_evidence_store"), "immutable evidence archive missing"
-    return importlib.import_module("demo_evidence_store").DemoEvidenceStore
+    assert importlib.util.find_spec("core.demo.storage.demo_evidence_store"), "immutable evidence archive missing"
+    return importlib.import_module("core.demo.storage.demo_evidence_store").DemoEvidenceStore
 
 
 def scope(account="account-a", stage="stage-1000"):
@@ -457,7 +457,7 @@ def test_acceptance_requires_full_run_binding_before_connection():
 
 @pytest.mark.parametrize("scheme", ["postgresql+psycopg", "mongodb", "redis"])
 def test_custom_scheme_connection_string_values_are_scrubbed(scheme):
-    module = importlib.import_module("demo_evidence_store")
+    module = importlib.import_module("core.demo.storage.demo_evidence_store")
     secret = f"{scheme}://alice:synthetic-secret@invalid/db"
     cleaned = module._sanitize({"notice": secret})
     assert "synthetic-secret" not in str(cleaned)

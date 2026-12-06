@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import ccxt
 
-from binance_demo_adapter import (
+from core.demo.exchange.binance.binance_demo_adapter import (
     ADAPTER_VERSION, BinanceDemoAdapter, DemoExchangeRejected, DemoRequestError, DemoSafetyError,
     DemoSubmissionUnknown, _build_client, assert_demo_url, normalize_fill,
     normalize_order, sanitize_response, stable_client_order_id, summarize_fill_fees,

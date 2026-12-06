@@ -13,7 +13,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from binance_demo_credentials import DemoCredentials
+from core.demo.exchange.binance.binance_demo_credentials import DemoCredentials
 from demo_api import DemoApi, DemoApiError, MAX_BODY_BYTES, PREFIX, handle_demo_request
 from demo_runner_controller import DemoHandoffError
 
@@ -651,7 +651,7 @@ class DemoApiTests(unittest.TestCase):
         key = "demo_strategy_" + "d" * 32
         self.data.get_document.side_effect = lambda name, default=None: (
             {"virtualAccountKey": key, "selectedAccountId": "selected"} if name == STATE_KEY else default)
-        with patch("demo_api.DemoCredentialStore"), patch("demo_store.DemoStore") as factory, \
+        with patch("demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore") as factory, \
                 patch("demo_runner_controller.DemoRunnerController") as controller_factory:
             api = create_demo_api(self.data, auth_dir=Path("/unused-offline-auth"))
         factory.assert_called_once_with(self.data, virtual_account_key=key)
@@ -659,7 +659,7 @@ class DemoApiTests(unittest.TestCase):
 
     def test_production_factory_requires_server_side_acceptance_approval(self):
         from demo_api import create_demo_api
-        with patch("demo_api.DemoCredentialStore"), patch("demo_store.DemoStore"), \
+        with patch("demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore"), \
                 patch("demo_runner_controller.DemoRunnerController") as factory, \
                 patch.dict(os.environ, {"QUANT_DEMO_RISK_ACCOUNT_SCOPE": "verified-account"}):
             create_demo_api(self.data, auth_dir=Path("/unused-offline-auth"))
@@ -669,7 +669,7 @@ class DemoApiTests(unittest.TestCase):
         self.assertEqual(options["risk_account_scope"], "verified-account")
         # 没有批准证据时返回空值；HTTP 请求不能自己批准自己。
         empty_store = AcceptanceAuthorityStore([])
-        with patch("demo_api.DemoCredentialStore"), patch("demo_store.DemoStore"), \
+        with patch("demo_api.DemoCredentialStore"), patch("core.demo.storage.demo_store.DemoStore"), \
                 patch("demo_runner_controller.DemoRunnerController") as empty_factory, \
                 patch.dict(os.environ, {"QUANT_DEMO_RISK_ACCOUNT_SCOPE": "verified-account"}):
             create_demo_api(empty_store, auth_dir=Path("/unused-offline-auth"))

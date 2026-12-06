@@ -9,7 +9,7 @@
 ## 采集接口
 
 ```python
-from demo_evidence_store import DemoEvidenceStore
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore
 
 archive = DemoEvidenceStore(data_store, account_id, stage_id)
 scope = {"environment": "binance_demo", "account_id": account_id, "stage_id": stage_id}

@@ -12,7 +12,7 @@ import re
 import time
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, localcontext
 
-from binance_demo_adapter import stable_client_order_id
+from core.demo.exchange.binance.binance_demo_adapter import stable_client_order_id
 
 LOGGER = logging.getLogger(__name__)
 SAFE_ID = re.compile(r'[A-Za-z0-9_.:/@-]{1,160}\Z')

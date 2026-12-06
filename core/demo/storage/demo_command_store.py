@@ -8,11 +8,11 @@ import json
 import logging
 import re
 
-from demo_evidence_store import DemoEvidenceStore, HASHES
-from demo_schema import check_demo_schema, ensure_demo_schema
-from demo_store import ENVIRONMENT
+from core.demo.storage.demo_evidence_store import DemoEvidenceStore, HASHES
+from core.demo.storage.demo_schema import check_demo_schema, ensure_demo_schema
+from core.demo.storage.demo_store import ENVIRONMENT
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger('demo_command_store')
 SCOPE = ('environment', 'account_id', 'stage_id', 'strategy_version_id', 'run_id')
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 SHA = re.compile(r'[a-f0-9]{64}')

@@ -19,9 +19,9 @@ BTC = 'BTC/USDT:USDT'
 
 
 def store_class():
-    assert importlib.util.find_spec('demo_conditional_store') is not None, (
+    assert importlib.util.find_spec('core.demo.storage.demo_conditional_store') is not None, (
         'missing native conditional ledger implementation')
-    return importlib.import_module('demo_conditional_store').DemoConditionalStore
+    return importlib.import_module('core.demo.storage.demo_conditional_store').DemoConditionalStore
 
 
 def intent(**changes):

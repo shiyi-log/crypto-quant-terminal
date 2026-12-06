@@ -47,7 +47,7 @@ class SafetyRuntime:
             raise ValueError('安全运行时账户、namespace 或 writer 锁不匹配')
         self.service = service
         if self.conditional_store is None:
-            from demo_conditional_store import DemoConditionalStore
+            from core.demo.storage.demo_conditional_store import DemoConditionalStore
             self.conditional_store = DemoConditionalStore(service.store.store, service.config.virtual_account_key)
         if (self.conditional_store.virtual_account_key != service.config.virtual_account_key
                 or self.conditional_store.store is not service.store.store

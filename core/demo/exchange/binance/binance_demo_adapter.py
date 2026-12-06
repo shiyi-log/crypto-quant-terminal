@@ -29,7 +29,7 @@ MAKER_LIMIT_POLICY = "ref_capped_by_book_maker_price_v1"
 ALLOWED_PAIRS = ("BTC/USDT:USDT", "ETH/USDT:USDT", "TRX/USDT:USDT")
 PAIR_SYMBOLS = {pair: pair.split("/")[0] + "USDT" for pair in ALLOWED_PAIRS}
 SYMBOL_PAIRS = {symbol: pair for pair, symbol in PAIR_SYMBOLS.items()}
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger('binance_demo_adapter')
 _CLIENT_ID = re.compile(r"qd-[a-f0-9]{32}\Z")
 _PRIVATE_GET = {
     ("fapiPrivate", "order"), ("fapiPrivate", "allOrders"),

@@ -60,14 +60,14 @@ class DemoRunnerController:
         self.data_store, self.demo_store = data_store, demo_store
         self.credential_provider = credential_provider
         if adapter_factory is None:
-            from binance_demo_adapter import BinanceDemoAdapter
+            from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
             adapter_factory = BinanceDemoAdapter
         self.adapter_factory = adapter_factory
         self.paper = paper_source or PaperEventSource(data_store, clock_ms=clock_ms)
         self.lock_path = Path(lock_path or Path(__file__).parent / "database/runtime/binance_demo_runner.lock")
         self.clock_ms = clock_ms
         if ledger_factory is None:
-            from demo_store import DemoStore
+            from core.demo.storage.demo_store import DemoStore
             def ledger_factory(namespace):
                 return DemoStore(data_store, virtual_account_key=namespace)
         self.ledger_factory = ledger_factory
@@ -560,7 +560,7 @@ class DemoRunnerController:
                                    'durable native protection finality is unavailable')
         # 仅从真实持久存储重放风险；条件历史缺少账户键，首版对任意历史保守拒绝。
         try:
-            from demo_risk_reservation_store import DemoRiskReservationStore
+            from core.demo.storage.demo_risk_reservation_store import DemoRiskReservationStore
             risk = DemoRiskReservationStore(self.data_store, self.risk_account_scope,
                                             self.demo_store.virtual_account_key)
             state = risk.exposure()

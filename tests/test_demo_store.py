@@ -12,8 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 from core.storage.data_store import DataStore
-from demo_schema import apply_migrations
-from demo_store import (DemoStore, binance_fill, binance_order,
+from core.demo.storage.demo_schema import apply_migrations
+from core.demo.storage.demo_store import (DemoStore, binance_fill, binance_order,
                         scrub_exchange_raw, scrub_payload)
 from core.runtime.runtime_config import load_environment
 
@@ -650,7 +650,7 @@ class DemoStoreIntegrationTests(unittest.TestCase):
         self.assertIsNone(metrics["median_latency_ms"])
 
     def test_adapter_native_order_and_fill_contract_roundtrips(self):
-        from binance_demo_adapter import normalize_fill, normalize_order
+        from core.demo.exchange.binance.binance_demo_adapter import normalize_fill, normalize_order
         self.reserve()
         order_raw = observation("PARTIALLY_FILLED", "1")["raw"]
         order = self.demo.record_order_observation("client_1", normalize_order(order_raw, "BTC/USDT:USDT"))

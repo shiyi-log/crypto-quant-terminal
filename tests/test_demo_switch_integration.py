@@ -17,11 +17,11 @@ import unittest
 import uuid
 from unittest.mock import Mock
 
-from binance_demo_adapter import BinanceDemoAdapter
+from core.demo.exchange.binance.binance_demo_adapter import BinanceDemoAdapter
 from core.storage.data_store import DataStore
 from demo_api import DemoApi, DemoApiError
 from demo_runner_controller import DemoRunnerController
-from demo_store import DemoStore
+from core.demo.storage.demo_store import DemoStore
 from core.runtime.runtime_config import load_environment
 from tests.demo_gate_fixtures import demo_gate_registry
 from tests.test_demo_contract_integration import BTC, NOW, SYMBOL, ExchangeStub, PaperStub

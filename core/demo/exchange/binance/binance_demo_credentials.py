@@ -46,7 +46,7 @@ class DemoCredentialStore:
 
     def ensure_schema(self):
         """Explicit setup only. Read/write requests never install schema."""
-        sql = Path(__file__).with_name("database") / "demo_credentials_schema.sql"
+        sql = Path(__file__).parents[4] / "database" / "demo_credentials_schema.sql"
         with self.data_store._connection() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",
                          ("binance-demo-credentials-schema",))

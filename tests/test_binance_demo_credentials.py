@@ -9,7 +9,7 @@ import unittest
 
 from cryptography.fernet import Fernet
 
-from binance_demo_credentials import DemoCredentialError, DemoCredentialStore
+from core.demo.exchange.binance.binance_demo_credentials import DemoCredentialError, DemoCredentialStore
 
 
 class MemoryStore:

@@ -1,6 +1,6 @@
 # 量化工程重构计划
 
-本计划把现有调用链逐步收敛到有明确业务归属的模块。每个 PR 独立验证、可独立回退。交易政策、验收轮次和实盘阶段继续以[产品与实盘计划](REFACTOR_PLAN_LIVE_TRADING_20261116.md)和当轮冻结证据为准。这里的目标模块是迁移方向，当前入口和完成状态以仓库实现为准。
+本计划把现有调用链逐步收敛到有明确业务归属的模块。每个 PR 独立验证、可独立回退。交易政策、验收轮次和实盘阶段继续以[产品与实盘计划](REFACTOR_PLAN_LIVE_TRADING_20261116.md)和当轮冻结证据为准。这里的目标模块是迁移方向；已落地的位置和剩余根文件的收口规则见[仓库目录说明](REPOSITORY_LAYOUT.md)。
 
 开发与审查按[项目规范](PROJECT_STANDARDS.md)、[业务分区](ARCHITECTURE.md)、[开发接口规范](DEVELOPMENT_INTERFACES.md)和[代码规范](CODE_STANDARDS.md)执行。以下阶段编号表示工程顺序，适合按依赖并行的切片仍通过文件范围约定避免并发写同一文件。
 
@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | HTTP 和运维 | [auth_service.py](../auth_service.py) 同时负责登录、代理、认证后的本地数据读取和多个业务分发。订单流旧别名和研究子路由依赖前缀顺序。[manage.py](../manage.py) 同时组装依赖、执行服务生命周期、数据库命令及前端发布。 | 先迁一条只读 HTTP 请求，保留代理和认证合同。CLI 只在后续调用方迁移时调整组装。 |
 | 行情与数据 | [market_live.py](../market_live.py) 处理浏览器实时订阅，[market_stream.py](../market_stream.py) 负责采集、归档、缺口及恢复。[data_store.py](../data_store.py) 同时持有连接池、通用文档、行情、账户及业务读写。 | 分别固定实时和归档契约，从一条订单流只读查询提取仓储边界。 |
-| 研究与账本 | [research_registry_store.py](../research_registry_store.py) 继承 Demo 存储。协议、统计、产物和存储有独立模块，但有跨域账户和 SQL 耦合。[research_two_stage.py](../research_two_stage.py) 的 v2 留出入口仍拒绝执行票据。 | 先迁研究注册表读取和事务组装，保持原账本与 v2 拒绝合同。 |
+| 研究与账本 | [research_registry_store.py](../research_registry_store.py) 继承 Demo 存储。协议、统计、产物和存储有独立模块，但有跨域账户和 SQL 耦合。[research_two_stage.py](../core/research/research_two_stage.py) 的 v2 留出入口仍拒绝执行票据。 | 先迁研究注册表读取和事务组装，保持原账本与 v2 拒绝合同。 |
 | 风险、执行与 Demo | [core/execution](../core/execution) 内的计算与档位规则，与 [demo_execution_service.py](../demo_execution_service.py)、[demo_runner_controller.py](../demo_runner_controller.py) 的账户协调职责不同。部分存储层复用跨模块私有函数。 | 先厘清精确强平、档位和费用等合同，再逐步整理 Demo writer 的账户持久化和恢复边界。 |
 | 前端 | [当前路由](../vben/apps/web-antd/src/router/routes/core.ts) 的公开预览使用固定样本，历史别名指向预览。认证入口、Vben 客户端和 Freqtrade 裸响应仍有各自合同。 | 先分离预览样本和业务接口 DTO，选择一条只读业务流程开启真实数据接入。 |
 
@@ -62,6 +62,10 @@
 - **首个 PR** 只选一个已迁移、已宣布替代路径且无剩余调用方的薄适配。代码、文档、脚本、前端路由、调度作业和外部已知客户端共同核实。查询和写入分别处理，已启用的生产写路径需有独立切换和恢复证明。
 - **前置与验收** 在 PR 列出启用的新路径、涉及的支持版本、迁移公告或消费者确认、旧入口观察证据、历史数据和权限影响。重跑 `R0` 基线、相关调用链测试和最新 PR 检查。检查反向 import、并行实现、双写、前端直连和可清理的弃用标记。应用状态的成功回执以相应环境证据为准。
 - **回退与退役** 保留可定位的提交和兼容恢复方法，必要时恢复薄适配指向同一实现。已经发生的交易和研究事实按账本追加规则处理，应用代码回退不倒回数据库。冻结身份、SQL 迁移历史、真实持仓和批次证据长期保留。
+
+## 目录迁移和根层收口
+
+先移动依赖少的模块并更新同批调用，再迁运行配置、通用仓储、Demo 与研究策略等依赖链。服务的根脚本在依赖归位后抽成薄入口，核对进程识别、默认仓库根、状态和锁路径。按[目录验收规则](REPOSITORY_LAYOUT.md#目录变更怎样交付)核对旧导入、收口后的根文件清单和发布归档。量化前端以外的 Vben 模板在根层收口后单独清理并复核工作区依赖。
 
 ## 每个 PR 的交付记录
 

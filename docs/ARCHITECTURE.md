@@ -1,6 +1,6 @@
 # 业务分区与模块边界
 
-本文规定 Crypto Quant Terminal 的业务归属、依赖方向和扩展位置。表中列出的文件用于定位当前实现。随重构逐条迁移调用链，目标边界在相应切片验收后才视为已落地。外部接口见[开发接口规范](DEVELOPMENT_INTERFACES.md)，实施顺序见[工程重构计划](REFACTOR_PLAN.md)。
+本文规定 Crypto Quant Terminal 的业务归属、依赖方向和扩展位置。表中列出的文件用于定位当前实现。随重构逐条迁移调用链，目标边界在相应切片验收后才视为已落地。外部接口见[开发接口规范](DEVELOPMENT_INTERFACES.md)，文件归位见[仓库目录说明](REPOSITORY_LAYOUT.md)，实施顺序见[工程重构计划](REFACTOR_PLAN.md)。
 
 ## 1. 各域负责什么
 
@@ -9,11 +9,11 @@
 | 入口与身份 | 会话认证、当前用户及权限、HTTP 路由、上游代理。身份配置和用户存储提供认证事实。 | `auth_service.py`、`runtime_config.py`、前端请求层 | 认证后调用用例，适配已有响应。代理、页面和请求参数都不能赋予账户或策略准入资格。 |
 | 行情与数据质量 | 市场订阅、逐笔、盘口、K 线、资金费、归档、缺口与数据可用性。交易所归档及其清单提供原始证据，PostgreSQL 提供已入库查询。 | `market_stream.py`、`market_live.py`、`core/market/storage/candle_archive.py`、`data_sync.py` | 输出带交易所、市场、合约、周期、来源及时间的行情和质量状态。实时展示、归档完成和冻结输入是三个可分别核对的状态。 |
 | 因子与信号 | 从可用行情计算因子、特征和策略信号。冻结策略或因子版本定义计算规则。 | `core/market/features/orderbook_features.py`、`strategy_signals.py`、`strategy_*_signals.py` | 输出带输入指纹和决策时点的特征或信号。固定输入可复算。信号不直接生成交易所副作用，标签计算与信号可见输入隔离。 |
-| 研究与回测 | 预注册、切窗、运行、统计、候选选择和证据归档。冻结研究协议、尝试记录及已校验产物定义研究结论。 | `strategy_simulation.py`、`bot/run_backtest_task.py`、`research_protocol.py`、`research_statistics.py`、`research_registry_store.py` | 输出运行状态、统计证据和候选身份。留出领取由持久事务管理。研究候选可提交下一阶段预检，交易许可由相应验收和批准域判断。 |
-| 风险与执行模型 | 价格和数量精度、滑点、费用、资金费、保证金档位、强平和风险判定。冻结风险政策及已核验的账户、合约和模型输入定义计算口径。 | `core/execution/`、`demo_risk.py`、`demo_entry_decision.py`、`demo_safety_runtime.py` | 输出风险结论、拒绝原因、预算和保护要求。纯计算与持久预占、交易所访问分别测试。发现未知或证据不足时由应用用例调用现有风控门槛。 |
-| 交易执行与账户对账 | 幂等命令、订单及条件单生命周期、保护、持仓、成交和资金流对账。交易所事实及其可追溯归档是外部执行证据，交易账本记录本地状态与处理历史。 | `demo_writer.py`、`demo_runner_controller.py`、`demo_execution_service.py`、`binance_demo_adapter.py`、`demo_account_reconciliation.py` | 写权限只在经批准的执行入口，由账户范围唯一 writer 持有。Demo 与实盘各自绑定环境、账户和账本。提交回执、实际成交、原生保护确认和账本对账分别记录。 |
-| 验收、审批与审计 | 汇总所属阶段的证据，输出门槛状态，记录人工批准及历史。裁定绑定环境、账户、冻结策略、阶段与轮次。 | `demo_acceptance.py`、`demo_acceptance_service.py`、`research_ledger.py`、`trading_audit.py` | 输出可追溯的裁定与批准。展示、代码发布和启动回执各有自己的证据。审批与执行按场景显式衔接。 |
-| 持久化与外部适配 | PostgreSQL 连接、事务、仓储、版本迁移，以及交易所、文件、旧 SQLite 和 Freqtrade 的读写适配。 | `data_store.py`、`demo_store.py`、`database/migrations/`、`database/demo_migrations/` | 仓储提供明确的查询、追加和原子变更能力。数据库对象按迁移域管理。旧 SQLite 交易库通过只读同步接入，私有产物通过受控路径访问。 |
+| 研究与回测 | 预注册、切窗、运行、统计、候选选择和证据归档。冻结研究协议、尝试记录及已校验产物定义研究结论。 | `strategy_simulation.py`、`bot/run_backtest_task.py`、`core/research/research_protocol.py`、`core/research/research_statistics.py`、`research_registry_store.py` | 输出运行状态、统计证据和候选身份。留出领取由持久事务管理。研究候选可提交下一阶段预检，交易许可由相应验收和批准域判断。 |
+| 风险与执行模型 | 价格和数量精度、滑点、费用、资金费、保证金档位、强平和风险判定。冻结风险政策及已核验的账户、合约和模型输入定义计算口径。 | `core/execution/`、`core/demo/policy/demo_risk.py`、`core/demo/policy/demo_entry_decision.py`、`demo_safety_runtime.py` | 输出风险结论、拒绝原因、预算和保护要求。纯计算与持久预占、交易所访问分别测试。发现未知或证据不足时由应用用例调用现有风控门槛。 |
+| 交易执行与账户对账 | 幂等命令、订单及条件单生命周期、保护、持仓、成交和资金流对账。交易所事实及其可追溯归档是外部执行证据，交易账本记录本地状态与处理历史。 | `demo_writer.py`、`demo_runner_controller.py`、`demo_execution_service.py`、`binance_demo_adapter.py`、`core/demo/policy/demo_account_reconciliation.py` | 写权限只在经批准的执行入口，由账户范围唯一 writer 持有。Demo 与实盘各自绑定环境、账户和账本。提交回执、实际成交、原生保护确认和账本对账分别记录。 |
+| 验收、审批与审计 | 汇总所属阶段的证据，输出门槛状态，记录人工批准及历史。裁定绑定环境、账户、冻结策略、阶段与轮次。 | `core/demo/policy/demo_acceptance.py`、`demo_acceptance_service.py`、`research_ledger.py`、`trading_audit.py` | 输出可追溯的裁定与批准。展示、代码发布和启动回执各有自己的证据。审批与执行按场景显式衔接。 |
+| 持久化与外部适配 | PostgreSQL 连接、事务、仓储、版本迁移，以及交易所、文件、旧 SQLite 和 Freqtrade 的读写适配。 | `data_store.py`、`demo_store.py`、`core/market/storage/`、`database/migrations/`、`database/demo_migrations/` | 仓储提供明确的查询、追加和原子变更能力。数据库对象按迁移域管理。旧 SQLite 交易库通过只读同步接入，私有产物通过受控路径访问。 |
 | 运维与交付 | 运行配置、服务启动与监督、健康、归档、备份恢复及代码发布。进程身份、运行回执、工作流和实际归档各提供相应证据。 | `manage.py`、`service_supervision.py`、`runtime_health.py`、`tools/database_backup.py`、`.github/workflows/` | 保持本机入口和运行边界，分别核对已纳管服务和独立 launchd 作业。真实数据库迁移按[显式迁移流程](GLOBAL_MIGRATION_OPERATIONS.md)执行。 |
 | 前端工作区 | 依业务域展示数据、收集交互和呈现状态。路由与页面配置提供导航事实，后端响应提供状态事实。 | `vben/apps/web-antd/`、`src/router/routes/core.ts`（相对前端应用） | 页面经所属域 API 客户端访问后端。固定演示与真实账户入口分开标识。金额、审批、订单和风险结论使用后端证据，页面负责映射和显示。 |
 

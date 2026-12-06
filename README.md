@@ -10,10 +10,12 @@
 
 | 目录 / 文件 | 用途 |
 | --- | --- |
-| `vben/apps/web-antd/` | 唯一量化前端（Vue 3 + AntD） |
+| `vben/apps/web-antd/` | 唯一量化前端源码（Vue 3 + AntD）；`dist/` 为构建输出 |
+| `web/`、`web-dist/` | 分别是本机静态部署目录和发布归档里的前端目录 |
+| `core/` | 行情、Demo 政策、执行模型和研究等后端业务包 |
 | `auth_service.py` | 登录、权限校验、Freqtrade API 代理与本地数据接口 |
 | `bot/` | 现有策略、数据采集和研究代码 |
-| `database/` | 统一数据库结构与运行配置 |
+| `database/` | 主库与 Demo 的 schema、迁移 SQL |
 | `docs/DEVELOPMENT_LEDGER.md` | 开发任务、变更、验证与交接记录 |
 | `manage.py` | Python 本地运维入口，由 uv 管理运行环境 |
 
@@ -44,9 +46,9 @@ uv run python manage.py start
 
 运维说明见 [docs/OPERATIONS.md](docs/OPERATIONS.md)，数据接入见 [docs/DATA_SYNC.md](docs/DATA_SYNC.md)，采集范围和限制见 [docs/MARKET_STREAM.md](docs/MARKET_STREAM.md)。CI 在每次推送和 PR 时运行后端 PostgreSQL 集成测试及前端类型检查、构建。
 
-默认前端端口 8888，认证代理 8890，Freqtrade 8889，研究服务 8891。公网部署前应自行配置认证、网络隔离与交易所权限。
+本地托管服务在 `8888–9000` 范围内选用已登记的端口。前端首选 `8888`，Freqtrade 交易 API 首选 `8889`，认证代理首选 `8890`，Freqtrade 回测与下载 API 首选 `8891`。启动时遇到占用会尝试其他可用端口；用 `uv run python manage.py status web auth` 查看实际地址。公网部署前应自行配置认证、网络隔离与交易所权限。
 
-行情图表通过 `market-live`（默认 8892）共享 WebSocket 订阅当前选币及周期，首次加载历史后增量更新当前 K 线，策略信号独立刷新；断线重连后补取历史。实时显示不等待 PostgreSQL 归档。连接、数据新鲜度与事件延迟在图表中显示，配置见 [运维说明](docs/OPERATIONS.md)。
+行情图表通过 `market-live`（首选端口 `8892`）共享 WebSocket 订阅当前选币及周期，首次加载历史后增量更新当前 K 线，策略信号独立刷新；断线重连后补取历史。实时显示不等待 PostgreSQL 归档。连接、数据新鲜度与事件延迟在图表中显示，配置见 [运维说明](docs/OPERATIONS.md)。
 
 ## 许可证与上游
 

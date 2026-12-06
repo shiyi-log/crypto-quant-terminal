@@ -1,124 +1,61 @@
 # 仓库目录说明
 
-本仓库是加密资产量化终端（Crypto Quant Terminal），包含 Python 后端、Vue 前端、数据库迁移、研究工具和测试。目录按业务归属分列如下。
+量化终端按业务归属组织。新增实现按本页归位；迁移中的旧路径以当前分支和[重构计划](REFACTOR_PLAN.md)为准。职责、依赖与接口分别见[业务分区](ARCHITECTURE.md)和[开发接口规范](DEVELOPMENT_INTERFACES.md)。
 
-## 前端
+## 当前目录
 
-| 目录 | 用途 |
+| 目录 | 内容与归属 |
 | --- | --- |
-| `vben/apps/web-antd/` | **唯一量化前端源码**，Vue 3 + AntD |
-| `vben/apps/web-antd/dist/` | 构建输出（`pnpm build:antd` 生成，不入库） |
-| `web/` | 运行时静态产物（`manage.py build` 从 dist 部署，含运行时 API 配置替换） |
-| `web-dist/` | 发布归档产物（仅存在于 CD 打包产物中，不入库） |
+| `core/market/collection/` | 行情采集与恢复能力 |
+| `core/market/features/` | 盘口等行情特征 |
+| `core/market/orderflow/` | 订单流检测、成熟度、查询与投影 |
+| `core/market/storage/` | K 线、订单流写入、归档及存储值对象 |
+| `core/demo/policy/` | Demo 账户政策、风险、准入、对账和成本规则 |
+| `core/execution/` | 强平、费用、滑点、档位与执行预检计算 |
+| `core/research/` | 研究协议、统计与两阶段研究合同 |
+| `database/migrations/`、`database/demo_migrations/` | 主数据库与 Demo 的独立迁移域，既有 SQL 和校验和随代码保留 |
+| `bot/` | Freqtrade 策略及适配，独立运行环境和私有数据按运维流程管理 |
+| `research_multi_strategy/`、`research_orderflow/` | 对应研究的协议、模板和需要保留的可追溯材料 |
+| `artifacts/` | 研究证据与本地产物，按用途分别管理 |
+| `tests/`、`tools/`、`docs/` | 测试、维护工具、设计和运维文档 |
+| `.github/` | CI、发布工作流和 PR 模板 |
 
-Vben 共享包（`vben/packages/`：@core、stores、utils 等）是构建依赖。其他模板应用（`vben/apps/web-ele/`、`web-naive/`、`web-tdesign/` 等）不属于量化业务，不修改。
+根目录仍有迁移中的认证、运行、通用仓储、Demo 和研究策略实现。运行与通用仓储计划分别收进 `core/runtime/` 和 `core/storage/`，其他实现按上表业务归属扩展对应包。新增业务代码放在所属域，测试跟随被测模块组织，运维和独立命令放在 `tools/`。跨域调用通过明确接口；业务规则和写入由各自所属域负责，迁移期间只保留一份实现。
 
-## 根目录运行入口
+## 前端源码与产物
 
-根目录仅保留启动入口和构建配置，业务模块不放根目录。
-
-| 文件 | 用途 |
+| 路径 | 用途 |
 | --- | --- |
-| `manage.py` | 服务生命周期、数据库、前端构建部署、截图 |
-| `auth_service.py` | 认证、API 路由、Freqtrade 代理 |
-| `serve_web.py` | 静态文件服务、反向代理 |
-| `market_live.py` | 实时行情 WebSocket |
-| `market_stream.py` | 行情采集与持久化 |
-| `data_sync.py` | 历史数据同步 |
-| `shot.py` | 浏览器截图 |
-| `runtime_config.py` | 运行配置加载 |
-| `service_supervision.py` | 服务监督 |
-| `pyproject.toml` / `uv.lock` | Python 依赖配置 |
-| `.gitignore` / `.gitattributes` | Git 配置 |
+| `vben/apps/web-antd/` | 唯一量化前端源码，Vue 3 + AntD |
+| `vben/apps/web-antd/dist/` | 前端构建输出，由 `pnpm --dir vben build:antd` 生成 |
+| `web/` | 本机静态部署目录，由 `manage.py build` 从构建输出部署并写入运行时 API 配置 |
+| `web-dist/` | CD 在发布归档内附带的前端构建输出 |
 
-## 后端业务与存储
+后三项都是生成目录。`vben/packages/` 和 `vben/internal/` 包含共享构建与运行依赖。`vben/apps/` 下的其他 `web-*` 是仍在仓库内的上游模板，后续另批清理。清除模板或本地构建文件前，先核对工作区依赖和当前服务的部署路径。
 
-现有业务模块按文件名前缀归类（逐步收敛中）：
+## 根文件收口规则
 
-| 前缀/目录 | 业务域 |
+最终根层只保留下面这些类型。清单用于验收目标；当前仍留在根层的业务实现、附属说明和内部工具应逐项迁走。
+
+| 类型 | 目标位置 |
 | --- | --- |
-| `core/execution/` | 执行模型（强平、成本、滑点、档位） |
-| `orderflow_*` | 订单流检测、投影、查询、存储 |
-| `demo_*` | Demo 账户、证据、命令、风险、验收 |
-| `research_*` | 研究注册表、协议、统计 |
-| `strategy_*` | 策略信号与模拟 |
-| `data_store.py` / `candle_storage.py` | PostgreSQL 数据访问层 |
-| `storage_values.py` / `evidence_redaction.py` | 共享值对象与脱敏 |
-| `local_service_ports.py` / `gate_registry.py` | 端口管理与风险闸门 |
+| 项目框架与主说明 | `LICENSE`、`README.md`。第三方通知随发布归档保留，计划从根层移入 `docs/`；Vben 许可证仍在 `vben/LICENSE`。 |
+| 项目配置 | `.env.example`、`.gitattributes`、`.gitignore`、`.python-version`、`pyproject.toml`、`uv.lock`。真实 `.env` 及本机配置留在本机。 |
+| 正式启动入口 | `manage.py`、`auth_service.py`、`serve_web.py`、`data_sync.py`、`market_stream.py`、`market_live.py`、`strategy_lab_service.py`。这些脚本收口为薄入口，参数、退出码和受管进程身份沿用现有合同。 |
+| 待核实的旧操作入口 | `risk_preflight` 当前指向未纳入源码树的工具。收口前核实旧命令的调用方，决定修复并验证入口，或迁移调用方后退役。 |
 
-### 目标结构（迁移方向）
+薄入口负责参数、退出状态和组装；HTTP 业务路由、仓储、风控或计算逻辑归入相应业务包。内部模块移动后调用方直接使用新路径。`manage.py` 按实际启动脚本、参数和工作目录识别受管进程；移动实现时先保留原脚本路径，避免旧进程无法识别。同样保留指向仓库根的配置、迁移资源、日志、状态和锁路径。非托管命令改用包路径时同步工具、文档和调用方。
 
-以下为计划中的域目录，尚未完成迁移，不代表现状：
+## 目录变更怎样交付
 
-```
-core/
-├── execution/    # 强平、成本、滑点（已有）
-├── market/       # 行情采集、K 线、订单流
-├── research/     # 研究注册表、协议、统计
-├── demo/         # Demo 账户、证据、命令
-└── shared/       # 共享值对象、脱敏、端口
-```
+按[项目规范的 PR 流程](PROJECT_STANDARDS.md#5-pull-request-流程)走主题分支、Draft PR、独立审查和 CI。目录迁移的 PR 应写明原路径、新路径、是否保留兼容入口、验证方式和回退办法。
 
-迁移按依赖顺序执行，保持相容入口，确认调用方切换后再删除旧路径。
+1. 从候选提交的 Git 跟踪清单核对根文件。区分真实移动与重复实现，复查静态导入、动态导入、测试替身、`manage.py audit` 和 CI/CD 的编译及 Ruff 源码清单。收口后把最终根文件白名单纳入 CI，缺失必需文件或新增未分类文件应失败。
+2. 在隔离环境验证受影响的入口、测试及冻结策略身份。移动托管服务实现时，核对原脚本名、真实路径、参数和工作目录识别；使用隔离进程或已有契约用例。数据库路径检查、迁移和恢复测试使用隔离库。
+3. 从候选提交解包 `git archive` 检查代码、包、入口、SQL、许可证和第三方声明。验证正式 CD 归档时另外核对 `web-dist/index.html` 以及[发布身份](RELEASE_PROCESS.md)。PR 更新后复核实际 head、base、合并候选及最新 CI，记录与候选一致的证据。
 
-## 数据库
+## 本机状态与历史产物
 
-| 目录 | 用途 |
-| --- | --- |
-| `database/migrations/` | 主 schema 迁移 |
-| `database/demo_migrations/` | Demo 业务迁移 |
+`.venv/`、`logs/`、`shots/`、`database/runtime/`、浏览器报告和其他本机缓存不是仓库源文件。目录整理不改变在用的数据库、WAL、认证库、端口登记和服务状态。公开远端可恢复公开源码与配置模板；凭据和私有运行数据要从各自的安全备份恢复，见[数据库备份与恢复](DATABASE_BACKUP.md)。
 
-## 测试
-
-| 目录 | 用途 |
-| --- | --- |
-| `tests/` | Python 单元/集成/契约测试 |
-| `tests/unit/execution/` | 执行模型单元测试 |
-
-## 工具
-
-| 目录 | 用途 |
-| --- | --- |
-| `tools/` | 数据库备份/恢复、完整性检查、发布工具 |
-| `tools/codex_bridge/` | Agent Bus 通信工具 |
-
-## 文档
-
-| 目录 | 用途 |
-| --- | --- |
-| `docs/` | 项目规范、运维、架构、研究协议 |
-| `research_multi_strategy/` | 多策略研究协议与模板 |
-| `research_orderflow/` | 订单流研究 |
-
-## 研究产物与生成物
-
-| 目录 | 用途 | 入库状态 |
-| --- | --- | --- |
-| `artifacts/` | 研究产物（前向观测、回测报告） | 部分入库 |
-| `output/` | Playwright 截图与测试输出 | 不入库 |
-| `bot/` | Freqtrade 策略与模型（独立环境） | 策略入库，数据不入库 |
-
-临时文件、测试产物、本地缓存不得进入仓库。业务数据与证据按各自运维流程管理（见 `DATABASE_BACKUP.md`）。
-
-## 新增代码放哪
-
-- **根目录**：仅放启动入口和构建配置，不放业务模块。
-- **业务模块**：按业务域收进 `core/` 对应域目录（见上方目标结构）。
-- **测试**：跟随被测模块放在 `tests/` 对应路径。
-- **工具**：放 `tools/`，独立可执行。
-- **文档**：放 `docs/`。
-
-## 恢复与备份
-
-公开远端仓库只能恢复公开必需的源码和配置。凭据（`.env`、API 密钥、签名密钥）、本机运行状态（数据库数据、认证库、服务 PID）和私有数据从安全备份恢复，不入库（见 `.gitignore` 排除规则）。
-
-## 已清理的历史产物
-
-以下类型已从 Git 移除并由 `.gitignore` 排除：
-
-- `output/playwright/` — Playwright 历史截图、报告（133 项，CI 仍使用此输出路径）
-- `vben/test-results/` — Playwright 测试结果
-- `.playwright-cli/` — Playwright CLI 页面快照
-- `.venv.broken-*/` — 损坏的虚拟环境
-- `.build/` / `.turbo/` — 构建缓存
-- `.idea/` / `.vscode/` — IDE 缓存
+已移除的可再生历史文件包括此前跟踪的 Playwright 截图和快照、旧虚拟环境链接。CI 仍可在忽略的 `output/playwright/`、`vben/test-results/` 等目录生成新报告。`artifacts/` 等研究目录仍有被读取或用于冻结、回放和恢复的材料。清理前按引用、证据版本和恢复用途分类，保留所依赖的内容、校验和与必要路径。

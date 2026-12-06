@@ -11,7 +11,7 @@ from core.research.strategies.strategy_data import (
     strategy_pairs,
     timeframe_milliseconds,
 )
-from strategy_lab_service import StrategyLabService
+from core.research.strategy_lab_service import StrategyLabService
 from strategy_signals import _history
 
 

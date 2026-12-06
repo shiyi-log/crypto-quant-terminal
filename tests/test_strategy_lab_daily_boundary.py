@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 from strategy_factorial import BTC, ETH, TRX
-from strategy_lab_service import MAX_CLOSE_DELAY_MS, StrategyLabService
+from core.research.strategy_lab_service import MAX_CLOSE_DELAY_MS, StrategyLabService
 from strategy_signals import normalize_spec
 from strategy_simulation import apply_closed_batch, initial_state
 from tests.test_strategy_factorial_service import CandleStore, candle, factor_spec

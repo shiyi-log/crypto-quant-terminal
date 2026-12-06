@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import research_ledger
-from strategy_lab_service import (MAX_CLOSE_DELAY_MS, NATIVE_WARMUP_REFRESH_MS,
+from core.research.strategy_lab_service import (MAX_CLOSE_DELAY_MS, NATIVE_WARMUP_REFRESH_MS,
                                   StrategyLabService)
 
 
@@ -48,7 +48,7 @@ class NativeCycleTests(TestCase):
         service = StrategyLabService(Mock(), Mock(), [spec], now_ms=1_800_000,
                                      status_path=status_path, research_id="research-1",
                                      expected_binding=self.target_binding("blocked"))
-        with patch("strategy_lab_service.research_ledger.require_closed_risk_gate",
+        with patch("core.research.strategy_lab_service.research_ledger.require_closed_risk_gate",
                    side_effect=research_ledger.RiskGateError("open")):
             self.assertFalse(service.bootstrap())
             self.assertFalse(service.cycle(1_800_001))
@@ -67,7 +67,7 @@ class NativeCycleTests(TestCase):
         gate = {"research_id": "research-1", "event_id": "gate-1",
                 "risk_segment_status": "closed", "preflight_status": "pass",
                 "target_binding_hash": "c" * 64}
-        with patch("strategy_lab_service.research_ledger.require_closed_risk_gate",
+        with patch("core.research.strategy_lab_service.research_ledger.require_closed_risk_gate",
                    return_value=gate):
             self.assertTrue(service._risk_gate_ready())
         self.assertEqual(service.status["risk_gate"], gate)

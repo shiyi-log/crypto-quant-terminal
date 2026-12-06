@@ -87,7 +87,7 @@ def population_group(spec):
 
 def build_requested_specs(flags):
     """Use the same factories and order as strategy_lab_service.main()."""
-    from strategy_lab_service import (load_2x2_specs, load_cost_adjusted_specs,
+    from core.research.strategy_lab_service import (load_2x2_specs, load_cost_adjusted_specs,
                                       load_specs, normalize_account_spec)
 
     requested = load_specs()
@@ -162,7 +162,7 @@ def _exception_code(exc):
 
 
 def _check_definition(spec, row=None):
-    from strategy_lab_service import normalize_account_spec
+    from core.research.strategy_lab_service import normalize_account_spec
     from strategy_simulation import execution_identity
 
     normalized = normalize_account_spec(copy.deepcopy(spec))
@@ -189,7 +189,7 @@ def _check_definition(spec, row=None):
 def audit_frozen_rows(requested, rows, *, profile="production", flags=None,
                       require_existing=False):
     """Collect every selected failure; never mutate definitions or the store."""
-    from strategy_lab_service import resume_frozen_specs
+    from core.research.strategy_lab_service import resume_frozen_specs
 
     requested = copy.deepcopy(requested)
     rows = copy.deepcopy(rows)
@@ -308,7 +308,7 @@ def check_ci_population_anchors():
 
 def run_ci_contracts():
     """Pure fixtures/contracts only: no credentials, network or PostgreSQL."""
-    from strategy_lab_service import normalize_account_spec
+    from core.research.strategy_lab_service import normalize_account_spec
 
     fixture = canonical_fixture()
     row = {"strategy_id": fixture["strategy_id"], "definition": fixture,

@@ -3,7 +3,7 @@
 import unittest
 
 from strategy_2x2_scope import ARMS, FOCUS_STRATEGY_IDS
-from strategy_lab_service import load_2x2_specs, load_specs, normalize_account_spec
+from core.research.strategy_lab_service import load_2x2_specs, load_specs, normalize_account_spec
 from strategy_simulation import execution_identity
 
 

@@ -1,7 +1,7 @@
 """检查 v1 基础账户是否仍在实验室的加载清单里。只读。"""
 import sys
 sys.path.insert(0, '.')
-from strategy_lab_service import (load_specs, load_cost_adjusted_specs, load_2x2_specs,
+from core.research.strategy_lab_service import (load_specs, load_cost_adjusted_specs, load_2x2_specs,
                                   normalize_account_spec)
 from strategy_factorial import load_factorial_specs
 

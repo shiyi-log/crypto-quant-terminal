@@ -14,7 +14,7 @@
 | `core/demo/storage/` | Demo 表结构与订单、证据、命令和风险预占仓储 |
 | `core/demo/exchange/binance/` | Binance Demo 交易和专用凭据适配 |
 | `core/execution/` | 强平、费用、滑点、档位与执行预检计算 |
-| `core/research/` | 研究协议、统计、两阶段研究合同、登记仓与产物核验 |
+| `core/research/` | 研究协议、统计、两阶段研究合同、登记仓、产物核验与策略实验室 |
 | `core/research/strategies/` | 策略数据、费率与基差策略 |
 | `core/storage/` | 通用数据仓储与全局迁移器 |
 | `database/migrations/`、`database/demo_migrations/` | 主数据库与 Demo 的独立迁移域，既有 SQL 和校验和随代码保留 |

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from core.research.strategies import strategy_fnew_data
 from strategy_fnew import fnew_rule_hash, load_fnew_specs, normalize_fnew_spec
-from strategy_lab_service import (StrategyLabService, blocked_evaluation,
+from core.research.strategy_lab_service import (StrategyLabService, blocked_evaluation,
                                   evaluate_account, feed_series, is_fnew_spec,
                                   load_specs, normalize_account_spec,
                                   research_pause_reason)

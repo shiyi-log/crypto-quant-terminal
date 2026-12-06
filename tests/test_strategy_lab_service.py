@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from strategy_lab_service import (BAR_MS, MAX_CLOSE_DELAY_MS, PAIRS, StrategyLabService,
+from core.research.strategy_lab_service import (BAR_MS, MAX_CLOSE_DELAY_MS, PAIRS, StrategyLabService,
                                   merge_closed_history, parse_warmup_klines,
                                   read_service_status)
 
@@ -120,10 +120,10 @@ class ServiceCycleTests(unittest.TestCase):
         path = Path(self.temp.name) / "health.json"
         path.write_text(json.dumps({"heartbeat_at": 1000, "pid": 42,
                                     "running": True, "status": "observing"}))
-        with patch("strategy_lab_service.os.kill"):
+        with patch("core.research.strategy_lab_service.os.kill"):
             self.assertTrue(read_service_status(path, 1001)["running"])
             self.assertFalse(read_service_status(path, 100000)["running"])
-        with patch("strategy_lab_service.os.kill", side_effect=ProcessLookupError):
+        with patch("core.research.strategy_lab_service.os.kill", side_effect=ProcessLookupError):
             self.assertFalse(read_service_status(path, 1001)["running"])
 
 

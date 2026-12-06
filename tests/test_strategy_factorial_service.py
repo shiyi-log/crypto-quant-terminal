@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, Mock
 
 from strategy_factorial import BTC, DESIGN_VERSION, ETH, TRX
 from strategy_factorial_signals import normalize_factorial_spec
-from strategy_lab_service import StrategyLabService
+from core.research.strategy_lab_service import StrategyLabService
 from strategy_signals import LEGACY_DEFAULTS, normalize_spec
 from strategy_simulation import StrategySimulation, execution_identity, initial_state
 

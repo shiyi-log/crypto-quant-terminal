@@ -594,7 +594,7 @@ class StrategySimulationStorageTests(unittest.TestCase):
         self.assertAlmostEqual(detail["account"]["fees_paid"], fills[0]["fee"])
 
     def test_all_real_specs_evaluate_preview_commit_and_recover_without_history_fills(self):
-        from strategy_lab_service import load_specs
+        from core.research.strategy_lab_service import load_specs
         from strategy_signals import evaluate, strategy_rule_hash
 
         definitions = load_specs()

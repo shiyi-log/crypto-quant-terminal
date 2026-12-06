@@ -947,7 +947,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"detail": "limit 必须为 1 到 500 的整数"})
         from strategy_simulation import ACTIVE_VARIANT_SUFFIX, EXECUTION_MODEL, StrategySimulation
-        from strategy_lab_service import read_service_status
+        from core.research.strategy_lab_service import read_service_status
         engine = StrategySimulation(get_store())
         if strategy_id is None:
             payload = engine.overview()

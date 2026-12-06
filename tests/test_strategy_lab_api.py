@@ -51,7 +51,7 @@ class StrategyLabApiTests(unittest.TestCase):
         with patch.object(self.auth, "verify_token", return_value="admin"), \
                 patch.object(self.auth, "get_store", return_value=Mock()), \
                 patch("strategy_simulation.StrategySimulation", return_value=engine), \
-                patch("strategy_lab_service.read_service_status", return_value={"running": True}):
+                patch("core.research.strategy_lab_service.read_service_status", return_value={"running": True}):
             code, body = self.handler().do_GET()
         self.assertEqual(code, 200)
         self.assertEqual(body["execution"]["funding"], "unknown")
@@ -89,7 +89,7 @@ class StrategyLabApiTests(unittest.TestCase):
                     patch.object(self.auth, "verify_token", return_value="admin"), \
                     patch.object(self.auth, "get_store", return_value=Mock()), \
                     patch("strategy_simulation.StrategySimulation", return_value=engine), \
-                    patch("strategy_lab_service.read_service_status", return_value={}):
+                    patch("core.research.strategy_lab_service.read_service_status", return_value={}):
                 code, body = self.handler().do_GET()
         self.assertEqual(code, 200)
         self.assertEqual([item["strategy_id"] for item in body["blocked_strategies"]],
@@ -112,7 +112,7 @@ class StrategyLabApiTests(unittest.TestCase):
         engine.account_detail.assert_called_once_with("s01", limit=15)
 
     def test_generated_arm_ids_can_load_detail_without_case_conversion(self):
-        from strategy_lab_service import load_specs
+        from core.research.strategy_lab_service import load_specs
 
         strategy_ids = [item["strategy_id"] for item in load_specs()]
         self.assertTrue(any("_Dgen3_" in value for value in strategy_ids))
@@ -123,7 +123,7 @@ class StrategyLabApiTests(unittest.TestCase):
                 with patch.object(self.auth, "verify_token", return_value="admin"), \
                         patch.object(self.auth, "get_store", return_value=Mock()), \
                         patch("strategy_simulation.StrategySimulation", return_value=engine), \
-                        patch("strategy_lab_service.read_service_status", return_value={"running": True}):
+                        patch("core.research.strategy_lab_service.read_service_status", return_value={"running": True}):
                     code, body = self.handler(f"?strategy_id={strategy_id}").do_GET()
                 self.assertEqual(code, 200)
                 self.assertEqual(body["account"]["strategy_id"], strategy_id)

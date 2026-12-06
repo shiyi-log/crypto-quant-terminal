@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tools import check_frozen_strategy_identities as gate
-from strategy_lab_service import normalize_account_spec
+from core.research.strategy_lab_service import normalize_account_spec
 from strategy_simulation import execution_identity
 from tests.test_strategy_frozen_resume import FROZEN_S07, stored_account
 

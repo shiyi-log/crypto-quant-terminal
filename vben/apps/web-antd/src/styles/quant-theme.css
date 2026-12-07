@@ -1,0 +1,228 @@
+/*
+ * 量化交易终端视觉层。
+ *
+ * 设计意图：把导航和系统控件交给平台熟悉的模式，把产品识别度
+ * 放在“深海底色 + 青绿色行情信号线 + 琥珀风险提示”这组三色关系上。
+ * 业务页面只消费 --qt-* 变量，不直接写颜色，方便浅色、深色和高对比度
+ * 外观保持同一语义。
+ */
+:root {
+  --qt-ocean: #f5f8fb;
+  --qt-workspace: #ffffff;
+  --qt-raised: #eef3f7;
+  --qt-divider: #d8e2ea;
+  --qt-foreground: #152534;
+  --qt-muted: #5e7283;
+  --qt-interactive: #086f79;
+  --qt-profit: #0f876f;
+  --qt-loss: #c23e4b;
+  --qt-attention: #a66913;
+  --qt-focus: #0b7885;
+  --qt-ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Noto Sans SC", "Segoe UI", sans-serif;
+  --qt-display-font: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+    "PingFang SC", "Noto Sans SC", sans-serif;
+  --qt-data-font: "SF Mono", "Roboto Mono", ui-monospace, monospace;
+  --qt-radius-sm: 8px;
+  --qt-radius-md: 12px;
+  --qt-shadow: 0 12px 32px rgb(21 37 52 / 8%);
+
+  /* Vben/Ant Design semantic variables. Values are HSL triplets by contract. */
+  --background: 210 33% 97%;
+  --background-deep: 210 33% 95%;
+  --foreground: 208 41% 14%;
+  --card: 0 0% 100%;
+  --card-foreground: 208 41% 14%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 208 41% 14%;
+  --muted: 207 27% 94%;
+  --muted-foreground: 208 18% 38%;
+  --primary: 184 87% 25%;
+  --primary-foreground: 0 0% 100%;
+  --accent: 184 34% 91%;
+  --accent-foreground: 184 87% 21%;
+  --border: 207 24% 87%;
+  --input: 207 24% 87%;
+  --input-background: 0 0% 100%;
+  --ring: 184 87% 25%;
+  --sidebar: 210 32% 13%;
+  --sidebar-deep: 213 37% 9%;
+  --menu: var(--sidebar);
+  --header: 0 0% 100%;
+  color-scheme: light;
+}
+
+.dark,
+.dark[data-theme="custom"],
+.dark[data-theme="default"] {
+  --qt-ocean: #0a1420;
+  --qt-workspace: #101e2c;
+  --qt-raised: #15293a;
+  --qt-divider: #294153;
+  --qt-foreground: #edf5f7;
+  --qt-muted: #a8bbc6;
+  --qt-interactive: #62d7c5;
+  --qt-profit: #55d6ad;
+  --qt-loss: #ff7c81;
+  --qt-attention: #f2be62;
+  --qt-focus: #72e4d4;
+  --qt-shadow: 0 14px 34px rgb(0 0 0 / 24%);
+
+  --background: 210 34% 8%;
+  --background-deep: 210 34% 6%;
+  --foreground: 198 24% 94%;
+  --card: 210 32% 12%;
+  --card-foreground: 198 24% 94%;
+  --popover: 211 31% 14%;
+  --popover-foreground: 198 24% 94%;
+  --muted: 210 27% 17%;
+  --muted-foreground: 199 19% 70%;
+  --primary: 171 57% 61%;
+  --primary-foreground: 210 34% 8%;
+  --accent: 185 39% 20%;
+  --accent-foreground: 171 57% 78%;
+  --border: 208 26% 24%;
+  --input: 208 26% 24%;
+  --input-background: 211 31% 14%;
+  --ring: 171 57% 61%;
+  --sidebar: 211 34% 10%;
+  --sidebar-deep: 213 37% 7%;
+  --menu: var(--sidebar);
+  --header: 210 32% 12%;
+  color-scheme: dark;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  background: var(--qt-ocean);
+  color: var(--qt-foreground);
+  font-family: var(--qt-ui-font);
+  font-size: 14px;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+/* 主工作区：薄边界、稳定的层级，不用统一的浮夸圆角卡片。 */
+[data-layout-region="scroll"] {
+  background: var(--qt-ocean) !important;
+  scrollbar-color: color-mix(in srgb, var(--qt-muted) 45%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+[data-layout-region="header"] > header {
+  border-bottom-color: var(--qt-divider) !important;
+  background: color-mix(in srgb, var(--qt-workspace) 92%, transparent) !important;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 4%);
+  backdrop-filter: saturate(140%) blur(16px);
+}
+
+[data-layout-region="sidebar"] {
+  border-color: color-mix(in srgb, var(--qt-divider) 80%, transparent) !important;
+  background: var(--qt-workspace) !important;
+}
+
+[data-layout-region="sidebar"] > div {
+  background: var(--qt-workspace) !important;
+}
+
+[data-layout-region="sidebar"] [data-menu-item],
+[data-layout-region="sidebar"] [role="menuitem"] {
+  min-height: 40px;
+  border-radius: var(--qt-radius-sm);
+  color: var(--qt-muted);
+  font-size: 13px;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+[data-layout-region="sidebar"] [data-menu-item]:hover,
+[data-layout-region="sidebar"] [role="menuitem"]:hover {
+  background: color-mix(in srgb, var(--qt-interactive) 10%, transparent);
+  color: var(--qt-foreground);
+}
+
+[data-layout-region="sidebar"] [aria-current="page"],
+[data-layout-region="sidebar"] [data-active="true"] {
+  background: color-mix(in srgb, var(--qt-interactive) 16%, transparent);
+  color: var(--qt-interactive);
+  font-weight: 600;
+}
+
+[data-layout-region="header"] button,
+[data-layout-region="sidebar"] button,
+[data-layout-region="content"] button,
+[data-layout-region="header"] a,
+[data-layout-region="sidebar"] a,
+[data-layout-region="content"] a {
+  outline: none;
+}
+
+[data-layout-region="header"] button:focus-visible,
+[data-layout-region="sidebar"] button:focus-visible,
+[data-layout-region="content"] button:focus-visible,
+[data-layout-region="header"] a:focus-visible,
+[data-layout-region="sidebar"] a:focus-visible,
+[data-layout-region="content"] a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--qt-focus) 32%, transparent);
+  outline: 2px solid var(--qt-focus);
+  outline-offset: 2px;
+}
+
+/* 数据页使用等宽数字，避免价格和风险读数在刷新时跳动。 */
+[data-testid*="price"],
+[data-testid*="pnl"],
+[data-testid*="risk"],
+table,
+time,
+code {
+  font-variant-numeric: tabular-nums;
+}
+
+table code,
+pre,
+.data-value,
+[data-quantity] {
+  font-family: var(--qt-data-font);
+}
+
+@media (max-width: 720px) {
+  [data-layout-region="header"] > header {
+    backdrop-filter: none;
+  }
+
+  [data-layout-region="content"] {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  .dark {
+    --qt-divider: #5b7181;
+    --qt-muted: #d0dce3;
+  }
+
+  [data-layout-region="sidebar"] [aria-current="page"],
+  [data-layout-region="sidebar"] [data-active="true"] {
+    outline: 1px solid var(--qt-interactive);
+  }
+}

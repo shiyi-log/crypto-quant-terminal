@@ -15,7 +15,7 @@
 | 验收、审批与审计 | 汇总所属阶段的证据，输出门槛状态，记录人工批准及历史。裁定绑定环境、账户、冻结策略、阶段与轮次。 | `core/demo/policy/demo_acceptance.py`、`core/demo/evidence/demo_acceptance_service.py`、`core/research/research_ledger.py`、`core/execution/audit/trading_audit.py` | 输出可追溯的裁定与批准。展示、代码发布和启动回执各有自己的证据。审批与执行按场景显式衔接。 |
 | 持久化与外部适配 | PostgreSQL 连接、事务、仓储、版本迁移，以及交易所、文件、旧 SQLite 和 Freqtrade 的读写适配。 | `core/storage/data_store.py`、`core/demo/storage/demo_store.py`、`core/market/storage/`、`core/storage/sql/migrations/`、`core/demo/storage/sql/migrations/` | 仓储提供明确的查询、追加和原子变更能力。数据库对象按迁移域管理。旧 SQLite 交易库通过只读同步接入，私有产物通过受控路径访问。 |
 | 运维与交付 | 运行配置、服务启动与监督、健康、归档、备份恢复及代码发布。进程身份、运行回执、工作流和实际归档各提供相应证据。 | `run.py`、`core/runtime/service_supervision.py`、`core/runtime/runtime_health.py`、`tools/database_backup.py`、`.github/workflows/` | 从 `run.py` 编排启停、监督、端口、合流日志及健康检查；独立调度的研究作业按自己的状态验证。真实数据库迁移按[显式迁移流程](operations/data.md)执行。 |
-| 前端工作区 | 依业务域展示数据、收集交互和呈现状态。路由与页面配置提供导航事实，后端响应提供状态事实。 | `vben/apps/web-antd/`、`src/router/routes/core.ts`（相对前端应用） | 页面经所属域 API 客户端访问后端。固定演示与真实账户入口分开标识。金额、审批、订单和风险结论使用后端证据，页面负责映射和显示。 |
+| 前端工作区 | 依业务域展示数据、收集交互和呈现状态。路由与页面配置提供导航事实，后端响应提供状态事实。 | `vben/apps/web-antd/`、`src/main.ts`（相对前端应用） | 页面经所属域 API 客户端访问后端。当前应用只开放认证后的只读市场行情；领域页面通过各自的 API 边界读取事实。金额、审批、订单和风险结论使用后端证据，页面负责映射和显示。 |
 
 ## 2. 依赖方向与运行边界
 

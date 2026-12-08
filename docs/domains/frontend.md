@@ -1,27 +1,35 @@
 # 前端开发与验收
 
-量化页面只有一套源码：`vben/apps/web-antd/` 使用 Vue 3、TypeScript 和 Ant Design Vue。`vben/apps/backend-mock/` 仅用于开发；公共组件、表单和偏好放在 Vben 共享包，页面业务保留在量化应用内。后端路由及跨层依赖见[开发接口](../DEVELOPMENT_INTERFACES.md)。
+量化终端使用经过裁剪的官方 Vue Vben Admin v5.7.0 Ant Design 版。上游标签、固定提交和 MIT 许可见[第三方声明](../../THIRD_PARTY_NOTICES.md)。Vben 自带的示例账号、默认演示页、Mock 后端、统计脚本和其他 UI 版本已移除。
 
-## 依赖、运行和部署
+| 目录 | 责任 |
+| --- | --- |
+| `vben/apps/web-antd/src/` | 应用入口、路由、工作台导航、主题 |
+| `vben/apps/web-antd/src/session/` | 登录、会话验证、退出、401 处理 |
+| `vben/apps/web-antd/src/market/` | 行情接口合同、图表、筛选、数据质量与最近 K 线 |
+| `vben/apps/web-antd/e2e/` | 生产构建在真实浏览器中的离线验收 |
+| `vben/internal/` 与 `vben/packages/` | 保留的 Vben 工具和基础包；业务代码放在应用内 |
 
-Node.js 版本由 `vben/.node-version` 指定，pnpm 版本由 `vben/package.json` 的 `packageManager` 指定。从仓库根目录安装锁定依赖并构建：
+新增业务域在 `src/` 下建立目录，按领域拆分 API 边界、状态和页面。应用壳负责路由与会话，页面不直接访问数据库或交易所。共享模块从实际复用需求提取。接口与依赖边界见[开发接口](../DEVELOPMENT_INTERFACES.md)。
+
+## 构建与启动
+
+Node.js 版本取自 `vben/.node-version`，pnpm 取自 `vben/package.json` 的 `packageManager`。使用对应版本，在仓库根目录执行：
 
 ```sh
 pnpm --dir vben install --frozen-lockfile
 uv run python run.py build
+uv run python run.py start auth web
 ```
 
-`run.py build` 先检查类型，再生产构建并发布静态文件。源码构建输出为 `vben/apps/web-antd/dist/`，本机服务使用生成的 `web/`，发布归档使用 `web-dist/`。生成目录不提交。浏览器优先经同源代理访问后端，避免固定后端端口。站点启动、实际端口和日志使用[运维入口](../OPERATIONS.md)。
+`run.py build` 检查类型、生产构建并发布静态文件。`vben/apps/web-antd/dist/` 是构建产物，`web/` 是本机服务目录，`web-dist/` 是发布包内的静态产物。这三个目录均由构建或发布流程生成。实际访问地址和日志由 [run.py 运维入口](../OPERATIONS.md)打印。
 
-仅在需要 Vite 热更新时运行开发服务器。先用 `uv run python run.py status auth` 确认本工作区认证代理的实际端口，再将该端口传给 `QUANT_DEV_AUTH_PORT`；Vite 只接受 `8888–9000` 内的值，开发代理映射 `/ftapi`。开发服务器独立于托管前端，认证代理端口改变后重启 Vite。测试和 CI 使用公开的 `vben/apps/web-antd/.env.example` 默认值，不读取私有配置。
+## 真实数据与交互
 
-## 交互与数据契约
-
-- 环境、数据采样时间、数据来源、风险状态先于收益。演示值必须明示为样例；缺失、过期、部分加载和未知值不得用零或“成功”代替。
-- 受理、成交、原生保护和对账是不同状态；不能把请求响应当作成交或批准。演示页面不发送交易请求，操作资格遵循后端风险边界。
-- 刷新期间保留上次已知且明确标注的事实；会话或任务切换时丢弃迟到的旧响应。订单与验收查询以发起请求时的会话为准。
-- Decimal 权益、价格及数量保留接口字符串精度，不用 JS 浮点把长金额截短。金额右对齐，状态以文字配合颜色或图标表达。
-- 桌面工作区保留导航、核心图表/表格和常驻风险证据；窄屏采用可访问的导航与视图切换，表格自身可横向滚动。保持键盘焦点可见、Escape 返回焦点及减少动态效果偏好；不为加载、失败或权限状态添加假的认证或修复入口。
+- 同源 `/auth/login`、`/auth/me`、`/auth/logout` 保持原有合同。会话凭据仅保存在当前标签页的会话存储中，刷新时重新核对身份。权限由后端决定。
+- `GET /api/locals/klines` 读取 Binance 永续 K 线快照；快照可能包含未收盘 K 线。`GET /api/locals/ohlcv` 读取本地 PostgreSQL 归档。界面标明来源、浏览器收到数据时间和最近 K 线时间。行情只读指页面没有交易写操作；快照服务可能按原有流程入库。
+- 空归档、会话到期、禁止访问、服务失败、响应不合约和数据过期各有可见状态。失效或换范围时，旧请求不能覆盖新选择。图表配有最近 K 线表，键盘可操作；窄屏可使用筛选与查看详情。
+- 当前交付只覆盖市场行情。账户、订单流、研究和运行状态须逐个接入真实合同后再开放导航。新增金额、费率、数量和风险主张继续遵循[代码规范](../CODE_STANDARDS.md)。
 
 ## 合入前验证
 
@@ -33,6 +41,4 @@ pnpm --dir vben/apps/web-antd exec playwright install chromium
 pnpm --dir vben/apps/web-antd run test:e2e
 ```
 
-CI 在隔离 runner 安装锁定的 Chromium 及系统依赖。Playwright 从真实生产 `dist` 读取内容，覆盖桌面 1920/1440、平板 768 和手机 390 的布局，以及认证、读取失败、迟到响应、精度和工作区导航。夹具拦截外部及未预期请求，只使用本地合成数据；不启动托管服务，也不证明真实交易或资金验收。浏览器截图、HTML 报告和失败 trace 放在 `output/playwright/` 下，由 CI 归档。
-
-设计原型和历史页面验收见[重构前的文档快照](https://github.com/shiyi-log/crypto-quant-terminal/tree/9f590794c091cfb47ddda5af35130c5c2d2c8d85/docs)。当前发布门禁以[发布流程](../RELEASE_PROCESS.md)和 CI 为准。
+浏览器测试加载生产构建并拦截全部请求，离线覆盖会话、读取异常、空归档和移动布局。CI 归档截图及失败记录。真实 Binance、PostgreSQL 和生产账号验收必须另有运行证据。需要回退时，重新构建上一版本或恢复此前保留的静态产物。

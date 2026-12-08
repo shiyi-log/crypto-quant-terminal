@@ -11,8 +11,7 @@
 
 - Upstream: https://github.com/vbenjs/vue-vben-admin
 - License: MIT; the original notice is preserved in `vben/LICENSE`.
-- Imported source baseline: `d27a5b8`.
-- The `vben/` directory includes local quant-terminal customizations. It is tracked as source by this root repository, rather than as a submodule.
-- The previous nested Git metadata is preserved locally under the root Git metadata for recoverability and is not published.
+- Imported source baseline: `v5.7.0` (`63a38dce49ba109f61607994e21ba921d8e970e9`).
+- The `vben/` directory is tracked in this repository. It contains the Ant Design application and the selected upstream packages. The pnpm lockfile records this reduced workspace.
 
-Dependencies retain their respective licenses. Package dependency declarations and the pnpm lockfile are preserved with the upstream source.
+Dependencies retain their respective licenses.

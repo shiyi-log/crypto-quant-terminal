@@ -1,32 +1,43 @@
-import { initPreferences } from '@vben/preferences';
-import { unmountGlobalLoading } from '@vben/utils';
+import { createApp } from 'vue';
+import { createRouter, createWebHashHistory } from 'vue-router';
 
-import { overridesPreferences, preferencesExtension } from './preferences';
+import App from './app.vue';
+import LoginView from './session/LoginView.vue';
+import { createSession } from './session/session';
 
-/**
- * 应用初始化完成之后再进行页面加载渲染
- */
-async function initApplication() {
-  // name用于指定项目唯一标识
-  // 用于区分不同项目的偏好设置以及存储数据的key前缀以及其他一些需要隔离的数据
-  const env = import.meta.env.PROD ? 'prod' : 'dev';
-  const appVersion = import.meta.env.VITE_APP_VERSION;
-  const namespace = `${import.meta.env.VITE_APP_NAMESPACE}-${appVersion}-${env}`;
+import 'ant-design-vue/dist/reset.css';
+import './shell.css';
 
-  // app偏好设置初始化
-  await initPreferences({
-    extension: preferencesExtension,
-    namespace,
-    overrides: overridesPreferences,
-  });
-
-  // 启动应用并挂载
-  // vue应用主要逻辑及视图
-  const { bootstrap } = await import('./bootstrap');
-  await bootstrap(namespace);
-
-  // 移除并销毁loading
-  unmountGlobalLoading();
+let storage: Storage | undefined;
+try {
+  storage = window.sessionStorage;
+} catch {
+  // 无法访问浏览器会话存储时，仍允许在当前页面登录。
 }
+const session = createSession(storage);
+const router = createRouter({
+  // run.py 的静态服务只托管产物，不依赖服务端的路由重写。
+  history: createWebHashHistory(import.meta.env.VITE_BASE),
+  routes: [
+    { path: '/', redirect: { name: 'market' } },
+    { path: '/login', name: 'login', component: LoginView },
+    {
+      path: '/market',
+      name: 'market',
+      component: () => import('./market/MarketWorkspace.vue'),
+    },
+    // 旧版量化页面保存在 Git 历史；原书签直接进入可用的行情页。
+    { path: '/:pathMatch(.*)*', redirect: () => ({ name: 'market', query: {} }) },
+  ],
+});
+router.beforeEach((to) => {
+  if (to.name === 'market' && session.state.value.status === 'anonymous') {
+    return { name: 'login', replace: true };
+  }
+  if (to.name === 'login' && session.state.value.status === 'active') {
+    return { name: 'market', replace: true };
+  }
+});
 
-initApplication();
+createApp(App, { session }).use(router).mount('#app');
+void session.restore();

@@ -42,7 +42,7 @@
 | `web/` | 本机静态部署目录，由 `run.py build` 从构建输出部署并写入运行时 API 配置 |
 | `web-dist/` | CD 在发布归档内附带的前端构建输出 |
 
-后三项都是生成目录。`vben/apps/` 只保留量化前端和开发用的 `backend-mock`；四套闲置 Web 模板已移除。`vben/playground/`、`vben/packages/` 和 `vben/internal/` 保留，用于组件演示和共享构建、运行依赖。
+后三项都是生成目录。`vben/apps/web-antd/` 是唯一业务应用；`vben/packages/` 和 `vben/internal/` 只保留实际依赖的官方 Vben 包。目录边界见[前端开发与验收](domains/frontend.md)。
 
 ## 根目录允许的文件
 

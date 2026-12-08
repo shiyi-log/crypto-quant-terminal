@@ -12,13 +12,13 @@
 | 行情与数据 | [market_live.py](../core/market/market_live.py) 处理浏览器实时订阅，[market_stream.py](../core/market/collection/market_stream.py) 负责采集、归档、缺口及恢复。[data_store.py](../core/storage/data_store.py) 同时持有连接池、通用文档、行情、账户及业务读写。 | 分别固定实时和归档契约，从一条订单流只读查询提取仓储边界。 |
 | 研究与账本 | [research_registry_store.py](../core/research/research_registry_store.py) 继承 Demo 存储。协议、统计、产物和存储有独立模块，但有跨域账户和 SQL 耦合。[research_two_stage.py](../core/research/research_two_stage.py) 的 v2 留出入口仍拒绝执行票据。 | 先迁研究注册表读取和事务组装，保持原账本与 v2 拒绝合同。 |
 | 风险、执行与 Demo | [core/execution](../core/execution) 内的计算与档位规则，与 [demo_execution_service.py](../core/demo/runtime/demo_execution_service.py)、[demo_runner_controller.py](../core/demo/runtime/demo_runner_controller.py) 的账户协调职责不同。部分存储层复用跨模块私有函数。 | 先厘清精确强平、档位和费用等合同，再逐步整理 Demo writer 的账户持久化和恢复边界。 |
-| 前端 | [当前路由](../vben/apps/web-antd/src/router/routes/core.ts) 的公开预览使用固定样本，历史别名指向预览。认证入口、Vben 客户端和 Freqtrade 裸响应仍有各自合同。 | 先分离预览样本和业务接口 DTO，选择一条只读业务流程开启真实数据接入。 |
+| 前端 | 官方 Vben v5.7.0 已重建应用基线。登录和市场行情使用既有同源合同，前端不附带演示数据。 | 基线验收后依次接入订单流、运行与数据质量、账户只读、研究；实时推送独立验收。 |
 
 每个切片开始前，以目标分支的明确提交为基线复跑相关合同，记录环境、命令、实测结果、已知失败及跳过项。强平用例若有差异，先复核档位边界、公式和精度口径，再单独评审行为或断言的修订。与本切片无关的本地改动应独立保全。
 
 ## 执行顺序
 
-`R0` 产出合同基线。`R1` 迁一条 HTTP 只读入口，`R2` 沿同一条调用链迁行情查询。`R3` 分成注册表查询和事务两次评审，`R4` 分成执行计算与 Demo writer 合同两次评审。`R5` 可先做前端纯预览拆分，真实只读接线依赖后端同一路由具备合同证据。`R6` 在调用方和发布版本完成迁移后逐项退役。每次增加一个有效的目标入口，就更新同一功能的所有者和旧入口退出条件。
+`R0` 产出合同基线。`R1` 迁一条 HTTP 只读入口，`R2` 沿同一条调用链迁行情查询。`R3` 分成注册表查询和事务两次评审，`R4` 分成执行计算与 Demo writer 合同两次评审。`R5` 按前端领域交付真实入口，每个入口接入前要有后端合同证据。`R6` 在调用方和发布版本完成迁移后逐项退役。每次增加一个有效的目标入口，就更新同一功能的所有者和旧入口退出条件。
 
 ### R0｜冻结可复验基线
 
@@ -53,9 +53,9 @@
 
 ### R5｜前端按业务归属接线
 
-- **首个 PR** 选 `vben/apps/web-antd/src/views/preview/DeskPreview.vue` 的一块展示功能，明确固定样本归属和组件输入，复用现有展示组件及预览测试。公开 `DemoPreview.vue` 继续读取静态样本。后续真实只读页面采用认证路由和明确的数据来源，选择已在 `R1/R2` 核对的订单流统计作为首条业务链。沿用 `src/api/request.ts` 与 Freqtrade 客户端的各自序列化合同。
-- **前置与验收** 预览拆分在 `R0` 后即可开始。真实接线须有已验证接口、身份、授权和响应样本。运行 Vitest、类型检查、构建，从真实 `dist` 跑 `e2e/demo-preview.spec.ts`、`e2e/legacy-removal.spec.ts` 和相关业务 fixture，确认公开预览无账户调用。真实用例覆盖空、未授权、错误、过期请求切换、账户隔离；截图为显示证据，合成 fixture 的范围单独记载。
-- **回退与退役** 保持独立路由注册，切回既有预览和兼容别名。真实页面数据源和操作入口按功能逐项开启。旧前端目录和 API 客户端只在路由、菜单、外部入口与浏览器检查都确认无引用后移除。
+- **已建基线**：替换旧应用，用 `src/session/` 接认证、`src/market/` 接 Binance 快照和 PostgreSQL 归档。运行入口继续使用 `run.py`，仅保留一个前端构建链。
+- **接入顺序**：订单流统计与数据质量 → 运行状态 → 账户只读 → 研究投影。每次先确认真实 API、身份、单位和错误合同，再开放对应导航。一条实时 WebSocket 链单独补重连、去重、补缺与延迟标识。任何交易写入另行评审。
+- **验收与回退**：运行单测、类型检查、构建及 `e2e/terminal.spec.ts`；基于已有认证服务验真实字段、来源和数据时间。离线请求桩不能证明真实运行。保留旧构建快照用于回退，源码从 Git 历史恢复。见[前端开发与验收](domains/frontend.md)。
 
 ### R6｜退役旧入口与复查依赖
 

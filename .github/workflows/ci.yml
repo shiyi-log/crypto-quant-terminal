@@ -122,7 +122,8 @@ jobs:
 
   frontend:
     name: 前端类型检查与生产构建
-    runs-on: ubuntu-latest
+    # 锁定的 Playwright 1.60 支持 Ubuntu 24.04；26.04 尚无 Chromium 构建。
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: 检出源码
@@ -145,15 +146,8 @@ jobs:
       - name: 安装锁定的前端依赖
         run: pnpm --dir vben install --frozen-lockfile
 
-      - name: 使用公开的前端环境配置
-        run: >-
-          python3 -c "from pathlib import Path;
-          from shutil import copyfile;
-          root = Path('vben/apps/web-antd');
-          copyfile(root / '.env.example', root / '.env')"
-
       - name: 执行全部前端单元测试
-        # 包含量化、认证、共享表单及偏好；所有测试均使用离线事实。
+        # 使用隔离测试数据，覆盖量化业务和工作区共用组件。
         run: pnpm --dir vben run test:unit
 
       - name: 检查业务前端类型

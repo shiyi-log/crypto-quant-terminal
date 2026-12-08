@@ -1080,8 +1080,12 @@ def deploy_frontend(root: Path = ROOT, api_url: str | None = None, *,
     try:
         shutil.copytree(dist, stage)
         configs = list(stage.glob("_app-config*.js"))
+        # 新版 Vben 使用固定文件名；旧版归档仍使用带哈希的文件名。
+        vben_config = stage / "_app.config.js"
+        if vben_config.is_file():
+            configs.append(vben_config)
         if not configs:
-            raise RuntimeError("前端产物缺少运行时配置 _app-config*.js")
+            raise RuntimeError("前端产物缺少运行时配置 _app.config.js 或 _app-config*.js")
         target_url = api_url or os.getenv("API_URL", "/api")
         for config in configs:
             content = config.read_text(encoding="utf-8")

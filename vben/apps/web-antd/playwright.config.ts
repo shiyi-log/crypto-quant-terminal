@@ -1,31 +1,21 @@
 import { defineConfig } from '@playwright/test';
 
-/** 直接加载真实 dist 和合成 API；全部请求经 fixture 处理，不启动本地服务。 */
+// 使用真实生产产物和隔离的合成接口响应；不启动服务，也不连接网络。
 export default defineConfig({
   testDir: './e2e',
-  testMatch: '**/*.spec.ts',
-  fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
-  retries: 0,
   workers: 1,
-  timeout: 30_000,
-  expect: { timeout: 10_000 },
   outputDir: '../../../output/playwright/refactor-ci',
   reporter: [
     ['list'],
-    [
-      'html',
-      {
-        open: 'never',
-        outputFolder: '../../../output/playwright/refactor-ci-report',
-      },
-    ],
+    ['html', { open: 'never', outputFolder: '../../../output/playwright/refactor-ci-report' }],
   ],
   use: {
-    baseURL: process.env.QUANT_E2E_BASE_URL || 'http://quant-e2e.invalid',
+    baseURL: 'http://quant-e2e.invalid',
     browserName: 'chromium',
-    channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
     headless: true,
+    locale: 'zh-CN',
+    timezoneId: 'UTC',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     serviceWorkers: 'block',

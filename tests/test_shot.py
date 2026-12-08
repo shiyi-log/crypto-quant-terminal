@@ -120,54 +120,49 @@ def screenshot_cli(monkeypatch, tmp_path):
     )
 
 
-def test_default_screenshots_use_canonical_routes_and_only_authenticate_orderflow(screenshot_cli):
+def test_default_screenshot_is_login_without_authentication(screenshot_cli):
     assert screenshot_cli.invoke() == 0
     origin = 'http://127.0.0.1:8941'
-    assert screenshot_cli.navigations == [
-        (origin + '/#/quant/demo-preview?preview=desk&workspace=desk', None, None),
-        (origin + '/#/quant/demo-preview?preview=research&workspace=research', None, None),
-        (origin + '/#/quant/demo-preview?preview=governance&workspace=operations', None, None),
-        (origin + '/#/market/orderflow-stats', 'synthetic-token', origin),
-    ]
-    assert screenshot_cli.logins == [origin]
+    assert screenshot_cli.navigations == [(origin + '/#/login', None, None)]
+    assert screenshot_cli.logins == []
 
 
-@pytest.mark.parametrize('target', ['desk-preview', '/quant/demo-preview?preview=research&workspace=orderflow'])
+@pytest.mark.parametrize('target', ['login', '/login?variant=mobile'])
 def test_public_screenshot_does_not_request_an_auth_token(screenshot_cli, target):
     assert screenshot_cli.invoke(target) == 0
     assert screenshot_cli.logins == []
 
 
 def test_retired_screenshot_key_fails_before_launch_even_with_valid_pages(screenshot_cli, capsys):
-    assert screenshot_cli.invoke('orderflow-stats', 'market') == 2
+    assert screenshot_cli.invoke('market', 'orderflow-stats') == 2
     message = capsys.readouterr().err
-    assert 'market' in message and '已退役' in message
+    assert 'orderflow-stats' in message and '已退役' in message
     assert screenshot_cli.browser_launches == []
     assert screenshot_cli.logins == []
 
 
 def test_screenshot_accepts_an_explicit_hash_route_with_query(screenshot_cli):
-    assert screenshot_cli.invoke('/profile?tab=settings') == 0
+    assert screenshot_cli.invoke('/market?tab=settings') == 0
     assert screenshot_cli.navigations == [(
-        'http://127.0.0.1:8941/#/profile?tab=settings', 'synthetic-token', 'http://127.0.0.1:8941',
+        'http://127.0.0.1:8941/#/market?tab=settings', 'synthetic-token', 'http://127.0.0.1:8941',
     )]
 
 
 def test_protected_preset_never_forwards_managed_token_to_another_origin(screenshot_cli):
-    assert screenshot_cli.invoke('orderflow-stats', '--fe', 'https://preview.example.test') == 0
+    assert screenshot_cli.invoke('market', '--fe', 'https://preview.example.test') == 2
     assert screenshot_cli.logins == []
-    assert screenshot_cli.navigations == [('https://preview.example.test/#/market/orderflow-stats', None, None)]
+    assert screenshot_cli.browser_launches == []
 
 
 def test_explicit_route_values_reach_browser_without_leaking_to_output(screenshot_cli, capsys):
-    route = '/history/synthetic-record-identifier?token=synthetic-query-marker#synthetic-fragment'
+    route = '/login?record=synthetic-record-identifier&token=synthetic-query-marker#synthetic-fragment'
     second = route.replace('synthetic-query-marker', 'synthetic-second-marker')
-    assert screenshot_cli.invoke('desk-preview', route, second) == 0
+    assert screenshot_cli.invoke('login', route, second) == 0
     assert [url for url, _, _ in screenshot_cli.navigations][1:] == [
         'http://127.0.0.1:8941/#' + route, 'http://127.0.0.1:8941/#' + second,
     ]
     preset, first_name, second_name = screenshot_cli.filenames
-    assert preset == 'desk-preview.png'
+    assert preset == 'login.png'
     assert first_name != second_name
     output = capsys.readouterr().out
     for marker in ('synthetic-record-identifier', 'synthetic-query-marker',
@@ -182,7 +177,19 @@ def test_screenshot_error_only_reports_type_and_next_step(screenshot_cli, monkey
         raise OSError('synthetic-capture-details')
 
     monkeypatch.setattr(shot, 'capture', fail_capture)
-    assert screenshot_cli.invoke('desk-preview') == 1
+    assert screenshot_cli.invoke('login') == 1
     output = capsys.readouterr().out
     assert '截图失败' in output and '请检查' in output and 'OSError' in output
     assert 'synthetic-capture-details' not in output
+
+
+@pytest.mark.parametrize('route', ['/quant/demo-preview', '/market/orderflow-stats', '/profile', '//other.test/market'])
+def test_targets_removed_from_spa_are_rejected_before_launch(screenshot_cli, route):
+    assert screenshot_cli.invoke(route) == 2
+    assert screenshot_cli.browser_launches == []
+
+
+def test_market_capture_fails_before_chrome_without_a_local_session(screenshot_cli, monkeypatch):
+    monkeypatch.setattr(shot, 'fetch_token', lambda _: None)
+    assert screenshot_cli.invoke('market') == 1
+    assert screenshot_cli.browser_launches == []

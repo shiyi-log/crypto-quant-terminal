@@ -8,9 +8,9 @@
 | --- | --- | --- |
 | `core/runtime/serve_web.py` | 供应前端静态文件，按路径转发 `/auth/*` 和 `/api/*` 到认证代理。当前静态代理处理 GET、HEAD、POST、PUT、DELETE 和 OPTIONS。 | 保留同源浏览器入口。新接口沿既有代理链验证，新增 HTTP 方法时同时核对代理和后端。WebSocket 使用独立入口。见[静态服务](../core/runtime/serve_web.py)。 |
 | 认证代理的 `/auth/*` 和 `/api/locals/*` | 认证以及本地业务路由共用 `Handler`。部分入口按路径前缀分派。现有迭代查询使用 Bearer，返回裸 JSON。Demo 路由先于通用代理分派，并经专用 guard。 | 用精确方法和路径匹配切出领域路由。把原认证、方法、参数、响应及错误状态保留在兼容层。陌生的新量化路由在自己的命名空间结束分派。见[认证和本地路由](../core/api/auth_service.py)、[迭代投影](../core/api/iterations_api.py)及[Demo 路由](../core/demo/demo_api.py)。 |
-| 订单流读取 | 登录后的 `/market/orderflow-stats` 页面经[订单流客户端](../vben/apps/web-antd/src/api/orderflow/index.ts)读取 `GET /api/quant/v1/market/orderflow/surge-stats`。统计归行情数据域，由认证入口验会话，读取 PostgreSQL 的订单流观测与成熟结果。 | 两个旧统计 URL 复用同一校验和投影；列表和详情保留原路由。见下方合同及[订单流 HTTP 测试](../tests/test_orderflow_api.py)。 |
-| Freqtrade `/api/v1/*`、`/api/web/v1/*` | 分别供交易引擎和研究实例访问。第二条路径转发前去除 `/web`。Freqtrade 使用裸 JSON，`ftClient` 也承担部分已有 `/locals/*` 请求。认证代理代持上游凭据，受控交易写入按门禁和审计处理。 | 保留在上游适配器，维护两类实例的请求范围。新增量化用例通过领域客户端访问。见[代理实现](../core/api/auth_service.py)、[Freqtrade 客户端](../vben/apps/web-antd/src/api/freqtrade/client.ts)及[现有 API 调用](../vben/apps/web-antd/src/api/freqtrade/index.ts)。 |
-| 前端通用 `requestClient` | `request.ts` 按 Vben 的 `{code,data}` 信封和成功码 `0` 解包。应用会话的失效处理会核对请求发出时的令牌。 | 量化 API 客户端单独声明裸 JSON 的请求和响应类型，复用认证与传输机制。Vben 和 Freqtrade 的解包规则在各自的适配器处理。见[Vben 请求层](../vben/apps/web-antd/src/api/request.ts)。 |
+| 订单流读取 | `GET /api/quant/v1/market/orderflow/surge-stats` 由认证入口验会话，读取 PostgreSQL 的订单流观测与成熟结果。当前行情页尚未消费此接口。 | 两个旧统计 URL 复用同一校验和投影；列表和详情保留原路由。见下方合同及[订单流 HTTP 测试](../tests/test_orderflow_api.py)。 |
+| Freqtrade `/api/v1/*`、`/api/web/v1/*` | 分别代理交易与研究实例；第二条路径转发前去除 `/web`。认证代理代持上游凭据，受控交易写入按门禁和审计处理。 | 当前应用未接入账户或交易请求。见[代理实现](../core/api/auth_service.py)。 |
+| 行情前端 | [行情客户端](../vben/apps/web-antd/src/market/market-feed.ts)只从同源读取 `GET /api/locals/klines` 与 `GET /api/locals/ohlcv`。请求携带当前会话 Bearer，响应核对交易对、周期、来源和 K 线结构。 | 两个接口返回裸 JSON；区分无记录、过期、失效与服务错误。新接口复用已有传输约束，解码和状态留在所属领域。 |
 | `core/market/market_live.py` | `/ws/market` 提供图表行情，`/health` 提供进程内部状态；图表用历史快照加增量更新。`core/market/collection/market_stream.py` 负责独立的市场采集与持久化。 | 图表推送、历史读和入库只能通过约定的事件或查询数据交接。保持已有订阅、首帧鉴权及恢复行为。见[实时行情实现](../core/market/market_live.py)与[行情采集说明](domains/market.md)。 |
 | `run.py`、回测包装器 | `run.py` 管理服务生命周期和数据库操作。`bot/run_backtest_task.py` 启动隔离回测并产出运行证据。 | 保留子命令、参数、退出码和机器可读结果。调度完成后通过已有证据入口报告验收。见[本机运维](OPERATIONS.md)与[回测证据](domains/research.md)。 |
 | Demo 命令账本及 writer | `DemoCommandStore` 已实现被动命令入账、读取和单次领取。仓库有 writer 实现与组合入口。当前 Demo HTTP 的控制路径沿用原控制器，账本提交与查询的 HTTP 合同尚未接线。 | 接线前明确账户所有权、冻结绑定和旧入口的迁移顺序。见[命令账本](domains/demo-execution.md)、[writer 组成](../core/demo/runtime/demo_writer_composition.py)和[旧 HTTP 控制器](../core/demo/demo_api.py)。 |
@@ -93,5 +93,5 @@
 
 1. PR 先列出现有调用方、权威数据、边界变化和新增或变更合同。已有字段的删除、改名、类型或单位变化、权限变化及错误语义变化需要兼容策略。可选新增字段也需确认旧客户端会忽略。枚举扩展前验证客户端能处理未知值。
 2. 对旧入口先留合同用例。可用同一底层用例提供旧映射和新映射，选择一条真实调用链迁移。读路径可以离线对照，写路径必须核对只存在一个执行权威。回退保留可重放数据与证据，兼容层退役条件写入重构计划。
-3. 验证至少覆盖受影响的成功场景和失败边界。涉及认证与路由时核对无会话、权限不足、未知路径、错误方法与代理边界；涉及精确业务值时核对类型、舍入、空值与阈值；涉及命令时核对事务失败、精确重试、冲突、并发、超时和未知结果；涉及页面时核对过期会话、迟到响应、真实零值与未知状态。参见[Demo HTTP 测试](../tests/test_binance_demo_api.py)、[命令账本测试](../tests/test_demo_command_store.py)、[writer 测试](../tests/test_demo_writer.py)及[前端会话测试](../vben/apps/web-antd/src/api/__tests__/session.test.ts)。
+3. 验证至少覆盖受影响的成功场景和失败边界。涉及认证与路由时核对无会话、权限不足、未知路径、错误方法与代理边界；涉及精确业务值时核对类型、舍入、空值与阈值；涉及命令时核对事务失败、精确重试、冲突、并发、超时和未知结果；涉及页面时核对过期会话、迟到响应、真实零值与未知状态。参见[Demo HTTP 测试](../tests/test_binance_demo_api.py)、[命令账本测试](../tests/test_demo_command_store.py)、[writer 测试](../tests/test_demo_writer.py)及[前端会话测试](../vben/apps/web-antd/src/session/session.test.ts)。
 4. 用仓库现有 CI 验证改动，数据库契约使用独立 PostgreSQL 与隔离 schema，浏览器验证以真实构建和离线夹具覆盖交互。交接记录实际命令、证据、失败和跳过项。接线和生产启用状态各自归档。见[PR 流程](PROJECT_STANDARDS.md#5-pull-request-流程)。

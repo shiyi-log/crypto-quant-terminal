@@ -1,0 +1,390 @@
+:root {
+  color-scheme: light dark;
+  --qt-bg: #edf2f7;
+  --qt-surface: #fff;
+  --qt-ink: #10243b;
+  --qt-muted: #53657a;
+  --qt-border: #d2dce7;
+  --qt-field-border: #788da4;
+  --qt-accent: #285cd6;
+  --qt-selected: #e6edff;
+  --qt-positive: #107054;
+  --qt-negative: #a33b46;
+  --qt-warning: #835713;
+  --qt-brand: #132f50;
+  --qt-brand-ink: #eff6ff;
+  --qt-brand-rule: #2a4a6d;
+  --qt-login-border: var(--qt-border);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --qt-bg: #101923;
+    --qt-surface: #182433;
+    --qt-ink: #e9f0f8;
+    --qt-muted: #a9bdd2;
+    --qt-border: #34485e;
+    --qt-field-border: #6f859c;
+    --qt-accent: #9ab6ff;
+    --qt-selected: #253a60;
+    --qt-positive: #73dcb7;
+    --qt-negative: #f4a4ac;
+    --qt-warning: #f0c477;
+    --qt-brand: #1b3b60;
+    --qt-brand-rule: #365678;
+    --qt-login-border: #4b6179;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --qt-muted: var(--qt-ink);
+    --qt-border: var(--qt-field-border);
+  }
+}
+
+html {
+  min-height: 100%;
+  background: var(--qt-bg);
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  color: var(--qt-ink);
+  background: var(--qt-bg);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+#app :focus-visible {
+  outline: 2px solid var(--qt-accent);
+  outline-offset: 3px;
+}
+
+.terminal-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.65rem;
+  background: var(--qt-brand);
+  color: var(--qt-brand-ink);
+}
+
+.terminal-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 1rem;
+  font-weight: 720;
+}
+
+.terminal-login,
+.terminal-session {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+
+.terminal-login-frame {
+  display: grid;
+  grid-template-columns: minmax(16rem, 0.92fr) minmax(18rem, 1.08fr);
+  width: min(100%, 54rem);
+  overflow: hidden;
+  border: 1px solid var(--qt-login-border);
+  border-radius: 1.5rem;
+  background: var(--qt-surface);
+}
+
+.terminal-login-identity {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 1.5rem;
+  min-width: 0;
+  padding: clamp(1.75rem, 5vw, 3.5rem);
+  background: var(--qt-brand);
+  color: var(--qt-brand-ink);
+}
+
+.terminal-login-identity .terminal-brand .terminal-mark {
+  border: 1px solid var(--qt-brand-rule);
+}
+
+.terminal-login-identity p {
+  margin: 0;
+  font-size: clamp(1.9rem, 3vw, 2.55rem);
+  font-weight: 650;
+  line-height: 1.24;
+}
+
+/* 此处是烛线标识，只做品牌识别，不显示任何模拟行情。 */
+.terminal-login-monogram {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 10rem;
+  background-image: linear-gradient(to bottom, var(--qt-brand-rule) 1px, transparent 1px), linear-gradient(to right, var(--qt-brand-rule) 1px, transparent 1px);
+  background-size: 1.6rem 1.6rem;
+  background-position: center;
+  -webkit-mask-image: radial-gradient(ellipse, #000 42%, transparent 78%);
+  mask-image: radial-gradient(ellipse, #000 42%, transparent 78%);
+}
+
+.terminal-login-monogram .terminal-mark {
+  width: 7rem;
+  height: 7rem;
+  border: 1px solid var(--qt-brand-rule);
+  border-radius: 1.4rem;
+}
+
+.terminal-login-monogram svg {
+  width: 5.25rem;
+  height: 5.25rem;
+}
+
+.terminal-login-panel {
+  align-self: center;
+  padding: clamp(1.75rem, 5vw, 3.5rem);
+}
+
+.terminal-login-intro {
+  margin-bottom: 1.65rem;
+}
+
+.terminal-login-intro h1,
+.terminal-session h1 {
+  margin: 0;
+  color: var(--qt-ink);
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-weight: 720;
+  line-height: 1.25;
+}
+
+.terminal-login-intro p,
+.terminal-session p {
+  margin: 0.65rem 0 0;
+  color: var(--qt-muted);
+}
+
+.terminal-login-form,
+.terminal-login-field {
+  display: grid;
+  gap: 1rem;
+}
+
+.terminal-login-field {
+  gap: 0.4rem;
+}
+
+.terminal-login-field label {
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.terminal-login-field input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--qt-field-border);
+  border-radius: 0.6rem;
+  background: var(--qt-surface);
+  color: var(--qt-ink);
+  font: inherit;
+}
+
+.terminal-login-form > button {
+  min-height: 2.75rem;
+  margin-top: 0.3rem;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.terminal-login-feedback {
+  margin: 0;
+  color: var(--qt-negative);
+  font-size: 0.9rem;
+}
+
+.terminal-session-body {
+  width: min(100%, 31rem);
+  padding: clamp(1.5rem, 5vw, 2.75rem);
+  border: 1px solid var(--qt-border);
+  border-radius: 1.2rem;
+  background: var(--qt-surface);
+}
+
+.terminal-session-body h1 {
+  margin-top: 1.1rem;
+}
+
+.terminal-session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1.25rem;
+}
+
+.terminal-shell {
+  display: grid;
+  grid-template-areas: 'rail toolbar' 'rail main';
+  grid-template-columns: clamp(10rem, 12vw, 12rem) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+}
+
+.terminal-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: 1.65rem;
+  min-width: 0;
+  padding: 0.75rem;
+  border-inline-end: 1px solid var(--qt-border);
+  background: var(--qt-surface);
+}
+
+.terminal-rail .terminal-brand {
+  margin: 0.1rem 0.25rem;
+}
+
+.terminal-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.55rem;
+  color: var(--qt-accent);
+  font-size: 0.9rem;
+  font-weight: 660;
+  text-decoration: none;
+}
+
+.terminal-nav-item:hover,
+.terminal-nav-item[aria-current='page'] {
+  background: var(--qt-selected);
+  color: var(--qt-accent);
+}
+
+.terminal-nav-item svg {
+  flex: none;
+}
+
+.terminal-rail-caption {
+  margin: auto 0.3rem 0.5rem;
+  color: var(--qt-muted);
+  font-size: 0.81rem;
+}
+
+.terminal-toolbar {
+  grid-area: toolbar;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  min-width: 0;
+  padding: 0.62rem clamp(1rem, 2.4vw, 2.2rem);
+  border-bottom: 1px solid var(--qt-border);
+  background: var(--qt-surface);
+}
+
+.terminal-toolbar-label {
+  color: var(--qt-muted);
+  font-size: 0.9rem;
+  font-weight: 620;
+}
+
+.terminal-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 0.9rem;
+  min-width: 0;
+}
+
+.terminal-account-name {
+  overflow-wrap: anywhere;
+  color: var(--qt-ink);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.terminal-quiet-button {
+  min-height: 2.75rem;
+  box-shadow: none;
+}
+
+.terminal-main {
+  grid-area: main;
+  min-width: 0;
+  padding: clamp(1rem, 2.4vw, 2.2rem);
+}
+
+.terminal-skip {
+  position: fixed;
+  z-index: 10;
+  top: 0.5rem;
+  left: 0.5rem;
+  transform: translateY(-150%);
+  padding: 0.65rem;
+  border-radius: 0.5rem;
+  background: var(--qt-surface);
+  color: var(--qt-accent);
+}
+
+.terminal-skip:focus {
+  transform: translateY(0);
+}
+
+@media (max-width: 46rem) {
+  .terminal-login-frame {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 31rem;
+  }
+
+  .terminal-login-identity {
+    display: block;
+    padding: 1rem 1.5rem;
+  }
+
+  .terminal-login-monogram,
+  .terminal-login-identity p {
+    display: none;
+  }
+
+  .terminal-shell {
+    grid-template-areas: 'rail' 'toolbar' 'main';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+  }
+
+  .terminal-rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.8rem;
+    border-inline-end: none;
+    border-bottom: 1px solid var(--qt-border);
+  }
+
+  .terminal-rail-caption {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+
+  #app .ant-btn,
+  #app .ant-btn-icon {
+    transition: none;
+  }
+}

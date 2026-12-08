@@ -138,9 +138,9 @@ jobs:
           cache-dependency-path: vben/pnpm-lock.yaml
 
       - name: 构建前端
+        # Vben 直接读取应用仓库中的公开 .env.production。
         run: |
           pnpm --dir vben install --frozen-lockfile
-          python3 -c "from pathlib import Path; from shutil import copyfile; root = Path('vben/apps/web-antd'); copyfile(root / '.env.example', root / '.env')"
           pnpm --dir vben/apps/web-antd typecheck
           pnpm --dir vben build:antd
 

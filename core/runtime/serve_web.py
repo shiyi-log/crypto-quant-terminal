@@ -8,7 +8,7 @@
   表现就是「登录没反应」—— 因为跑的还是旧的 JS。
 
 策略：
-  - .html 与 _app-config*.js  → no-store，每次都取最新
+  - .html、_app.config.js 与旧版 _app-config*.js → no-store，每次都取最新
   - /js/ /jse/ /css/ 下的带哈希资源 → 长期缓存（文件名变了自然失效）
 
 运维入口：uv run python run.py start web
@@ -52,6 +52,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         no_store = (
             path.endswith("/")
             or name.endswith(NO_STORE_SUFFIX)
+            or name == "_app.config.js"
             or name.startswith(NO_STORE_PREFIX)
         )
         if no_store:

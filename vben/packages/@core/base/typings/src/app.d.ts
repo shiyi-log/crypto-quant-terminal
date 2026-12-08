@@ -10,18 +10,16 @@ type LayoutType =
 type ThemeModeType = 'auto' | 'dark' | 'light';
 
 /**
- * 偏好设置按钮位置
- * auto 自动（按布局上下文在 header/fixed 间切换）
- * fixed 固定在屏幕右边缘
- * header 顶栏
+ * 按钮位置
  * user-dropdown 用户的下拉弹出框中
- * none 不显示
+ * fixed 固定在右侧
+ * header 顶栏
+ * auto 自动
  */
 type PreferencesButtonPositionType =
   | 'auto'
   | 'fixed'
   | 'header'
-  | 'none'
   | 'user-dropdown';
 
 type BuiltinThemeType =

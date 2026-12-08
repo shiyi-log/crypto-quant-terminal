@@ -41,6 +41,7 @@ __pycache__/
 /logs/
 /shots/
 /web/
+/web-dist/
 /bot/logs/
 /bot/user_data/*
 !/bot/user_data/strategies/

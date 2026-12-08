@@ -2,16 +2,11 @@
 """
 页面截图工具（基于 Chrome DevTools Protocol）
 
-为什么不用 chrome --screenshot：
-  它依赖 --virtual-time-budget 判断"页面加载完成"，而本项目的页面有
-  setInterval 轮询 + ECharts 动画，虚拟时间永远不会耗尽，命令会一直挂着。
+通过 CDP 打开页面、等待渲染并截图。
 
-CDP 方案改为「导航 → 真实等待 N 秒 → 主动截图」，时机完全可控。
-
-用法:
-    python3 -m tools.shot                           # 截默认预设
-    python3 -m tools.shot desk-preview              # 截公开演示
-    python3 -m tools.shot orderflow-stats --wait 8   # 截登录后的订单流统计
+用法：
+    python run.py shot login            # 截登录页（默认）
+    python run.py shot market --wait 8  # 截当前托管前端的只读行情页
 """
 
 import argparse
@@ -62,32 +57,25 @@ class ShotPage:
     needs_login: bool
 
 
-# 显式区分固定样本演示与登录后的真实查询，不从预设名推导旧 /quant 路由。
 PAGES = (
-    ShotPage("desk-preview", "交易台演示", "/quant/demo-preview?preview=desk&workspace=desk", False),
-    ShotPage("research-preview", "策略研究演示", "/quant/demo-preview?preview=research&workspace=research", False),
-    ShotPage("governance-preview", "运维治理演示", "/quant/demo-preview?preview=governance&workspace=operations", False),
-    ShotPage("orderflow-stats", "订单流统计", "/market/orderflow-stats", True),
+    ShotPage("login", "登录", "/login", False),
+    ShotPage("market", "市场行情", "/market", True),
 )
-
-# 旧业务截图预设已退役；其中部分浏览器别名仍保留为公开演示，不改变它们的路由合同。
 RETIRED_PAGE_KEYS = frozenset({
-    "overview", "positions", "market", "tasks", "live", "pairlist", "backtest",
+    "desk-preview", "research-preview", "governance-preview", "orderflow-stats",
+    "overview", "positions", "tasks", "live", "pairlist", "backtest",
     "logs", "security", "detail", "research", "iteration", "ops", "data",
 })
 
 
 def explicit_page(route: str) -> ShotPage:
     path = route.split("?", 1)[0].split("#", 1)[0]
-    # 路径段也可能是业务标识，只显示已知固定路径；用短摘要区分同一路径的查询变体。
-    known_routes = {
-        "/quant/demo-preview": "演示",
-        "/market/orderflow-stats": "订单流统计",
-        "/profile": "个人资料",
-    }
+    page = next((page for page in PAGES if page.route == path), None)
+    if page is None:
+        raise ValueError("路由未在当前前端开放，请使用 /login 或 /market")
+    # 路由查询不得进入文件名或输出日志。
     digest = hashlib.sha256(route.encode("utf-8", errors="surrogateescape")).hexdigest()[:12]
-    title = known_routes.get(path, "自定义路由")
-    return ShotPage(f"route-{digest}", title, route, path != "/quant/demo-preview")
+    return ShotPage(f"route-{digest}", page.title, route, page.needs_login)
 
 
 def find_chrome():
@@ -133,36 +121,58 @@ async def capture(ws_url, url, out_path, width, height, wait_s, token=None, toke
                     return msg
 
         await cmd(1, "Page.enable")
+        # 先离开当前文档，避免切换 hash 时继续复用内存中的会话。
+        await cmd(20, "Page.navigate", {"url": "about:blank"})
         await cmd(2, "Page.navigate", {"url": url})
 
-        if token and token_origin:
-            # localStorage 按 origin 隔离 —— 必须先导航到目标 origin 才能注入
-            await asyncio.sleep(3)
-            if token_origin == service_origin("web"):
+        try:
+            if token and token_origin:
+                # 临时浏览器只在已核实的前端同源页写入标签页会话。
+                await asyncio.sleep(3)
+                if token_origin != service_origin("web"):
+                    raise RuntimeError("前端地址已变化，无法继续截图")
                 result = await cmd(10, "Runtime.evaluate", {
-                    "expression": "location.origin === %s && !localStorage.setItem('ft_access_token', %s)"
+                    "expression": "location.origin === %s && !sessionStorage.setItem('quant-terminal.session.v1', %s)"
                                   % (json.dumps(token_origin), json.dumps(token)),
                     "returnByValue": True,
                 })
-                if result.get("result", {}).get("result", {}).get("value") is True:
-                    await cmd(11, "Page.reload", {})
+                if result.get("result", {}).get("result", {}).get("value") is not True:
+                    raise RuntimeError("无法建立行情截图会话")
+                await cmd(11, "Page.reload", {})
             await asyncio.sleep(wait_s)
-        else:
-            # 真实等待：让自动登录、接口请求、图表渲染都完成
-            await asyncio.sleep(wait_s)
+            if token:
+                result = await cmd(12, "Runtime.evaluate", {
+                    "expression": "Boolean(document.querySelector('#market-title'))",
+                    "returnByValue": True,
+                })
+                if result.get("result", {}).get("result", {}).get("value") is not True:
+                    raise RuntimeError("行情页未加载，无法截图")
 
-        res = await cmd(3, "Page.captureScreenshot", {
-            "format": "png", "fromSurface": True,
-        })
-        data = res.get("result", {}).get("data")
-        if not data:
-            raise RuntimeError("Chrome 未返回截图数据")
-        with open(out_path, "wb") as f:
-            f.write(base64.b64decode(data))
-        return os.path.getsize(out_path)
+            res = await cmd(3, "Page.captureScreenshot", {
+                "format": "png", "fromSurface": True,
+            })
+            data = res.get("result", {}).get("data")
+            if not data:
+                raise RuntimeError("Chrome 未返回截图数据")
+            with open(out_path, "wb") as f:
+                f.write(base64.b64decode(data))
+            return os.path.getsize(out_path)
+        finally:
+            if token and token_origin:
+                # 清理临时会话，避免同一浏览器随后截取登录页时被重定向。
+                await cmd(13, "Runtime.evaluate", {
+                    "expression": "location.origin === %s && !sessionStorage.removeItem('quant-terminal.session.v1')"
+                                  % json.dumps(token_origin),
+                })
 
 
 async def run(pages: tuple[ShotPage, ...], args: argparse.Namespace) -> int:
+    token = None
+    if any(page.needs_login for page in pages):
+        token = fetch_token(args.fe) if args.auto_login else None
+        if not token:
+            print("无法取得只读行情的本机会话，请检查当前认证服务")
+            return 1
     chrome = find_chrome()
     if not chrome:
         print("❌ 未找到 Chrome/Chromium")
@@ -196,15 +206,6 @@ async def run(pages: tuple[ShotPage, ...], args: argparse.Namespace) -> int:
         if not wait_debugger(port):
             print("❌ Chrome 调试端口未就绪")
             return 1
-
-        # 公开预设不需要令牌；其余页面仍只对已核实的托管前端启用自动登录。
-        token = None
-        if any(page.needs_login for page in pages):
-            token = fetch_token(args.fe) if args.auto_login else None
-            if token:
-                print("  🔑 已取得自动登录令牌")
-            else:
-                print("  ⚠ 未取得令牌，页面可能停在登录页")
 
         for page in pages:
             url = f"{args.fe}/#{page.route}"
@@ -253,21 +254,10 @@ def fetch_token(frontend="http://127.0.0.1:8888"):
         return None
 
 
-async def inject_token(ws_url, token):
-    """通过 CDP 把 token 写进 localStorage（避免每次都要手动登录）"""
-    import websockets
-    async with websockets.connect(ws_url, max_size=50 * 1024 * 1024) as ws:
-        await ws.send(json.dumps({"id": 9001, "method": "Runtime.evaluate",
-                                  "params": {"expression":
-                                             "localStorage.setItem('ft_access_token', %s); 'ok'"
-                                             % json.dumps(token)}}))
-        await asyncio.wait_for(ws.recv(), timeout=10)
-
-
 def main():
     ap = argparse.ArgumentParser()
     keys = ", ".join(page.key for page in PAGES)
-    ap.add_argument("pages", nargs="*", help=f"预设（{keys}）或 / 开头的前端路由；留空则截全部预设")
+    ap.add_argument("pages", nargs="*", help=f"预设（{keys}）或 / 开头的前端路由；留空则截登录页")
     ap.add_argument("--fe", default=os.environ.get("FE"), help="截图地址，默认使用当前托管前端")
     ap.add_argument("--out", default=os.path.join(ROOT, "shots"))
     ap.add_argument("--width", type=int, default=1600)
@@ -281,7 +271,10 @@ def main():
         if key in presets:
             picked.append(presets[key])
         elif key.startswith("/"):
-            picked.append(explicit_page(key))
+            try:
+                picked.append(explicit_page(key))
+            except ValueError as exc:
+                ap.error(str(exc))
         elif key in RETIRED_PAGE_KEYS:
             ap.error(f"截图预设 {key!r} 已退役。请使用 {keys} 或指定 / 开头的前端路由")
         else:
@@ -293,7 +286,10 @@ def main():
         ap.error("未找到已核实的托管前端；请查看 run.py status，或用 --fe 指定截图地址")
     args.auto_login = args.fe == current_frontend
 
-    sys.exit(asyncio.run(run(tuple(picked) or PAGES, args)))
+    requested = tuple(picked) or (PAGES[0],)
+    if any(page.needs_login for page in requested) and not args.auto_login:
+        ap.error("行情截图仅支持当前托管前端")
+    sys.exit(asyncio.run(run(requested, args)))
 
 
 if __name__ == "__main__":

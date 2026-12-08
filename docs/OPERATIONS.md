@@ -51,5 +51,5 @@ uv run python run.py stop
 
 - `run.py sync` 单次入库；`--fast` 处理常变快照，`--force` 强制重扫。常驻同步用 `start sync`。
 - `run.py audit` 校验运维和数据层源码及测试；`--skip-frontend` 跳过前端。合并前仍以实际 CI 为准。
-- `run.py shot desk-preview` 截取公开预览；`shot orderflow-stats` 需要登录。截图默认使用已核实的当前工作区前端。详情见[前端验收](domains/frontend.md)。
+- `run.py shot login` 截取登录页（默认）。`run.py shot market` 用当前托管前端的本机临时会话截取只读行情页。详情见[前端验收](domains/frontend.md)。
 - 本机配置、原始日志、数据库、WAL 和独立研究状态分别管理。共享回执记录公开结果、原因码和端口，不提交凭据或未脱敏的订单、账户及日志原文。

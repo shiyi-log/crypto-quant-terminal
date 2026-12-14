@@ -1,0 +1,32 @@
+{
+  "$schema": "https://mimo.xiaomi.com/mimocode/config.json",
+  "mcp": {
+    "local-agent-bus": {
+      "type": "local",
+      "enabled": true,
+      "timeout": 35000,
+      "command": [
+        "/usr/local/bin/docker",
+        "--context",
+        "orbstack",
+        "run",
+        "-i",
+        "--rm",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--mount",
+        "type=volume,src=local-agent-bus-data,dst=/data",
+        "--mount",
+        "type=bind,src=/Users/shiyi/Documents/ChatGPT/量化/.agent-bus.json,dst=/app/.agent-bus.json,readonly",
+        "local/agent-bus-dev:0.41.0"
+      ]
+    }
+  }
+}

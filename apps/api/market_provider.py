@@ -141,15 +141,39 @@ class PublicMarketProvider:
         return rows
 
     @staticmethod
-    def _signals_payload(batch: CollectionBatch) -> list[Any]:
+    def _signals_result(
+        batch: CollectionBatch,
+    ) -> tuple[list[Any], int | None, dict[str, str] | None]:
+        """Calculate signals only when every observation shares one decision time.
+
+        A cross-sectional ranking at a mixed set of closed-candle timestamps is
+        not a valid point-in-time snapshot.  Returning the newer subset would
+        make the dashboard look healthy while silently dropping stale symbols,
+        so the provider reports a quality error for the entire signal response.
+        """
         observations = PublicMarketProvider._observations(batch)
         if not observations:
-            return []
-        decision_ms = max(item.as_of_ms for item in observations)
+            return [], None, {
+                "code": "no_usable_observations",
+                "message": "no complete closed-candle observations are available",
+            }
+        decision_times = {item.as_of_ms for item in observations}
+        if len(decision_times) != 1:
+            return [], None, {
+                "code": "mixed_decision_ms",
+                "message": "observations do not share one closed-candle decision timestamp",
+            }
+        decision_ms = next(iter(decision_times))
         signals = calculate_cross_sectional_momentum(
             observations, decision_ms, equity=Decimal("1000"),
         )
-        return list(signals)
+        return list(signals), decision_ms, None
+
+    @staticmethod
+    def _signals_payload(batch: CollectionBatch) -> list[Any]:
+        """Compatibility helper returning no rows when signal quality fails."""
+        items, _decision_ms, error = PublicMarketProvider._signals_result(batch)
+        return [] if error is not None else items
 
     def _common(self, *, as_of_ms: int | None = None) -> dict[str, Any]:
         return {
@@ -187,9 +211,24 @@ class PublicMarketProvider:
         if name == "signals":
             if batch is None:
                 return {**self._common(), "items": [], "status": "unavailable", "error": self._error}
+            items, decision_ms, error = self._signals_result(batch)
+            if error is not None:
+                return {
+                    **self._common(as_of_ms=batch.exchange_time_ms),
+                    "items": [],
+                    "status": "unavailable",
+                    "quality": "invalid",
+                    "decision_ms": None,
+                    "error": error,
+                    "calculation_basis": "policy_reference_equity",
+                    "reference_equity": Decimal("1000"),
+                }
             return {
                 **self._common(as_of_ms=batch.exchange_time_ms),
-                "items": self._signals_payload(batch),
+                "items": items,
+                "status": "ok",
+                "quality": "fresh",
+                "decision_ms": decision_ms,
                 "calculation_basis": "policy_reference_equity",
                 "reference_equity": Decimal("1000"),
             }
@@ -223,7 +262,7 @@ class PublicMarketProvider:
                 "day_start_equity": None,
                 "peak_equity": None,
                 "currency": "USDT",
-                "margin_mode": "isolated",
+                "margin_mode": None,
                 "positions": None,
                 "status": "not_configured",
             }

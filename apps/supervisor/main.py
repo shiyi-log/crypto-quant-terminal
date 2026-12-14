@@ -27,7 +27,7 @@ def build_status(config: RuntimeConfig) -> dict[str, Any]:
     if config.paper.enabled:
         blocked.append("paper_engine_not_composed")
     if config.demo.enabled:
-        blocked.append("demo_adapter_not_composed")
+        blocked.append("demo_execution_not_composed")
     if config.reconciliation.enabled:
         blocked.append("account_reconciliation_not_composed")
 
@@ -54,11 +54,15 @@ def build_status(config: RuntimeConfig) -> dict[str, Any]:
                 "reason": "paper_engine_not_composed" if config.paper.enabled else None,
             },
             "demo": {
-                "state": "blocked" if config.demo.enabled else "disabled",
+                "state": (
+                    "read_only_account_reader"
+                    if config.demo.enabled and config.demo.account_read_enabled
+                    else "blocked" if config.demo.enabled else "disabled"
+                ),
                 "enabled": config.demo.enabled,
                 "account_read_enabled": config.demo.account_read_enabled,
                 "order_submission_enabled": False,
-                "reason": "demo_adapter_not_composed" if config.demo.enabled else None,
+                "reason": "demo_execution_not_composed" if config.demo.enabled else None,
             },
             "reconciliation": {
                 "state": "blocked" if config.reconciliation.enabled else "disabled",

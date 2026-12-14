@@ -1,0 +1,26 @@
+[Unit]
+Description=Quant Terminal read-only API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=quant
+Group=quant
+WorkingDirectory=/opt/quant-terminal
+Environment=PYTHONUNBUFFERED=1
+Environment=QUANT_CONFIG_FILE=/etc/quant-terminal/config.toml
+ExecStart=/opt/quant-terminal/.venv/bin/python run.py api --host 127.0.0.1 --port 8892
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/quant-terminal /var/log/quant-terminal
+UMask=027
+StandardOutput=append:/var/log/quant-terminal/api.log
+StandardError=append:/var/log/quant-terminal/api.error.log
+
+[Install]
+WantedBy=multi-user.target

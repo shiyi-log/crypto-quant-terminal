@@ -31,6 +31,9 @@ def _parser() -> argparse.ArgumentParser:
         ("supervisor", "Show or monitor local runtime readiness"),
         ("paper", "Inspect paper runtime readiness"),
         ("reconcile", "Inspect account reconciliation readiness"),
+        ("cycle", "Run one real-market dry-run strategy cycle"),
+        ("scheduler", "Run the real-market dry-run scheduler every 15 minutes"),
+        ("demo-account", "Read a configured Binance Demo account without placing orders"),
         ("api", "Run the read-only HTTP API"),
     ):
         child = subparsers.add_parser(name, help=description, description=description)
@@ -40,6 +43,19 @@ def _parser() -> argparse.ArgumentParser:
         if name == "api":
             child.add_argument("--host", default="127.0.0.1")
             child.add_argument("--port", type=int, default=8892)
+    research = subparsers.add_parser(
+        "research", help="Evaluate a real archived daily return dataset"
+    )
+    research.add_argument("archive", type=Path)
+    research.add_argument("--config", type=Path, help="TOML config path")
+    research.add_argument("--t0-ms", type=int)
+    research.add_argument("--strategy-manifest", type=Path, help="frozen strategy identity JSON")
+    research.add_argument("--candidate-manifest", type=Path, help="pre-registered candidate search JSON")
+    research.add_argument("--cost-manifest", type=Path, help="auditable fill and funding ledger JSON")
+    research.add_argument("--candidate-count", type=int, required=True)
+    research.add_argument("--seed", type=int, default=0)
+    research.add_argument("--resamples", type=int, default=20_000)
+    research.add_argument("--output", type=Path)
     return parser
 
 
@@ -77,6 +93,52 @@ def main(argv: list[str] | None = None) -> int:
         from apps.reconciliation.main import main as reconciliation_main
 
         return reconciliation_main(["--config", str(args.config)] if args.config else [])
+
+    if args.command == "cycle":
+        import asyncio
+
+        from apps.orchestrator.runtime import run_dry_cycle
+
+        payload, exit_code = asyncio.run(run_dry_cycle(config))
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return exit_code
+
+    if args.command == "scheduler":
+        import asyncio
+
+        from apps.orchestrator.runtime import run_dry_scheduler
+
+        try:
+            return asyncio.run(run_dry_scheduler(config))
+        except KeyboardInterrupt:
+            return 0
+
+    if args.command == "demo-account":
+        import asyncio
+
+        from apps.api.runtime_provider import RuntimeReadinessProvider
+
+        payload = asyncio.run(RuntimeReadinessProvider(config=config)("account"))
+        print(json.dumps(_json_value(dict(payload)), ensure_ascii=False, indent=2))
+        return 0 if payload.get("status") == "partial" else 2
+
+    if args.command == "research":
+        from apps.research.runner import main as research_main
+
+        forwarded = [str(args.archive)]
+        if args.t0_ms is not None:
+            forwarded.extend(["--t0-ms", str(args.t0_ms)])
+        if args.strategy_manifest is not None:
+            forwarded.extend(["--strategy-manifest", str(args.strategy_manifest)])
+        if args.candidate_manifest is not None:
+            forwarded.extend(["--candidate-manifest", str(args.candidate_manifest)])
+        if args.cost_manifest is not None:
+            forwarded.extend(["--cost-manifest", str(args.cost_manifest)])
+        forwarded.extend(["--candidate-count", str(args.candidate_count)])
+        forwarded.extend(["--seed", str(args.seed), "--resamples", str(args.resamples)])
+        if args.output is not None:
+            forwarded.extend(["--output", str(args.output)])
+        return research_main(forwarded)
 
     if args.command == "api":
         from apps.api.server import main as api_main

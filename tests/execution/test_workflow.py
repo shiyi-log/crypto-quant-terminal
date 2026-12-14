@@ -37,7 +37,7 @@ def intent(**overrides):
     return OrderIntent(**values)
 
 
-def observation(status, *, qty="0", price=None, at=1_500, reason=None):
+def observation(status, *, qty="0", price=None, realized_pnl="0", at=1_500, reason=None):
     if status is ObservationStatus.CANCELLED and Decimal(qty) > 0 and price is None:
         price = "100"
     fills = ()
@@ -50,6 +50,7 @@ def observation(status, *, qty="0", price=None, at=1_500, reason=None):
                 actual_price=Decimal(price),
                 fee=Decimal("0.01"),
                 funding_fee=Decimal("0"),
+                realized_pnl=Decimal(realized_pnl),
                 occurred_at_ms=at,
             ),
         )
@@ -73,6 +74,16 @@ def opened_workflow():
         observation(ObservationStatus.OPEN, at=1_100),
     )
     return opened.workflow
+
+
+def pending_fallback():
+    workflow = request_timeout_cancel(opened_workflow(), now_ms=2_000).workflow
+    transition = apply_cancel_observation(
+        workflow,
+        observation(ObservationStatus.CANCELLED, qty="0.20", at=2_100),
+    )
+    assert isinstance(transition.command, SubmitMarket)
+    return transition.workflow
 
 
 def test_default_port_never_dispatches():
@@ -120,19 +131,66 @@ def test_confirmed_cancel_only_submits_25_percent_of_remaining_market_quantity()
     assert transition.command.intent.client_order_id == "rebalance-1:m25"
 
 
-def test_market_fallback_is_terminal_on_partial_fill_and_is_not_chained():
-    workflow = request_timeout_cancel(opened_workflow(), now_ms=2_000).workflow
-    fallback = apply_cancel_observation(
-        workflow,
-        observation(ObservationStatus.CANCELLED, qty="0.20", at=2_100),
-    ).workflow
+def test_market_fallback_partial_fill_remains_pollable_without_retry():
     transition = apply_market_observation(
-        fallback,
-        observation(ObservationStatus.PARTIALLY_FILLED, qty="0.10", price="101", at=2_200),
+        pending_fallback(),
+        observation(ObservationStatus.PARTIALLY_FILLED, qty="0.10", price="101", realized_pnl="0.03", at=2_200),
     )
-    assert transition.workflow.status is OrderStatus.CANCELLED
+    assert transition.workflow.status is OrderStatus.FALLBACK_OPEN
     assert transition.command is None
     assert transition.reason == "fallback_partially_filled_no_retry"
+    assert transition.workflow.fallback_executed_quantity == Decimal("0.10")
+    assert tuple(fill.fill_id for fill in transition.workflow.fallback_fills) == ("fill-2200",)
+    assert sum((fill.quantity for fill in transition.workflow.fills), Decimal("0")) == Decimal("0.30")
+    assert sum((fill.fee for fill in transition.workflow.fills), Decimal("0")) == Decimal("0.02")
+    assert transition.workflow.fallback_fills[0].realized_pnl == Decimal("0.03")
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_status", "expected_reason"),
+    [
+        (ObservationStatus.CANCELLED, OrderStatus.CANCELLED, "fallback_cancelled_with_partial_fills"),
+        (ObservationStatus.REJECTED, OrderStatus.QUARANTINED, "fallback_rejected_with_fills"),
+    ],
+)
+def test_market_terminal_with_partial_fill_retains_fill_and_fee_evidence(
+    status, expected_status, expected_reason
+):
+    transition = apply_market_observation(
+        pending_fallback(),
+        observation(status, qty="0.10", price="101", realized_pnl="0.04", at=2_300),
+    )
+
+    assert transition.workflow.status is expected_status
+    assert transition.reason == expected_reason
+    assert transition.workflow.fallback_executed_quantity == Decimal("0.10")
+    assert transition.workflow.fallback_fills[0].quantity == Decimal("0.10")
+    assert transition.workflow.fallback_fills[0].fee == Decimal("0.01")
+    assert transition.workflow.fallback_fills[0].realized_pnl == Decimal("0.04")
+    assert sum((fill.quantity for fill in transition.workflow.fills), Decimal("0")) == Decimal("0.30")
+    assert sum((fill.fee for fill in transition.workflow.fills), Decimal("0")) == Decimal("0.02")
+    assert sum((fill.realized_pnl for fill in transition.workflow.fills), Decimal("0")) == Decimal("0.04")
+
+
+def test_market_fallback_rejects_missing_fill_evidence_without_erasing_known_fills():
+    partial = apply_market_observation(
+        pending_fallback(),
+        observation(ObservationStatus.PARTIALLY_FILLED, qty="0.10", price="101", at=2_200),
+    ).workflow
+    result = apply_market_observation(
+        partial,
+        OrderObservation(
+            status=ObservationStatus.CANCELLED,
+            observed_at_ms=2_300,
+            executed_quantity=Decimal("0.15"),
+        ),
+    )
+
+    assert result.workflow.status is OrderStatus.QUARANTINED
+    assert result.workflow.quarantine_reason == "fallback_fill_evidence_missing"
+    assert result.workflow.fallback_executed_quantity == Decimal("0.10")
+    assert result.workflow.fallback_fills[0].fill_id == "fill-2200"
+    assert result.workflow.fills[-1].fill_id == "fill-2200"
 
 
 def test_fills_are_cumulative_and_must_match_requested_quantity():
@@ -168,6 +226,17 @@ def test_invalid_fill_evidence_is_rejected():
             limit_price=Decimal("100"),
             created_at_ms=1,
             timeout_at_ms=2,
+        )
+    with pytest.raises(ExecutionValidationError):
+        FillEvidence(
+            fill_id="fill-without-pnl",
+            quantity=Decimal("0.01"),
+            expected_price=Decimal("100"),
+            actual_price=Decimal("100"),
+            fee=Decimal("0"),
+            funding_fee=Decimal("0"),
+            realized_pnl=None,
+            occurred_at_ms=2,
         )
 
 

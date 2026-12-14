@@ -27,6 +27,14 @@ from .workflow import (
     begin_limit,
     request_timeout_cancel,
 )
+from .binance_demo import (
+    BinanceDemoExecutionPort,
+    DEMO_BASE_URL,
+    DemoTransport,
+    DemoTransportError,
+    ProtectionOrder,
+    UrllibDemoTransport,
+)
 
 __all__ = [
     "CancelOrder",
@@ -50,4 +58,10 @@ __all__ = [
     "apply_market_observation",
     "begin_limit",
     "request_timeout_cancel",
+    "BinanceDemoExecutionPort",
+    "DEMO_BASE_URL",
+    "DemoTransport",
+    "DemoTransportError",
+    "ProtectionOrder",
+    "UrllibDemoTransport",
 ]

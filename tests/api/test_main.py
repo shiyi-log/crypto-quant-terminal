@@ -86,3 +86,31 @@ def test_async_provider_is_awaited():
     response = TestClient(create_app(provider)).get("/api/v1/health")
     assert response.status_code == 200
     assert response.json()["endpoint"] == "health"
+
+
+def test_private_account_endpoints_require_configured_bearer_token():
+    calls = []
+
+    def provider(name):
+        calls.append(name)
+        return {"source": "binance_usdm_demo", "status": "partial"}
+
+    client = TestClient(
+        create_app(provider, private_read_required=True, private_read_token="local-read-token")
+    )
+    assert client.get("/api/v1/account").status_code == 401
+    assert client.get(
+        "/api/v1/account", headers={"Authorization": "Bearer wrong-token"}
+    ).status_code == 401
+    response = client.get(
+        "/api/v1/account", headers={"Authorization": "Bearer local-read-token"}
+    )
+    assert response.status_code == 200
+    assert calls == ["account"]
+
+
+def test_private_account_endpoints_fail_closed_without_auth_secret():
+    client = TestClient(create_app(private_read_required=True))
+    response = client.get("/api/v1/account")
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "private_read_auth_not_configured"

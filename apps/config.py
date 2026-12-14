@@ -200,7 +200,9 @@ def _validate(config: RuntimeConfig) -> None:
     ):
         raise ConfigError("maximum_gross_exposure_multiple must cover both side limits")
     if config.demo.order_submission_enabled:
-        raise ConfigError("demo order submission is not implemented and must remain disabled")
+        raise ConfigError(
+            "demo order submission requires durable workflow recovery and exchange reconciliation, which are not composed"
+        )
 
 
 def load_config(path: str | Path | None = None) -> RuntimeConfig:

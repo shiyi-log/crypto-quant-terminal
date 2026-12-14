@@ -1,0 +1,10 @@
+/var/log/quant-terminal/*.log {
+    daily
+    rotate 14
+    size 50M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}

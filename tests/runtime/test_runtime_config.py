@@ -41,5 +41,5 @@ def test_rejects_order_submission_even_when_enabled(tmp_path: Path) -> None:
     config_path = tmp_path / "config.toml"
     config_path.write_text("[demo]\norder_submission_enabled = true\n", encoding="utf-8")
 
-    with pytest.raises(ConfigError, match="must remain disabled"):
+    with pytest.raises(ConfigError, match="durable workflow recovery"):
         load_config(config_path)

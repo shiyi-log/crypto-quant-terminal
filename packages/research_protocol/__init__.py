@@ -14,6 +14,9 @@ from enum import Enum
 from typing import Any, Mapping, Sequence
 
 
+INTRADAY_OBSERVATIONS_PER_DAY = 96
+
+
 def _canonical(value: Any) -> str:
     def normalize(item: Any) -> Any:
         if isinstance(item, Decimal):
@@ -262,6 +265,37 @@ def maximum_drawdown(equity: Sequence[float]) -> float:
     return drawdown
 
 
+def _identity_is_valid(identity: StrategyIdentity | None) -> bool:
+    if identity is None or identity.status != "frozen":
+        return False
+    hashes = {
+        "universe": identity.universe_hash,
+        "features": identity.features_hash,
+        "portfolio": identity.portfolio_hash,
+        "costs": identity.costs_hash,
+        "risk": identity.risk_hash,
+        "data_manifest": identity.data_manifest_hash,
+    }
+    expected = _hash({
+        "strategy_id": identity.strategy_id,
+        "version": identity.version,
+        "created_at_ms": identity.created_at_ms,
+        **hashes,
+    })
+    return bool(identity.strategy_id and identity.version and identity.identity_hash == expected)
+
+
+def _contains_in_order(values: Sequence[float], required: Sequence[float]) -> bool:
+    """Return whether each required close appears in the ordered account path."""
+    cursor = 0
+    for value in values:
+        if cursor < len(required) and math.isclose(
+            float(value), float(required[cursor]), rel_tol=1e-9, abs_tol=1e-8
+        ):
+            cursor += 1
+    return cursor == len(required)
+
+
 class Decision(str, Enum):
     PASSED = "passed"
     FAILED = "failed"
@@ -295,11 +329,29 @@ def evaluate_acceptance(
     n_resamples: int = 20_000,
     min_observations: int = 365,
     seed: int = 0,
-    candidate_count: int = 1,
+    candidate_count: int | None = None,
     costs_complete: bool = True,
     target_annualized_return: float = 0.08,
     drawdown_limit: float = 0.10,
+    initial_equity: float | None = None,
+    strategy_identity: StrategyIdentity | None = None,
+    preregistered_t0_ms: int | None = None,
+    preregistered_at_ms: int | None = None,
+    candidate_evidence_sha256: str | None = None,
+    candidate_evidence_verified: bool = False,
+    cost_evidence_sha256: str | None = None,
+    cost_evidence_verified: bool = False,
 ) -> AcceptanceResult:
+    if any(isinstance(value, bool) for value in returns):
+        raise ValueError("returns must be numeric values, not booleans")
+    if any(isinstance(value, bool) for value in equity):
+        raise ValueError("equity values must be numeric, not booleans")
+    if costs is not None and any(isinstance(value, bool) for value in costs):
+        raise ValueError("costs must be numeric values, not booleans")
+    if funding is not None and any(isinstance(value, bool) for value in funding):
+        raise ValueError("funding must be numeric values, not booleans")
+    if intraday_equity is not None and any(isinstance(value, bool) for value in intraday_equity):
+        raise ValueError("intraday equity values must be numeric, not booleans")
     gross = tuple(float(v) for v in returns)
     observations = len(gross)
     gaps: list[str] = []
@@ -324,19 +376,60 @@ def evaluate_acceptance(
         gaps.append("concentration")
     elif concentration_passed is False:
         failures.append("concentration")
-    if day_starts_ms is not None:
-        if t0_ms is None or t0_ms <= 0:
+    if t0_ms is None or t0_ms <= 0:
+        gaps.append("day_window")
+        gaps.append("window_preregistration")
+        gaps.append("strategy_identity")
+    else:
+        t0 = datetime.fromtimestamp(t0_ms / 1000, tz=UTC)
+        start = _month_subtract(t0, 12)
+        expected = tuple(range(int(start.timestamp() * 1000), t0_ms, 86_400_000))
+        if (
+            t0.hour != 0 or t0.minute != 0 or t0.second != 0 or t0.microsecond != 0
+            or day_starts_ms is None
+            or tuple(day_starts_ms) != expected
+            or observations != len(expected)
+        ):
             gaps.append("day_window")
-        else:
-            t0 = datetime.fromtimestamp(t0_ms / 1000, tz=UTC)
-            start = _month_subtract(t0, 12)
-            expected = tuple(range(int(start.timestamp() * 1000), t0_ms, 86_400_000))
-            if (
-                t0.hour != 0 or t0.minute != 0 or t0.second != 0 or t0.microsecond != 0
-                or tuple(day_starts_ms) != expected
-                or observations != len(expected)
-            ):
-                gaps.append("day_window")
+        if preregistered_t0_ms != t0_ms:
+            gaps.append("window_preregistration")
+        if preregistered_at_ms is None or preregistered_at_ms <= 0:
+            gaps.append("window_preregistration")
+        elif preregistered_at_ms >= int(start.timestamp() * 1000):
+            gaps.append("window_preregistration")
+        if not _identity_is_valid(strategy_identity):
+            gaps.append("strategy_identity")
+        elif strategy_identity.created_at_ms >= int(start.timestamp() * 1000):
+            gaps.append("strategy_identity")
+        if strategy_identity is not None and preregistered_at_ms is not None:
+            if strategy_identity.created_at_ms > preregistered_at_ms:
+                gaps.append("strategy_identity")
+    if (
+        candidate_count is None
+        or isinstance(candidate_count, bool)
+        or not isinstance(candidate_count, int)
+        or candidate_count < 1
+        or not candidate_evidence_verified
+        or candidate_evidence_sha256 is None
+        or len(candidate_evidence_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in candidate_evidence_sha256.lower())
+    ):
+        gaps.append("candidate_count")
+    if (
+        not cost_evidence_verified
+        or cost_evidence_sha256 is None
+        or len(cost_evidence_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in cost_evidence_sha256.lower())
+    ):
+        gaps.append("cost_evidence")
+    if len(equity) != observations:
+        gaps.append("equity_length")
+    if initial_equity is None:
+        gaps.append("initial_equity")
+    elif isinstance(initial_equity, bool) or not math.isfinite(float(initial_equity)) or float(initial_equity) <= 0:
+        raise ValueError("initial_equity must be a positive finite value")
+    if intraday_equity is None or len(intraday_equity) < observations * INTRADAY_OBSERVATIONS_PER_DAY + 1:
+        gaps.append("intraday_equity")
     if gaps:
         return AcceptanceResult(
             Decision.INSUFFICIENT_EVIDENCE, None, None, None, None,
@@ -351,7 +444,35 @@ def evaluate_acceptance(
     values = tuple(r - fee - funding_rate for r, fee, funding_rate in zip(gross, fee_values, funding_values))
     if any(not math.isfinite(value) or value <= -1 for value in values):
         raise ValueError("net daily returns must be finite and greater than -1")
-    dd = maximum_drawdown(tuple(equity) + tuple(intraday_equity or ()))
+    equity_values = tuple(float(value) for value in equity)
+    path_values = tuple(float(value) for value in intraday_equity or ())
+    if any(not math.isfinite(value) or value <= 0 for value in equity_values + path_values):
+        raise ValueError("equity values must be positive and finite")
+    if not math.isclose(path_values[0], float(initial_equity), rel_tol=1e-9, abs_tol=1e-8):
+        return AcceptanceResult(
+            Decision.INSUFFICIENT_EVIDENCE, None, None, None, None,
+            ("equity_path_reconciliation",), observations
+        )
+    if not math.isclose(path_values[-1], equity_values[-1], rel_tol=1e-9, abs_tol=1e-8):
+        return AcceptanceResult(
+            Decision.INSUFFICIENT_EVIDENCE, None, None, None, None,
+            ("equity_path_reconciliation",), observations
+        )
+    if not _contains_in_order(path_values, equity_values):
+        return AcceptanceResult(
+            Decision.INSUFFICIENT_EVIDENCE, None, None, None, None,
+            ("equity_path_reconciliation",), observations
+        )
+    previous_equity = float(initial_equity)
+    for expected_return, actual_equity in zip(values, equity_values):
+        expected_equity = previous_equity * (1 + expected_return)
+        if not math.isclose(expected_equity, actual_equity, rel_tol=1e-6, abs_tol=1e-6):
+            return AcceptanceResult(
+                Decision.INSUFFICIENT_EVIDENCE, None, None, None, None,
+                ("equity_return_reconciliation",), observations
+            )
+        previous_equity = actual_equity
+    dd = maximum_drawdown(path_values)
     bootstrap = block_bootstrap_lower_bound(values, n_resamples=n_resamples, seed=seed, candidate_count=candidate_count)
     annualized = bootstrap.estimate
     if dd > drawdown_limit:
@@ -368,4 +489,4 @@ def evaluate_acceptance(
     return AcceptanceResult(decision, net_return, annualized, bootstrap.lower_bound, dd, reasons, observations)
 
 
-__all__ = ["AcceptanceResult", "BootstrapResult", "Decision", "PostgresStrategyRegistry", "StrategyIdentity", "StrategyIdentityConflictError", "ThreeYearWindow", "block_bootstrap_lower_bound", "evaluate_acceptance", "maximum_drawdown", "split_three_year_window"]
+__all__ = ["AcceptanceResult", "BootstrapResult", "Decision", "INTRADAY_OBSERVATIONS_PER_DAY", "PostgresStrategyRegistry", "StrategyIdentity", "StrategyIdentityConflictError", "ThreeYearWindow", "block_bootstrap_lower_bound", "evaluate_acceptance", "maximum_drawdown", "split_three_year_window"]

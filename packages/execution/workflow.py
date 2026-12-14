@@ -124,6 +124,7 @@ class FillEvidence:
     actual_price: Decimal
     fee: Decimal
     funding_fee: Decimal
+    realized_pnl: Decimal
     occurred_at_ms: int
 
     def __post_init__(self) -> None:
@@ -133,6 +134,7 @@ class FillEvidence:
         _decimal(self.actual_price, "actual price")
         _decimal(self.fee, "fee", allow_zero=True)
         _signed_decimal(self.funding_fee, "funding_fee")
+        _signed_decimal(self.realized_pnl, "realized_pnl")
         _timestamp(self.occurred_at_ms, "fill occurred_at_ms")
 
 
@@ -211,6 +213,7 @@ class OrderWorkflow:
     average_price: Decimal | None = None
     fallback: FallbackIntent | None = None
     fallback_executed_quantity: Decimal = ZERO
+    fallback_fills: tuple[FillEvidence, ...] = ()
     fills: tuple[FillEvidence, ...] = ()
     quarantine_reason: str | None = None
     last_observed_at_ms: int | None = None
@@ -218,6 +221,10 @@ class OrderWorkflow:
     def __post_init__(self) -> None:
         _decimal(self.executed_quantity, "executed_quantity", allow_zero=True)
         _decimal(self.fallback_executed_quantity, "fallback_executed_quantity", allow_zero=True)
+        if not isinstance(self.fallback_fills, tuple) or not all(
+            isinstance(fill, FillEvidence) for fill in self.fallback_fills
+        ):
+            raise ExecutionValidationError("fallback_fills must be a tuple of FillEvidence")
         if not isinstance(self.fills, tuple) or not all(isinstance(fill, FillEvidence) for fill in self.fills):
             raise ExecutionValidationError("fills must be a tuple of FillEvidence")
         if self.executed_quantity > self.intent.quantity:
@@ -332,6 +339,8 @@ def _fill_evidence_error(workflow: OrderWorkflow, observation: OrderObservation)
         if observation.executed_quantity > workflow.executed_quantity:
             return "fill_evidence_missing"
         return None
+    if any(fill.realized_pnl is None for fill in observation.fills):
+        return "fill_realized_pnl_missing"
     new_quantity = sum((fill.quantity for fill in observation.fills), ZERO)
     expected_delta = observation.executed_quantity - workflow.executed_quantity
     # Adapters may return either the new fills since the previous poll or a
@@ -486,43 +495,111 @@ def apply_market_observation(
     """Apply the one market fallback result. Ambiguity quarantines the workflow."""
     if workflow.status not in {OrderStatus.FALLBACK_SUBMITTING, OrderStatus.FALLBACK_OPEN}:
         raise InvalidTransitionError("market evidence requires a pending fallback")
+    if workflow.fallback is None:
+        return _quarantine(workflow, observation, "fallback_order_identity_unknown")
+
+    updated, evidence_error = _record_fallback_evidence(workflow, observation)
+    if evidence_error:
+        return _quarantine(workflow, observation, evidence_error)
+    assert updated is not None
     if observation.status is ObservationStatus.UNKNOWN:
-        return _quarantine(workflow, observation, observation.reason or "market_fallback_status_unknown")
-    if observation.fills and sum((fill.quantity for fill in observation.fills), ZERO) != observation.executed_quantity:
-        return _quarantine(workflow, observation, "fallback_fill_evidence_quantity_mismatch")
-    if observation.executed_quantity > ZERO and not observation.fills:
-        return _quarantine(workflow, observation, "fallback_fill_evidence_missing")
-    if observation.executed_quantity > (workflow.fallback.quantity if workflow.fallback else ZERO):
-        return _quarantine(workflow, observation, "fallback_fill_exceeds_requested_quantity")
-    if observation.status is ObservationStatus.FILLED:
-        if workflow.fallback is None or observation.executed_quantity != workflow.fallback.quantity:
-            return _quarantine(workflow, observation, "fallback_fill_does_not_match_request")
-        return Transition(
-            replace(
-                workflow,
-                status=OrderStatus.FILLED,
-                fallback_executed_quantity=observation.executed_quantity,
-                fills=_merge_fills(workflow, observation),
-                last_observed_at_ms=observation.observed_at_ms,
-            )
+        return _quarantine(
+            updated,
+            observation,
+            observation.reason or "market_fallback_status_unknown",
         )
+    if observation.status is ObservationStatus.FILLED:
+        if observation.executed_quantity != workflow.fallback.quantity:
+            return _quarantine(updated, observation, "fallback_fill_does_not_match_request")
+        return Transition(replace(updated, status=OrderStatus.FILLED))
     if observation.status is ObservationStatus.PARTIALLY_FILLED:
-        # No automatic second market order. Keep the remaining quantity visible and terminal.
+        # Do not submit a second market order. A partial market fill can still
+        # be working at the venue, so retain a pollable state until terminal.
         return Transition(
-            replace(
-                workflow,
-                status=OrderStatus.CANCELLED,
-                fallback_executed_quantity=observation.executed_quantity,
-                last_observed_at_ms=observation.observed_at_ms,
-            ),
+            replace(updated, status=OrderStatus.FALLBACK_OPEN),
             reason="fallback_partially_filled_no_retry",
         )
-    if observation.status in {ObservationStatus.REJECTED, ObservationStatus.CANCELLED}:
+    if observation.status is ObservationStatus.REJECTED:
+        if observation.executed_quantity > ZERO:
+            return _quarantine(updated, observation, "fallback_rejected_with_fills")
         return Transition(
-            replace(workflow, status=OrderStatus.CANCELLED, last_observed_at_ms=observation.observed_at_ms),
-            reason=f"fallback_{observation.status.value}",
+            replace(updated, status=OrderStatus.REJECTED),
+            reason="fallback_rejected",
+        )
+    if observation.status is ObservationStatus.CANCELLED:
+        return Transition(
+            replace(updated, status=OrderStatus.CANCELLED),
+            reason=(
+                "fallback_cancelled_with_partial_fills"
+                if observation.executed_quantity > ZERO
+                else "fallback_cancelled"
+            ),
         )
     return Transition(
-        replace(workflow, status=OrderStatus.FALLBACK_OPEN, last_observed_at_ms=observation.observed_at_ms),
+        replace(updated, status=OrderStatus.FALLBACK_OPEN),
         reason="fallback_still_open",
+    )
+
+
+def _record_fallback_evidence(
+    workflow: OrderWorkflow, observation: OrderObservation
+) -> tuple[OrderWorkflow | None, str | None]:
+    """Validate and retain the cumulative fallback fill evidence."""
+    if any(fill.realized_pnl is None for fill in observation.fills):
+        return None, "fallback_fill_realized_pnl_missing"
+    previous_quantity = workflow.fallback_executed_quantity
+    requested_quantity = workflow.fallback.quantity if workflow.fallback is not None else ZERO
+    if observation.executed_quantity < previous_quantity:
+        return None, "fallback_executed_quantity_regressed"
+    if observation.executed_quantity > requested_quantity:
+        return None, "fallback_fill_exceeds_requested_quantity"
+
+    observed_quantity = sum((fill.quantity for fill in observation.fills), ZERO)
+    expected_delta = observation.executed_quantity - previous_quantity
+    if observation.fills:
+        if observed_quantity == observation.executed_quantity:
+            # Accept a cumulative fill list only when it includes every
+            # previously recorded fallback fill unchanged.
+            incoming = {fill.fill_id: fill for fill in observation.fills}
+            if len(incoming) != len(observation.fills):
+                return None, "fallback_duplicate_fill_id"
+            if any(incoming.get(fill.fill_id) != fill for fill in workflow.fallback_fills):
+                return None, "fallback_cumulative_fill_evidence_conflict"
+            next_fills = tuple(incoming.values())
+        elif observed_quantity == expected_delta and expected_delta > ZERO:
+            # Or accept only the new fills since the previous observation.
+            existing = {fill.fill_id: fill for fill in workflow.fallback_fills}
+            incoming = {fill.fill_id: fill for fill in observation.fills}
+            if len(incoming) != len(observation.fills):
+                return None, "fallback_duplicate_fill_id"
+            if existing.keys() & incoming.keys():
+                return None, "fallback_duplicate_fill_id"
+            next_fills = (*workflow.fallback_fills, *observation.fills)
+        else:
+            return None, "fallback_fill_evidence_quantity_mismatch"
+    elif expected_delta > ZERO:
+        return None, "fallback_fill_evidence_missing"
+    else:
+        next_fills = workflow.fallback_fills
+
+    if sum((fill.quantity for fill in next_fills), ZERO) != observation.executed_quantity:
+        return None, "fallback_cumulative_fill_evidence_mismatch"
+
+    existing_all = {fill.fill_id: fill for fill in workflow.fills}
+    for fill in next_fills:
+        known = existing_all.get(fill.fill_id)
+        if known is not None and known != fill:
+            return None, "fallback_fill_conflicts_with_recorded_evidence"
+
+    all_fills = {fill.fill_id: fill for fill in workflow.fills}
+    all_fills.update({fill.fill_id: fill for fill in next_fills})
+    return (
+        replace(
+            workflow,
+            fallback_executed_quantity=observation.executed_quantity,
+            fallback_fills=tuple(next_fills),
+            fills=tuple(all_fills.values()),
+            last_observed_at_ms=observation.observed_at_ms,
+        ),
+        None,
     )

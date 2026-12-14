@@ -8,14 +8,17 @@ is encoded without importing storage, exchange adapters, or the legacy app.
 from __future__ import annotations
 
 import inspect
+import hmac
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from decimal import Decimal
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .market_provider import PublicMarketProvider
+from .runtime_provider import RuntimeReadinessProvider
 
 Provider = Callable[[str], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]
 _ENDPOINTS = (
@@ -33,6 +36,7 @@ _ENDPOINTS = (
     "runs",
     "modes",
 )
+_PRIVATE_ENDPOINTS = {"account", "portfolio", "risk", "orders", "fills", "fees", "reconciliation"}
 
 
 def _encode(value: Any) -> Any:
@@ -65,7 +69,7 @@ def _default_payload(name: str) -> dict[str, Any]:
             "day_start_equity": None,
             "peak_equity": None,
             "currency": "USDT",
-            "margin_mode": "isolated",
+            "margin_mode": None,
             "positions": None,
         }
     if name in ("universe", "signals"):
@@ -100,14 +104,33 @@ def _default_payload(name: str) -> dict[str, Any]:
     raise KeyError(name)
 
 
-def create_app(provider: Provider | None = None) -> FastAPI:
+def create_app(
+    provider: Provider | None = None,
+    *,
+    private_read_required: bool = False,
+    private_read_token: str | None = None,
+) -> FastAPI:
     """Build an API app around an explicit read-only provider."""
     app = FastAPI(title="Quant Terminal API", version="0.0.1")
 
     for name in _ENDPOINTS:
         path = f"/api/v1/{name}"
 
-        async def handler(name: str = name):
+        async def handler(request: Request, name: str = name):
+            if private_read_required and name in _PRIVATE_ENDPOINTS:
+                if not private_read_token:
+                    raise HTTPException(
+                        status_code=503,
+                        detail={"code": "private_read_auth_not_configured"},
+                    )
+                authorization = request.headers.get("authorization", "")
+                supplied_token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
+                if not supplied_token or not hmac.compare_digest(supplied_token, private_read_token):
+                    raise HTTPException(
+                        status_code=401,
+                        detail={"code": "private_read_unauthorized"},
+                        headers={"WWW-Authenticate": "Bearer"},
+                    )
             if provider is None:
                 payload = _default_payload(name)
             else:
@@ -132,7 +155,12 @@ def create_app(provider: Provider | None = None) -> FastAPI:
     return app
 
 
-# The importable production app uses public market observations. Tests and
-# embedding callers can keep using ``create_app()`` for an explicitly empty
-# provider boundary.
-app = create_app(PublicMarketProvider())
+# The importable production app combines public market observations with
+# explicit local runtime readiness. Private account views require a bearer
+# token whenever private account reads are enabled in the local config.
+_runtime_provider = RuntimeReadinessProvider(market=PublicMarketProvider())
+app = create_app(
+    _runtime_provider,
+    private_read_required=bool(_runtime_provider.config and _runtime_provider.config.demo.account_read_enabled),
+    private_read_token=os.environ.get("QUANT_API_READ_TOKEN"),
+)

@@ -12,7 +12,7 @@ export default defineConfig(async () => {
               ? `http://localhost:${process.env.QUANT_API_PORT}`
               : process.env.QUANT_DEV_AUTH_PORT
                 ? `http://localhost:${process.env.QUANT_DEV_AUTH_PORT}`
-                : 'http://localhost:8892',
+                : 'http://127.0.0.1:8892',
             ws: true,
           },
         },

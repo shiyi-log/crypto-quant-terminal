@@ -1,0 +1,43 @@
+# Copy to config.toml and adjust only values supported by apps/config.py.
+# Public market data is read-only. Private account access and all order submission
+# remain disabled in this initial runtime.
+
+[market_data]
+enabled = true
+venue = "binance_usdm"
+http_base_url = "https://fapi.binance.com"
+websocket_base_url = "wss://fstream.binance.com"
+request_timeout_seconds = 10
+
+[strategy]
+rebalance_interval_minutes = 15
+universe_size = 50
+long_target_count = 10
+short_target_count = 10
+momentum_timeframes = ["15m", "1h", "4h", "1d"]
+# Listing age and extreme volatility filters need approved numeric thresholds.
+# Leave them unset until those values have been specified and the strategy is ready.
+
+[risk]
+reference_equity_usdt = 1000
+maximum_gross_exposure_multiple = 1.5
+maximum_long_exposure_multiple = 0.75
+maximum_short_exposure_multiple = 0.75
+maximum_one_sided_exposure_multiple = 0.5
+maximum_single_asset_equity_fraction = 0.12
+daily_loss_stop_fraction = 0.02
+maximum_drawdown_fraction = 0.10
+target_net_annualized_return_fraction = 0.08
+require_positive_one_sided_95_lower_bound = true
+
+[paper]
+enabled = false
+ledger_path = "data/paper-ledger.sqlite3"
+
+[demo]
+enabled = false
+account_read_enabled = false
+order_submission_enabled = false
+
+[reconciliation]
+enabled = false

@@ -1,0 +1,1 @@
+"""New trading system applications."""

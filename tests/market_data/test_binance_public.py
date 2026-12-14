@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+from decimal import Decimal
+import asyncio
+
+import pytest
+
+from packages.market_data.binance import (
+    AiohttpPublicTransport,
+    BinanceUsdMSource,
+    _manifest_entry,
+)
+
+
+class FakeTransport:
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    async def get(self, path, params=None):
+        self.calls.append((path, params))
+        response = self.responses[path]
+        return response(params) if callable(response) else response
+
+
+def test_parses_trade_and_mark_klines_without_floating_point_conversion():
+    transport = FakeTransport({
+        "/fapi/v1/klines": [[
+            1_800_000_000_000, "1.00000001", "1.3", "0.9", "1.2", "123.456789",
+            1_800_000_899_999, "987.654321", 17, "10", "11", "0",
+        ]],
+        "/fapi/v1/markPriceKlines": [[
+            1_800_000_000_000, "1", "1.3", "0.9", "1.2", 1_800_000_899_999,
+        ]],
+    })
+    source = BinanceUsdMSource(transport, clock_ms=lambda: 1_800_001_000_000_000_000)
+
+    trade = asyncio.run(source.candles("BTCUSDT", "15m", now_ms=1_800_001_000_000))[0]
+    mark = asyncio.run(source.candles(
+        "BTCUSDT", "15m", mark_price=True, now_ms=1_800_001_000_000,
+    ))[0]
+
+    assert trade.close == Decimal("1.2")
+    assert trade.base_volume == Decimal("123.456789")
+    assert trade.quote_volume == Decimal("987.654321")
+    assert trade.trade_count == 17
+    assert trade.kind == "trade" and trade.is_closed
+    assert mark.close == Decimal("1.2")
+    assert mark.base_volume == Decimal("0")
+    assert mark.quote_volume is None and mark.trade_count is None
+    assert mark.kind == "mark" and mark.is_closed
+    assert [call[0] for call in transport.calls] == [
+        "/fapi/v1/klines", "/fapi/v1/markPriceKlines",
+    ]
+
+
+def test_public_adapter_reads_mark_funding_and_current_lifecycle_filters():
+    now = 1_800_000_000_000
+    transport = FakeTransport({
+        "/fapi/v1/premiumIndex": {
+            "symbol": "ETHUSDT", "markPrice": "2500.12", "indexPrice": "2500.00",
+            "lastFundingRate": "-0.0001", "nextFundingTime": now + 3_600_000, "time": now,
+        },
+        "/fapi/v1/fundingRate": [{
+            "symbol": "ETHUSDT", "fundingTime": now - 8 * 3_600_000,
+            "fundingRate": "0.000125", "markPrice": "2499.99",
+        }],
+        "/fapi/v1/exchangeInfo": {"symbols": [{
+            "symbol": "ETHUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+            "quoteAsset": "USDT", "marginAsset": "USDT", "onboardDate": now - 100 * 86_400_000,
+            "deliveryDate": 4133404800000, "filters": [
+                {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+                {"filterType": "LOT_SIZE", "stepSize": "0.001", "minQty": "0.001"},
+                {"filterType": "MIN_NOTIONAL", "notional": "5"},
+            ],
+        }]},
+    })
+    source = BinanceUsdMSource(transport, clock_ms=lambda: now * 1_000_000)
+
+    async def collect():
+        return (
+            await source.mark_price("ETHUSDT"),
+            await source.funding_rates("ETHUSDT"),
+            await source.contract_manifest(exchange_time_ms=now),
+        )
+
+    mark, funding, manifest = asyncio.run(collect())
+
+    assert mark.mark_price == Decimal("2500.12")
+    assert mark.index_price == Decimal("2500.00")
+    assert mark.last_funding_rate == Decimal("-0.0001")
+    assert funding[0].rate == Decimal("0.000125")
+    assert manifest.contracts[0].onboard_time_ms == now - 100 * 86_400_000
+    assert manifest.contracts[0].tick_size == Decimal("0.01")
+    assert manifest.contracts[0].quantity_step == Decimal("0.001")
+    assert manifest.contracts[0].min_notional == Decimal("5")
+    assert all(path.startswith("/fapi/v1/") for path, _ in transport.calls)
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity", None, True])
+def test_rejects_non_finite_or_non_numeric_exchange_values(bad):
+    transport = FakeTransport({"/fapi/v1/markPriceKlines": [[
+        1_800_000_000_000, bad, "1.3", "0.9", "1.2", 1_800_000_899_999,
+    ]]})
+    source = BinanceUsdMSource(transport)
+
+    with pytest.raises(ValueError):
+        asyncio.run(source.candles("BTCUSDT", "15m", mark_price=True, now_ms=1_800_001_000_000))
+
+
+def test_manifest_uses_exchange_filters_and_keeps_unknown_lifecycle_time_unknown():
+    contract = _manifest_entry({
+        "symbol": "XRPUSDT", "status": "TRADING", "contractType": "PERPETUAL",
+        "quoteAsset": "USDT", "marginAsset": "USDT", "filters": [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.0001"},
+            {"filterType": "LOT_SIZE", "stepSize": "1", "minQty": "1"},
+        ],
+    })
+
+    assert contract.onboard_time_ms is None
+    assert contract.tick_size == Decimal("0.0001")
+    assert contract.min_notional is None
+
+
+def test_adapter_rejects_non_mainnet_hosts_and_testnet_or_non_fapi_paths():
+    with pytest.raises(ValueError, match="only Binance USD-M"):
+        AiohttpPublicTransport("https://testnet.binancefuture.com")
+
+    transport = AiohttpPublicTransport()
+    with pytest.raises(ValueError, match="outside the USD-M API"):
+        asyncio.run(transport.get("/api/v3/ticker/price"))

@@ -8,9 +8,11 @@ export default defineConfig(async () => {
         proxy: {
           '/api': {
             changeOrigin: true,
-            rewrite: (path) => path.replace(/^\/api/, ''),
-            // mock代理目标地址
-            target: 'http://localhost:5320/api',
+            target: process.env.QUANT_API_PORT
+              ? `http://localhost:${process.env.QUANT_API_PORT}`
+              : process.env.QUANT_DEV_AUTH_PORT
+                ? `http://localhost:${process.env.QUANT_DEV_AUTH_PORT}`
+                : 'http://localhost:8892',
             ws: true,
           },
         },

@@ -46,10 +46,10 @@ const signalNodes = computed(() => {
       strength,
       color:
         signal.side === 'long'
-          ? '#73e8de'
+          ? 'var(--qt-long)'
           : signal.side === 'short'
-            ? '#e2a9d4'
-            : '#7e98b9',
+            ? 'var(--qt-short)'
+            : 'var(--qt-neutral)',
     };
   });
 });
@@ -64,7 +64,7 @@ const targetNodes = computed(() => {
     ...target,
     x: 812 + (index % 2) * 94,
     y: startY + Math.floor(index / 2) * gap,
-    color: target.side === 'long' ? '#73e8de' : '#e2a9d4',
+    color: target.side === 'long' ? 'var(--qt-long)' : 'var(--qt-short)',
   }));
 });
 
@@ -94,16 +94,11 @@ function handleKeydown(event: KeyboardEvent, symbol: string) {
       preserveAspectRatio="xMidYMid meet"
     >
       <defs>
-        <linearGradient id="signal-field-bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#0b1729" />
-          <stop offset="0.54" stop-color="#101d36" />
-          <stop offset="1" stop-color="#15162e" />
-        </linearGradient>
         <radialGradient id="signal-field-core">
           <stop offset="0" stop-color="#f9f1c9" stop-opacity="0.98" />
-          <stop offset="0.26" stop-color="#94e9e7" stop-opacity="0.86" />
-          <stop offset="0.72" stop-color="#7f8ee2" stop-opacity="0.2" />
-          <stop offset="1" stop-color="#7f8ee2" stop-opacity="0" />
+          <stop offset="0.26" stop-color="var(--qt-plot-halo)" stop-opacity="0.86" />
+          <stop offset="0.72" stop-color="var(--qt-violet)" stop-opacity="0.2" />
+          <stop offset="1" stop-color="var(--qt-violet)" stop-opacity="0" />
         </radialGradient>
         <filter id="signal-field-glow" x="-80%" y="-80%" width="260%" height="260%">
           <feGaussianBlur stdDeviation="7" result="blur" />
@@ -113,11 +108,11 @@ function handleKeydown(event: KeyboardEvent, symbol: string) {
           <feGaussianBlur stdDeviation="3" />
         </filter>
         <pattern id="signal-field-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-          <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#81a0c6" stroke-opacity="0.08" stroke-width="1" />
+          <path d="M 40 0 L 0 0 0 40" fill="none" stroke="var(--qt-neutral)" stroke-opacity="0.14" stroke-width="1" />
         </pattern>
       </defs>
 
-      <rect class="signal-field__backdrop" width="1000" height="480" rx="12" fill="url(#signal-field-bg)" />
+      <rect class="signal-field__backdrop" width="1000" height="480" rx="12" fill="var(--qt-plot)" />
       <rect class="signal-field__grid" width="1000" height="480" rx="12" fill="url(#signal-field-grid)" />
       <path class="signal-field__axis" d="M 36 240 H 957" />
       <path class="signal-field__axis signal-field__axis--vertical" d="M 500 60 V 420" />
@@ -204,42 +199,41 @@ function handleKeydown(event: KeyboardEvent, symbol: string) {
 </template>
 
 <style scoped>
-.signal-field { width: 100%; overflow: hidden; border: 1px solid rgba(125, 171, 210, 0.2); border-radius: 12px; background: #0b1729; box-shadow: inset 0 0 40px rgba(58, 102, 153, 0.12), 0 15px 40px rgba(2, 7, 17, 0.22); }
+.signal-field { width: 100%; overflow: hidden; border: 1px solid var(--qt-line); border-radius: 12px; background: var(--qt-plot); box-shadow: var(--qt-shadow); }
 .signal-field__svg { display: block; width: 100%; min-height: 260px; aspect-ratio: 2.08 / 1; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 .signal-field__backdrop { opacity: 0.98; }
-.signal-field__grid { mix-blend-mode: screen; }
-.signal-field__axis { fill: none; stroke: #83cde1; stroke-width: 1; stroke-dasharray: 1 8; opacity: 0.2; }
+.signal-field__axis { fill: none; stroke: var(--qt-accent); stroke-width: 1; stroke-dasharray: 1 8; opacity: 0.2; }
 .signal-field__axis--vertical { stroke-dasharray: 2 9; opacity: 0.14; }
-.signal-field__caption { fill: #b9d7e7; font-size: 13px; font-weight: 650; letter-spacing: 0.08em; }
-.signal-field__hint { fill: #8198b4; font-size: 10px; letter-spacing: 0.05em; }
-.signal-field__lanes path { fill: none; stroke: #72ccd9; stroke-width: 1; stroke-dasharray: 2 12; opacity: 0.22; animation: lane-flow 7s linear infinite; }
-.signal-field__lanes path:nth-child(2n) { stroke: #c09ae6; animation-duration: 8.8s; }
+.signal-field__caption { fill: var(--qt-ink); font-size: 13px; font-weight: 650; letter-spacing: 0.08em; }
+.signal-field__hint { fill: var(--qt-muted); font-size: 10px; letter-spacing: 0.05em; }
+.signal-field__lanes path { fill: none; stroke: var(--qt-accent); stroke-width: 1; stroke-dasharray: 2 12; opacity: 0.22; animation: lane-flow 7s linear infinite; }
+.signal-field__lanes path:nth-child(2n) { stroke: var(--qt-violet); animation-duration: 8.8s; }
 .signal-field__signal { cursor: pointer; outline: none; }
 .signal-field__signal-halo { fill: currentColor; opacity: calc(0.08 + var(--strength) * 0.17); filter: url(#signal-field-soft); }
-.signal-field__signal-ring { fill: #0d1c32; stroke: currentColor; stroke-width: 1; opacity: 0.92; }
+.signal-field__signal-ring { fill: var(--qt-plot); stroke: currentColor; stroke-width: 1; opacity: 0.92; }
 .signal-field__signal-dot { fill: currentColor; filter: url(#signal-field-glow); opacity: 0.86; }
-.signal-field__signal:hover .signal-field__signal-ring, .signal-field__signal:focus-visible .signal-field__signal-ring, .signal-field__signal.is-focused .signal-field__signal-ring { stroke: #f6f0cc; stroke-width: 2; }
+.signal-field__signal:hover .signal-field__signal-ring, .signal-field__signal:focus-visible .signal-field__signal-ring, .signal-field__signal.is-focused .signal-field__signal-ring { stroke: var(--qt-warning); stroke-width: 2; }
 .signal-field__signal.is-focused .signal-field__signal-halo { opacity: 0.55; }
-.signal-field__symbol { fill: #d8e5f3; font-size: 10px; font-weight: 600; }
-.signal-field__rank { fill: #7f9ab5; font-size: 8px; }
+.signal-field__symbol { fill: var(--qt-ink); font-size: 10px; font-weight: 600; }
+.signal-field__rank { fill: var(--qt-muted); font-size: 8px; }
 .signal-field__stream { fill: none; stroke: currentColor; stroke-width: 0.8; stroke-dasharray: 1 8; opacity: calc(0.18 + var(--strength) * 0.35); animation: stream-flow 4.6s linear infinite; }
 .signal-field__core-aura { fill: url(#signal-field-core); opacity: 0.85; filter: url(#signal-field-soft); animation: core-breath 3.8s ease-in-out infinite alternate; }
-.signal-field__core-ring { fill: none; stroke: #89dfdf; stroke-linecap: round; }
+.signal-field__core-ring { fill: none; stroke: var(--qt-accent); stroke-linecap: round; }
 .signal-field__core-ring--outer { stroke-width: 1; stroke-dasharray: 3 11 1 19; opacity: 0.6; animation: core-turn 18s linear infinite; }
-.signal-field__core-ring--inner { stroke: #b09ee6; stroke-width: 1.2; stroke-dasharray: 1 9 6 15; opacity: 0.74; animation: core-turn-reverse 12s linear infinite; }
-.signal-field__core-dock { fill: #fff8d9; fill-opacity: 0.72; stroke: #9ce9e5; stroke-width: 1.5; filter: url(#signal-field-glow); }
+.signal-field__core-ring--inner { stroke: var(--qt-violet); stroke-width: 1.2; stroke-dasharray: 1 9 6 15; opacity: 0.74; animation: core-turn-reverse 12s linear infinite; }
+.signal-field__core-dock { fill: #fff8d9; fill-opacity: 0.72; stroke: var(--qt-plot-halo); stroke-width: 1.5; filter: url(#signal-field-glow); }
 .signal-field__core-light { fill: #ffffff; filter: url(#signal-field-glow); }
 .signal-field__core-label { fill: #11304c; font-size: 9px; font-weight: 750; text-anchor: middle; }
 .signal-field__core-label--sub { font-size: 7px; font-weight: 500; opacity: 0.75; }
-.signal-field__core.is-focused .signal-field__core-ring--inner { stroke: #f3d19b; stroke-width: 2; }
+.signal-field__core.is-focused .signal-field__core-ring--inner { stroke: var(--qt-warning); stroke-width: 2; }
 .signal-field__target-route { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 2 8; opacity: 0.42; animation: route-flow 5.6s linear infinite; }
 .signal-field__target-halo { fill: currentColor; opacity: 0.16; filter: url(#signal-field-soft); }
-.signal-field__target-dot { fill: currentColor; stroke: #d8f1ed; stroke-width: 1; filter: url(#signal-field-glow); }
-.signal-field__target-symbol { fill: #d8e5f3; font-size: 10px; font-weight: 650; }
-.signal-field__target-notional { fill: #839bb6; font-size: 8px; }
-.signal-field__empty { fill: #263b58; stroke: #6481a3; stroke-width: 1; stroke-dasharray: 3 5; }
-.signal-field__empty text { fill: #93aaca; stroke: none; text-anchor: middle; font-size: 10px; }
-.signal-field__empty--target rect { fill: #111e33; }
+.signal-field__target-dot { fill: currentColor; stroke: var(--qt-panel); stroke-width: 1; filter: url(#signal-field-glow); }
+.signal-field__target-symbol { fill: var(--qt-ink); font-size: 10px; font-weight: 650; }
+.signal-field__target-notional { fill: var(--qt-muted); font-size: 8px; }
+.signal-field__empty { fill: var(--qt-raised); stroke: var(--qt-neutral); stroke-width: 1; stroke-dasharray: 3 5; }
+.signal-field__empty text { fill: var(--qt-body); stroke: none; text-anchor: middle; font-size: 10px; }
+.signal-field__empty--target rect { fill: var(--qt-panel); }
 .signal-field.is-paused * { animation-play-state: paused !important; }
 @keyframes lane-flow { to { stroke-dashoffset: -120px; } }
 @keyframes stream-flow { to { stroke-dashoffset: -92px; } }

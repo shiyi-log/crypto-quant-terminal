@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import { computed } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { useAntdDesignTokens } from '@vben/hooks';
 import { preferences, usePreferences } from '@vben/preferences';
@@ -10,8 +11,12 @@ import { antdLocale } from '#/locales';
 
 defineOptions({ name: 'App' });
 
-const { isDark } = usePreferences();
+const { isDark, theme: mode } = usePreferences();
 const { tokens } = useAntdDesignTokens();
+const route = useRoute();
+const isQuantRoute = computed(
+  () => route.path === '/quant' || route.path.startsWith('/quant/'),
+);
 
 const tokenTheme = computed(() => {
   const algorithm = isDark.value
@@ -23,9 +28,24 @@ const tokenTheme = computed(() => {
     algorithm.push(theme.compactAlgorithm);
   }
 
+  const accent = isDark.value ? '#7ce2db' : '#00686b';
+  const quantTokens = isQuantRoute.value
+    ? {
+        colorBgBase: isDark.value ? '#0d1929' : '#ffffff',
+        colorBgContainer: isDark.value ? '#0d1929' : '#ffffff',
+        colorBgElevated: isDark.value ? '#101f32' : '#ffffff',
+        colorBgLayout: isDark.value ? '#08111f' : '#f3f6fa',
+        colorBorder: isDark.value ? '#607691' : '#798da4',
+        colorBorderSecondary: isDark.value ? '#26374a' : '#d7e0ea',
+        colorInfo: accent,
+        colorPrimary: accent,
+        colorTextBase: isDark.value ? '#e7eef8' : '#152943',
+      }
+    : {};
+
   return {
     algorithm,
-    token: tokens,
+    token: { ...tokens, ...quantTokens },
   };
 });
 </script>
@@ -33,7 +53,11 @@ const tokenTheme = computed(() => {
 <template>
   <ConfigProvider :locale="antdLocale" :theme="tokenTheme">
     <App>
-      <RouterView />
+      <div class="contents" :class="isQuantRoute ? ['quant-theme', mode] : []">
+        <RouterView />
+      </div>
     </App>
   </ConfigProvider>
 </template>
+
+<style src="./views/quant/theme.css"></style>

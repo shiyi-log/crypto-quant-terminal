@@ -255,6 +255,18 @@ class SQLitePaperLedger:
                     payload TEXT NOT NULL,
                     PRIMARY KEY(run_id, as_of_ms)
                 );
+                CREATE TABLE IF NOT EXISTS paper_snapshot_revisions (
+                    run_id TEXT NOT NULL,
+                    as_of_ms INTEGER NOT NULL,
+                    revision INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY(run_id, as_of_ms, revision),
+                    FOREIGN KEY(run_id, as_of_ms) REFERENCES paper_snapshots(run_id, as_of_ms)
+                );
+                CREATE VIEW IF NOT EXISTS paper_snapshot_series AS
+                    SELECT run_id, as_of_ms, 0 AS revision, payload FROM paper_snapshots
+                    UNION ALL
+                    SELECT run_id, as_of_ms, revision, payload FROM paper_snapshot_revisions;
                 CREATE TABLE IF NOT EXISTS paper_observations (
                     run_id TEXT NOT NULL REFERENCES paper_runs(run_id),
                     as_of_ms INTEGER NOT NULL,
@@ -357,7 +369,7 @@ class SQLitePaperLedger:
                 (run_id, funding_id, symbol, str(amount), str(mark_price), str(rate), as_of_ms),
             )
 
-    def append_snapshot(self, snapshot: PaperSnapshot) -> None:
+    def append_snapshot(self, snapshot: PaperSnapshot, *, _event_revision: int | None = None) -> None:
         payload = {
             "cash": str(snapshot.cash),
             "equity": str(snapshot.equity),
@@ -374,13 +386,23 @@ class SQLitePaperLedger:
         encoded = self._json(payload)
         with self._lock, self._connection:
             existing = self._connection.execute(
-                "SELECT payload FROM paper_snapshots WHERE run_id=? AND as_of_ms=?",
+                "SELECT payload, revision FROM paper_snapshot_series WHERE run_id=? AND as_of_ms=? "
+                "ORDER BY revision DESC LIMIT 1",
                 (snapshot.run_id, snapshot.as_of_ms),
             ).fetchone()
-            if existing is not None and existing[0] != encoded:
-                raise PaperValidationError("snapshot key already exists with different content")
+            if existing is not None:
+                if existing[0] == encoded:
+                    return
+                # 同一时刻只有新增成交或资金费能推进账本版本，保留原始快照。
+                if _event_revision is None or _event_revision <= existing[1]:
+                    raise PaperValidationError("snapshot key already exists with different content")
+                self._connection.execute(
+                    "INSERT INTO paper_snapshot_revisions(run_id,as_of_ms,revision,payload) VALUES(?,?,?,?)",
+                    (snapshot.run_id, snapshot.as_of_ms, _event_revision, encoded),
+                )
+                return
             self._connection.execute(
-                "INSERT OR IGNORE INTO paper_snapshots(run_id,as_of_ms,payload) VALUES(?,?,?)",
+                "INSERT INTO paper_snapshots(run_id,as_of_ms,payload) VALUES(?,?,?)",
                 (snapshot.run_id, snapshot.as_of_ms, encoded),
             )
 
@@ -388,23 +410,24 @@ class SQLitePaperLedger:
         """Return the last persisted real mark for each symbol, if available."""
         with self._lock:
             rows = self._connection.execute(
-                "SELECT payload FROM paper_snapshots WHERE run_id=? ORDER BY as_of_ms DESC",
+                "SELECT payload FROM paper_snapshot_series WHERE run_id=? "
+                "ORDER BY as_of_ms DESC, revision DESC",
                 (run_id,),
-            ).fetchall()
-        for row in rows:
-            payload = json.loads(row[0])
-            raw_marks = payload.get("mark_prices")
-            if not isinstance(raw_marks, dict):
-                continue
-            marks: dict[str, tuple[Decimal, int]] = {}
-            for symbol, raw in raw_marks.items():
-                if not isinstance(raw, dict):
-                    raise PaperValidationError("persisted mark price is malformed")
-                price = _decimal(raw.get("price"), "persisted_mark_price", positive=True)
-                as_of_ms = _timestamp(raw.get("as_of_ms"), "persisted_mark_as_of_ms")
-                marks[str(symbol)] = (price, as_of_ms)
-            return marks
-        return {}
+            )
+            for row in rows:
+                raw_marks = json.loads(row[0]).get("mark_prices")
+                if isinstance(raw_marks, dict):
+                    break
+            else:
+                return {}
+        marks: dict[str, tuple[Decimal, int]] = {}
+        for symbol, raw in raw_marks.items():
+            if not isinstance(raw, dict):
+                raise PaperValidationError("persisted mark price is malformed")
+            price = _decimal(raw.get("price"), "persisted_mark_price", positive=True)
+            as_of_ms = _timestamp(raw.get("as_of_ms"), "persisted_mark_as_of_ms")
+            marks[str(symbol)] = (price, as_of_ms)
+        return marks
 
     def record_observation(self, run_id: str, as_of_ms: int) -> None:
         _timestamp(as_of_ms, "as_of_ms")
@@ -417,7 +440,7 @@ class SQLitePaperLedger:
 
     def fills(self, run_id: str) -> tuple[PaperFill, ...]:
         with self._lock:
-            rows = self._connection.execute("SELECT payload FROM paper_fills WHERE run_id=? ORDER BY occurred_at_ms, fill_id", (run_id,)).fetchall()
+            rows = self._connection.execute("SELECT payload FROM paper_fills WHERE run_id=? ORDER BY occurred_at_ms, rowid", (run_id,)).fetchall()
         result: list[PaperFill] = []
         for row in rows:
             item = json.loads(row[0])
@@ -583,10 +606,11 @@ class PaperEngine:
             occurred_at_ms=quote.as_of_ms,
             source=quote.source,
         )
+        new_fill = fill.fill_id not in self._applied_fill_ids
         self._apply_fill(fill, persist=True)
         order_status = "partially_filled" if fill_quantity < order.quantity else "filled"
         self.ledger.save_order(self.run_id, order, order_status)
-        self.snapshot({quote.symbol: quote})
+        self.snapshot({quote.symbol: quote}, _after_event=new_fill)
         return fill
 
     def settle_funding(self, quote: MarketQuote) -> Decimal:
@@ -615,28 +639,25 @@ class PaperEngine:
         self._applied_funding_ids.add(funding_id)
         self._cash += amount
         self._funding += amount
-        self.ledger.record_observation(self.run_id, quote.as_of_ms)
-        self.snapshot({quote.symbol: quote})
+        self.snapshot({quote.symbol: quote}, _after_event=True)
         return amount
 
-    def snapshot(self, quotes: dict[str, MarketQuote]) -> PaperSnapshot:
+    def snapshot(self, quotes: dict[str, MarketQuote], *, _after_event: bool = False) -> PaperSnapshot:
+        marks = self._latest_mark_prices.copy()
         for symbol, quote in quotes.items():
             if symbol != quote.symbol:
                 raise PaperValidationError("quote mapping key must match quote symbol")
             self._validate_quote_order(quote)
-        for symbol, quote in quotes.items():
-            previous = self._latest_mark_prices.get(symbol)
-            if previous is None or quote.as_of_ms >= previous[1]:
-                self._latest_mark_prices[symbol] = (quote.mark_price, quote.as_of_ms)
+            marks[symbol] = (quote.mark_price, quote.as_of_ms)
         unrealized = ZERO
         for position in self._positions.values():
-            mark = self._latest_mark_prices.get(position.symbol)
+            mark = marks.get(position.symbol)
             if mark is None:
                 raise PaperValidationError(f"missing real mark price for open position {position.symbol}")
             unrealized += position.quantity * (mark[0] - position.average_price)
         snapshot = PaperSnapshot(
             run_id=self.run_id,
-            as_of_ms=max((as_of_ms for _, as_of_ms in self._latest_mark_prices.values()), default=self.started_at_ms),
+            as_of_ms=max((as_of_ms for _, as_of_ms in marks.values()), default=self.started_at_ms),
             cash=self._cash,
             equity=self._cash + unrealized,
             unrealized_pnl=unrealized,
@@ -646,10 +667,12 @@ class PaperEngine:
             positions=self.positions,
             mark_prices=tuple(
                 (symbol, price, as_of_ms)
-                for symbol, (price, as_of_ms) in sorted(self._latest_mark_prices.items())
+                for symbol, (price, as_of_ms) in sorted(marks.items())
             ),
         )
-        self.ledger.append_snapshot(snapshot)
+        revision = len(self._applied_fill_ids) + len(self._applied_funding_ids) if _after_event else None
+        self.ledger.append_snapshot(snapshot, _event_revision=revision)
+        self._latest_mark_prices = marks
         self._record_observation(snapshot.as_of_ms)
         return snapshot
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -211,6 +212,48 @@ def test_snapshot_keeps_marks_for_every_position_and_restores_them(tmp_path) -> 
     restored = PaperEngine(reopened, run_id="run-marks", started_at_ms=0)
     assert restored.account().unrealized_pnl == Decimal("-1.0")
     reopened.close()
+
+
+def test_same_timestamp_fills_and_funding_keep_latest_snapshot_after_restart(tmp_path) -> None:
+    path = tmp_path / "paper.sqlite3"
+    ledger = SQLitePaperLedger(path)
+    engine = PaperEngine(ledger, run_id="batch", started_at_ms=0)
+    btc = quote()
+    eth = quote(symbol="ETHUSDT", bid="200", ask="201", mark="200.5")
+    assert engine.submit(order(order_id="z"), btc)
+    assert engine.submit(order(order_id="a", symbol=eth.symbol, price="201"), eth)
+    assert engine.account().equity == Decimal("998.8792")
+    ledger.close()
+
+    ledger = SQLitePaperLedger(path)
+    engine = PaperEngine(ledger, run_id="batch", started_at_ms=0)
+    assert engine.account().equity == Decimal("998.8792")
+    assert engine.submit(order(order_id="close", side="SELL", price="100", reduce_only=True), btc)
+    assert [fill.order_id for fill in ledger.fills("batch")] == ["z", "a", "close"]
+    assert engine.account().realized_pnl == Decimal("-1")
+    ledger.close()
+
+    ledger = SQLitePaperLedger(path)
+    engine = PaperEngine(ledger, run_id="batch", started_at_ms=0)
+    assert engine.account().realized_pnl == Decimal("-1")
+    settlement = replace(eth, as_of_ms=2_000, funding_time_ms=2_000, funding_rate=Decimal("0.001"))
+    assert engine.settle_funding(settlement) == Decimal("-0.2005")
+    assert engine.submit(order(order_id="reopen"), quote(at=2_000))
+    snapshot = engine.account()
+    ledger.append_snapshot(snapshot)
+    with pytest.raises(PaperValidationError, match="different content"):
+        ledger.append_snapshot(replace(snapshot, equity=snapshot.equity + 1))
+    with pytest.raises(PaperValidationError, match="different content"):
+        engine.snapshot({"BTCUSDT": quote(at=2_000, mark="99")})
+    assert engine.account() == snapshot
+    assert ledger.observation_times("batch") == (1_000, 2_000)
+    ledger.close()
+
+    ledger = SQLitePaperLedger(path)
+    restored = PaperEngine(ledger, run_id="batch", started_at_ms=0)
+    assert restored.account() == snapshot
+    assert len(ledger.fills("batch")) == 4
+    ledger.close()
 
 
 def test_snapshot_insert_is_idempotent_but_conflicting_rewrite_fails(tmp_path) -> None:

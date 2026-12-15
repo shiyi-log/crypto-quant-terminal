@@ -29,6 +29,7 @@ from packages.execution import (
     OrderObservation,
     OrderStatus,
     OrderWorkflow,
+    SubmitMarket,
     Transition,
     apply_cancel_observation,
     apply_limit_observation,
@@ -98,6 +99,7 @@ def _workflow_payload(workflow: OrderWorkflow) -> dict[str, Any]:
             "reduce_only": fallback.reduce_only,
             "created_at_ms": fallback.created_at_ms,
         },
+        "fallback_blocked": workflow.fallback_blocked,
         "fallback_executed_quantity": str(workflow.fallback_executed_quantity),
         "fallback_fills": [_fill_payload(fill) for fill in workflow.fallback_fills],
         "fills": [_fill_payload(fill) for fill in workflow.fills],
@@ -157,6 +159,7 @@ def _workflow_from_payload(payload: dict[str, Any]) -> OrderWorkflow:
         executed_quantity=Decimal(payload["executed_quantity"]),
         average_price=Decimal(payload["average_price"]) if payload["average_price"] is not None else None,
         fallback=fallback,
+        fallback_blocked=payload.get("fallback_blocked", False),
         fallback_executed_quantity=Decimal(payload["fallback_executed_quantity"]),
         fallback_fills=fallback_fills,
         fills=fills,
@@ -279,9 +282,25 @@ class ExecutionService:
     def workflows(self) -> tuple[OrderWorkflow, ...]:
         return tuple(self._workflows.values())
 
+    def _fallback_allowed(self, workflow: OrderWorkflow) -> bool:
+        return (
+            self._execution_enabled
+            and not workflow.fallback_blocked
+            and (workflow.intent.reduce_only or self._allow_increase)
+        )
+
     def _dispatch(self, transition: Transition) -> ServiceResult:
         if transition.command is None:
             return ServiceResult(transition)
+        # Permission can be revoked while the submission intent is being saved.
+        if isinstance(transition.command, SubmitMarket) and not self._fallback_allowed(
+            transition.workflow
+        ):
+            cancelled = replace(
+                transition.workflow, status=OrderStatus.CANCELLED, fallback=None, fallback_blocked=True
+            )
+            self._save(cancelled)
+            return ServiceResult(Transition(cancelled, reason="fallback_blocked"))
         try:
             dispatch = self._port.dispatch(transition.command)
         except Exception as exc:
@@ -402,7 +421,11 @@ class ExecutionService:
         return self._dispatch(transition)
 
     def observe_cancel(self, client_order_id: str, observation: OrderObservation) -> ServiceResult:
-        transition = apply_cancel_observation(self._get(client_order_id), observation)
+        workflow = self._get(client_order_id)
+        # Check current permissions before saving any fallback submission intent.
+        if not self._fallback_allowed(workflow):
+            workflow = replace(workflow, fallback_blocked=True)
+        transition = apply_cancel_observation(workflow, observation)
         self._save(transition.workflow)
         return self._dispatch(transition)
 
@@ -452,11 +475,11 @@ class ExecutionService:
             return ServiceResult(Transition(current, reason=current.quarantine_reason))
 
         if workflow.status is OrderStatus.CANCEL_REQUESTED:
-            transition = apply_cancel_observation(workflow, observation)
-        elif workflow.status in {OrderStatus.FALLBACK_SUBMITTING, OrderStatus.FALLBACK_OPEN}:
+            return self.observe_cancel(client_order_id, observation)
+        if workflow.status in {OrderStatus.FALLBACK_SUBMITTING, OrderStatus.FALLBACK_OPEN}:
             transition = apply_market_observation(workflow, observation)
         else:
-            transition = apply_limit_observation(workflow, observation)
+            transition = apply_limit_observation(current, observation)
         self._save(transition.workflow)
 
         if transition.workflow.status is OrderStatus.QUARANTINED:
@@ -482,6 +505,22 @@ class ExecutionService:
     def stop_increase(self) -> None:
         """Freeze future opening submissions while retaining reduce-only paths."""
         self._allow_increase = False
+        # A restart before the cancellation response must not re-enable a
+        # fallback on a previously frozen order. Keep polling any order that
+        # has already reached the venue, including an outstanding market order.
+        pending_limit = {
+            OrderStatus.LIMIT_SUBMITTING,
+            OrderStatus.LIMIT_OPEN,
+            OrderStatus.LIMIT_PARTIALLY_FILLED,
+            OrderStatus.CANCEL_REQUESTED,
+        }
+        for workflow in self.workflows:
+            if (
+                workflow.status in pending_limit
+                and not workflow.intent.reduce_only
+                and not workflow.fallback_blocked
+            ):
+                self._save(replace(workflow, fallback_blocked=True))
 
     def blocked(self) -> bool:
         return not self._execution_enabled

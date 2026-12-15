@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 import os
+from uuid import uuid4
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ class RuntimeReadinessProvider:
     credential_store: DemoCredentialStore | None = None
     _demo_credentials: DemoCredentials | None = None
     _demo_account_read_enabled: bool = False
+    _settings_revision: str = field(default_factory=lambda: uuid4().hex, init=False)
     demo_execution_port: BinanceDemoExecutionPort = field(
         default_factory=BinanceDemoExecutionPort, init=False, repr=False
     )
@@ -119,6 +121,7 @@ class RuntimeReadinessProvider:
                 credentials.api_key, credentials.api_secret, enabled=True,
                 permission_check=self._check_demo_permission,
             )
+        self._settings_revision = uuid4().hex
         self._demo_account_read_enabled = read
         self.config = replace(
             self.config,
@@ -161,6 +164,7 @@ class RuntimeReadinessProvider:
             "enabled": self._demo_account_read_enabled,
             "account_read_enabled": self._demo_account_read_enabled,
             "order_submission_enabled": demo["order_submission_enabled"],
+            "settings_revision": self._settings_revision,
             "execution_ready": demo["execution_ready"],
             "execution_blocker": demo["reason"],
             "endpoint": DEMO_BASE_URL,
@@ -275,6 +279,10 @@ class RuntimeReadinessProvider:
             )
         if action != "save":
             raise ValueError("unsupported_demo_settings_action")
+        if values.get("order_submission_enabled") is True:
+            self._check_demo_permission()
+            if values.get("settings_revision") != self._settings_revision:
+                raise ValueError("demo_settings_changed_reload_required")
         return self.configure_demo_settings(
             api_key=str(values.get("api_key", "")),
             api_secret=str(values.get("api_secret", "")),

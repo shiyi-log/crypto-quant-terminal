@@ -27,6 +27,7 @@ const canSetSubmission = computed(
   () =>
     settings.value?.configured === true &&
     settings.value.account_read_enabled === true &&
+    !!settings.value.settings_revision &&
     form.account_read_enabled &&
     !form.api_key.trim() &&
     !form.api_secret,
@@ -64,13 +65,14 @@ async function loadSettings() {
 }
 
 function payload() {
+  const submit = canSetSubmission.value && form.order_submission_enabled;
   return {
     account_read_enabled: form.account_read_enabled,
     api_key: form.api_key.trim(),
     api_secret: form.api_secret,
     enabled: form.account_read_enabled,
-    order_submission_enabled:
-      canSetSubmission.value && form.order_submission_enabled,
+    order_submission_enabled: submit,
+    ...(submit ? { settings_revision: settings.value?.settings_revision } : {}),
   };
 }
 
@@ -121,8 +123,12 @@ async function saveSettings() {
     applySettings(await saveQuantDemoSettings(payload()));
     notice.value = '设置已保存到本机钥匙串';
   } catch (requestError) {
-    error.value =
-      requestError instanceof Error ? requestError.message : '设置保存失败';
+    if (form.order_submission_enabled) {
+      error.value = '提交许可未确认，请刷新页面并核对当前账户后再保存。';
+    } else {
+      error.value =
+        requestError instanceof Error ? requestError.message : '设置保存失败';
+    }
   } finally {
     saving.value = false;
   }

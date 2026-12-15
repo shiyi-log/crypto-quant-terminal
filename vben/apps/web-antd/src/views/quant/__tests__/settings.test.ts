@@ -20,6 +20,7 @@ async function mountSettings(read: boolean, submit: boolean) {
     execution_blocker: 'demo_execution_not_composed',
     execution_ready: false,
     order_submission_enabled: submit,
+    settings_revision: 'first',
   };
   vi.mocked(getQuantDemoSettings).mockResolvedValue(saved);
   vi.mocked(saveQuantDemoSettings).mockImplementation(async (data) => ({
@@ -27,6 +28,7 @@ async function mountSettings(read: boolean, submit: boolean) {
     account_read_enabled: data.account_read_enabled,
     enabled: data.enabled,
     order_submission_enabled: data.order_submission_enabled,
+    settings_revision: 'second',
   }));
   const root = document.createElement('div');
   document.body.append(root);
@@ -68,7 +70,10 @@ it('requires a separate save to grant submission after re-enabling reads', async
   submit.click();
   save.click();
   expect(saveQuantDemoSettings).toHaveBeenLastCalledWith(
-    expect.objectContaining({ order_submission_enabled: true }),
+    expect.objectContaining({
+      order_submission_enabled: true,
+      settings_revision: 'second',
+    }),
   );
 });
 

@@ -54,11 +54,15 @@ def api(provider):
     return TestClient(create_app(provider, demo_settings_handler=provider.handle_demo_settings))
 
 
+def grant_payload(client):
+    return {**ENABLE, "settings_revision": client.get(SETTINGS).json()["settings_revision"]}
+
+
 def test_local_switch_persists_but_cannot_enable_automatic_or_live_trading():
     store = MemoryKeychain()
     client = api(runtime(store))
     assert client.get(SETTINGS).json()["order_submission_enabled"] is False
-    result = client.post(SETTINGS, json=ENABLE)
+    result = client.post(SETTINGS, json=grant_payload(client))
     assert result.status_code == 200
     assert "fixture-secret" not in result.text
     assert "fixture-key" not in result.text
@@ -92,7 +96,7 @@ def test_switch_controls_demo_adapter_and_revokes_existing_permission(monkeypatc
     store = MemoryKeychain()
     provider = runtime(store)
     client = api(provider)
-    assert client.post(SETTINGS, json=ENABLE).status_code == 200
+    assert client.post(SETTINGS, json=grant_payload(client)).status_code == 200
     assert calls == []
     port = provider.demo_execution_port
     intent = OrderIntent(
@@ -125,7 +129,8 @@ def test_switch_controls_demo_adapter_and_revokes_existing_permission(monkeypatc
 def test_invalid_enable_does_not_mutate_settings(changes):
     store = MemoryKeychain()
     before = dict(store.items)
-    result = api(runtime(store)).post(SETTINGS, json={**ENABLE, **changes})
+    client = api(runtime(store))
+    result = client.post(SETTINGS, json={**grant_payload(client), **changes})
     assert result.status_code == 422
     assert store.items == before
 
@@ -135,7 +140,8 @@ def test_read_disable_key_rotation_and_deletion_revoke_submission():
     provider = runtime(store)
     provider.configure_demo_settings(**ENABLE)
     provider.configure_demo_settings(enabled=False, account_read_enabled=False)
-    assert api(provider).post(SETTINGS, json=ENABLE).status_code == 422
+    client = api(provider)
+    assert client.post(SETTINGS, json=grant_payload(client)).status_code == 422
     provider.configure_demo_settings(account_read_enabled=True)
     assert runtime(store).demo_settings()["order_submission_enabled"] is False
     provider.configure_demo_settings(**ENABLE)
@@ -157,7 +163,8 @@ def test_stale_grant_does_not_authorize_another_account_or_env_fallback(monkeypa
     monkeypatch.setenv("BINANCE_DEMO_API_SECRET", store.items.pop("api-secret"))
     provider = runtime(store)
     assert provider.config.demo.order_submission_enabled is False
-    assert api(provider).post(SETTINGS, json=ENABLE).status_code == 422
+    client = api(provider)
+    assert client.post(SETTINGS, json=grant_payload(client)).status_code == 422
 
 
 def test_activating_account_reads_keeps_private_routes_authenticated():
@@ -188,7 +195,8 @@ def test_marker_write_failure_never_enables_submission(monkeypatch):
         return original(args, **kwargs)
 
     monkeypatch.setattr(store, "_run", write_error)
-    assert api(provider).post(SETTINGS, json=ENABLE).status_code == 503
+    client = api(provider)
+    assert client.post(SETTINGS, json=grant_payload(client)).status_code == 503
     assert not provider.demo_execution_port.enabled
     assert not runtime(store).demo_settings()["order_submission_enabled"]
 
@@ -207,7 +215,9 @@ def test_revoked_marker_disables_running_adapter_and_clears_settings():
 def test_bad_local_origin_cannot_enable_demo_submission():
     store = MemoryKeychain()
     client = api(runtime(store))
-    result = client.post(SETTINGS, json=ENABLE, headers={"Origin": "https://example.org"})
+    result = client.post(
+        SETTINGS, json=grant_payload(client), headers={"Origin": "https://example.org"}
+    )
     assert result.status_code == 403
     assert not runtime(store).demo_settings()["order_submission_enabled"]
 
@@ -234,3 +244,21 @@ def test_order_adapter_checks_permission_before_each_request(monkeypatch):
         timeout_at_ms=2,
     )
     assert port.dispatch(SubmitLimit(intent)).status == "blocked"
+
+
+def test_outdated_page_cannot_grant_submission_after_rotation_or_revocation():
+    provider = runtime(MemoryKeychain())
+    client = api(provider)
+    old = client.get(SETTINGS).json()
+    grant = {**ENABLE, "settings_revision": old.get("settings_revision")}
+    provider.configure_demo_settings(api_key="new-account", api_secret="new-secret")
+    assert client.post(SETTINGS, json=grant).status_code == 422
+    assert not provider.demo_execution_port.enabled
+    assert client.post(SETTINGS, json=ENABLE).status_code == 422
+    grant["settings_revision"] = client.get(SETTINGS).json()["settings_revision"]
+    accepted = client.post(SETTINGS, json=grant)
+    assert accepted.status_code == 200
+    grant["settings_revision"] = accepted.json()["settings_revision"]
+    assert client.post(SETTINGS, json={**ENABLE, "order_submission_enabled": False}).is_success
+    assert client.post(SETTINGS, json=grant).status_code == 422
+    assert not provider.demo_execution_port.enabled

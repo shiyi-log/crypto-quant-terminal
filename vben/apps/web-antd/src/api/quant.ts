@@ -115,6 +115,7 @@ export interface QuantDemoSettings extends QuantEnvelope {
   execution_blocker?: string | null;
   execution_ready?: boolean;
   order_submission_enabled?: boolean;
+  settings_revision?: string;
   status?: string;
 }
 
@@ -124,6 +125,7 @@ export interface QuantDemoSettingsInput {
   api_secret: string;
   enabled: boolean;
   order_submission_enabled: boolean;
+  settings_revision?: string;
 }
 
 export interface QuantDemoConnectionResult extends QuantEnvelope {

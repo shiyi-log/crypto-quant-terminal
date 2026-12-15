@@ -114,3 +114,23 @@ def test_private_account_endpoints_fail_closed_without_auth_secret():
     response = client.get("/api/v1/account")
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "private_read_auth_not_configured"
+
+
+def test_private_read_auth_tracks_changes_after_startup():
+    enabled = False
+    client = TestClient(
+        create_app(
+            private_read_required=lambda: enabled,
+            private_read_token="local-read-token",
+        )
+    )
+    assert client.get("/api/v1/account").status_code == 200
+    enabled = True
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/v1/account").status_code == 401
+    assert client.get("/orders").status_code == 401
+    assert client.get(
+        "/api/v1/account", headers={"Authorization": "Bearer local-read-token"}
+    ).status_code == 200
+    enabled = False
+    assert client.get("/account").status_code == 200

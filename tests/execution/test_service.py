@@ -140,6 +140,115 @@ def test_advance_polls_limit_then_times_out_to_cancel_and_market_fallback(tmp_pa
     assert port.observe_calls[-1]["client_order_id"] == "service-1"
 
 
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("restart_before_confirmation", [False, True])
+def test_stop_increase_during_cancel_prevents_opening_fallback(
+    tmp_path, direct, restart_before_confirmation
+):
+    cancelled = make_observation(
+        ObservationStatus.CANCELLED, at=3, quantity="0.20", price="99"
+    )
+    port = FakePort([make_observation(ObservationStatus.OPEN, at=2), cancelled])
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+    cancel = service.advance("service-1", now_ms=2)
+    assert cancel.transition.workflow.status is OrderStatus.CANCEL_REQUESTED
+
+    service.stop_increase()
+    if restart_before_confirmation:
+        # Restarting with trading enabled must not revive an old opening fallback.
+        service = make_enabled_service(tmp_path, port)
+    result = (
+        service.observe_cancel("service-1", cancelled)
+        if direct
+        else service.advance("service-1", now_ms=3)
+    )
+
+    workflow = result.transition.workflow
+    assert result.dispatch is None
+    assert result.transition.command is None
+    assert result.transition.reason == "fallback_blocked"
+    assert workflow.status is OrderStatus.CANCELLED
+    assert workflow.executed_quantity == cancelled.executed_quantity
+    assert workflow.average_price == cancelled.average_price
+    assert workflow.fills == cancelled.fills
+    assert workflow.fallback is None
+    assert workflow.fallback_executed_quantity == 0
+    assert workflow.fallback_fills == ()
+
+    restored = make_enabled_service(tmp_path, port)
+    assert restored.workflows == (workflow,)
+    assert not restored.has_open_work()
+    assert restored.advance("service-1", now_ms=4).dispatch is None
+    assert not any(isinstance(command, SubmitMarket) for command in port.commands)
+
+
+def test_stop_while_saving_fallback_intent_prevents_dispatch(tmp_path):
+    class StopDuringSave(SQLiteWorkflowStore):
+        def save(self, workflow):
+            super().save(workflow)
+            if workflow.status is OrderStatus.FALLBACK_SUBMITTING:
+                service.stop_increase()
+
+    port = FakePort([
+        make_observation(ObservationStatus.OPEN, at=2),
+        make_observation(ObservationStatus.CANCELLED, at=3),
+    ])
+    store = StopDuringSave(tmp_path / "execution.sqlite3")
+    service = ExecutionService(
+        port=port, execution_enabled=True, allow_increase=True, store=store
+    )
+    service.start(make_intent())
+    service.advance("service-1", now_ms=2)
+    result = service.advance("service-1", now_ms=3)
+    assert result.dispatch is None
+    assert result.transition.workflow.status is OrderStatus.CANCELLED
+    assert result.transition.workflow.fallback is None
+    assert result.transition.workflow.fills == ()
+    assert store.load_all() == (result.transition.workflow,)
+    assert not any(isinstance(command, SubmitMarket) for command in port.commands)
+    store.close()
+
+
+def test_stop_increase_preserves_reduce_only_fallback(tmp_path):
+    port = FakePort([
+        make_observation(ObservationStatus.OPEN, at=2),
+        make_observation(ObservationStatus.CANCELLED, at=3),
+    ])
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent(reduce_only=True))
+    service.advance("service-1", now_ms=2)
+    service.stop_increase()
+    result = service.advance("service-1", now_ms=3)
+
+    assert result.transition.workflow.status is OrderStatus.FALLBACK_SUBMITTING
+    assert isinstance(port.commands[-1], SubmitMarket)
+    assert port.commands[-1].intent.reduce_only is True
+    assert port.commands[-1].intent.quantity == Decimal("0.25")
+
+
+@pytest.mark.parametrize("execution_enabled,reduce_only", [(True, False), (False, True)])
+def test_recovered_cancel_checks_current_permissions(tmp_path, execution_enabled, reduce_only):
+    port = FakePort([
+        make_observation(ObservationStatus.OPEN, at=2),
+        make_observation(ObservationStatus.CANCELLED, at=3),
+    ])
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent(reduce_only=reduce_only))
+    service.advance("service-1", now_ms=2)
+    recovered = ExecutionService(
+        port=port,
+        execution_enabled=execution_enabled,
+        allow_increase=False,
+        store=SQLiteWorkflowStore(tmp_path / "execution.sqlite3"),
+    )
+    result = recovered.advance("service-1", now_ms=3)
+    assert result.transition.workflow.status is OrderStatus.CANCELLED
+    assert result.transition.workflow.fills == ()
+    assert result.dispatch is None
+    assert not any(isinstance(command, SubmitMarket) for command in port.commands)
+
+
 def test_advance_polls_fallback_by_its_own_client_order_id(tmp_path):
     fallback_filled = make_observation(
         ObservationStatus.FILLED,

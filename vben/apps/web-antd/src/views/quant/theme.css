@@ -1,0 +1,126 @@
+/* Vben 会给侧栏、顶栏和标签栏分别指定主题。每层都使用对应的配色。 */
+.quant-theme.light,
+.quant-theme .light {
+  color-scheme: light;
+
+  --background: 0 0% 100%;
+  --background-deep: 214 41% 96.67%;
+  --foreground: 214 52% 17%;
+  --muted: 212 38% 96%;
+  --muted-foreground: 212 21% 41%;
+  --border: 212 31% 88%;
+  --input: 213 19% 56%;
+  --primary: 182 100% 21%;
+  --primary-foreground: 0 0% 100%;
+  --accent: 208 38% 94%;
+  --accent-dark: 209 34% 91%;
+  --accent-darker: 210 34% 87%;
+  --accent-lighter: 210 38% 97%;
+  --popover: 0 0% 100%;
+
+  --qt-body: #374c64;
+  --qt-accent-soft: #d9f2f1;
+  --qt-success: #096948;
+  --qt-warning: #825006;
+  --qt-warning-soft: #fff7e6;
+  --qt-danger: #b32b48;
+  --qt-danger-soft: #fff0f3;
+  --qt-long: #00756e;
+  --qt-short: #953b80;
+  --qt-neutral: #617791;
+  --qt-violet: #7053b4;
+  --qt-plot: #f4f8fc;
+  --qt-plot-halo: #52d6d0;
+  --qt-shadow: 0 4px 16px rgb(28 58 89 / 5%);
+}
+
+.quant-theme.dark,
+.quant-theme .dark {
+  color-scheme: dark;
+
+  --background: 214 52% 10.59%;
+  --background-deep: 216 60% 7.65%;
+  --foreground: 215 55% 94%;
+  --muted: 212 46% 15%;
+  --muted-foreground: 213 26% 68%;
+  --border: 211 32% 22%;
+  --input: 213 20% 47%;
+  --primary: 176 64% 68.6%;
+  --primary-foreground: 216 60% 7.65%;
+  --accent: 211 42% 17%;
+  --accent-dark: 211 42% 20%;
+  --accent-darker: 211 42% 23%;
+  --accent-lighter: 211 42% 12%;
+  --popover: 211 51% 13%;
+
+  --qt-body: #c3d2e4;
+  --qt-accent-soft: #15383f;
+  --qt-success: #77dbbd;
+  --qt-warning: #f0c585;
+  --qt-warning-soft: #282321;
+  --qt-danger: #ff9ab0;
+  --qt-danger-soft: #321e2d;
+  --qt-long: #73e8de;
+  --qt-short: #e2a9d4;
+  --qt-neutral: #90a5c2;
+  --qt-violet: #b99de5;
+  --qt-plot: #0c172a;
+  --qt-plot-halo: #94e9e7;
+  --qt-shadow: 0 8px 25px rgb(2 7 16 / 14%);
+}
+
+.quant-theme:is(.light, .dark),
+.quant-theme :is(.light, .dark) {
+  --header: var(--background);
+  --sidebar: var(--background);
+  --sidebar-deep: var(--background);
+  --menu: var(--sidebar);
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --accent-hover: var(--accent-dark);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --heavy: var(--accent-darker);
+  --heavy-foreground: var(--foreground);
+  --input-placeholder: var(--muted-foreground);
+  --input-background: var(--background);
+  --ring: var(--primary);
+
+  /* Vben 组件使用 HSL 通道。量化页面和 SVG 使用完整的颜色值。 */
+  --qt-canvas: hsl(var(--background-deep));
+  --qt-panel: hsl(var(--card));
+  --qt-raised: hsl(var(--muted));
+  --qt-ink: hsl(var(--foreground));
+  --qt-muted: hsl(var(--muted-foreground));
+  --qt-line: hsl(var(--border));
+  --qt-control-line: hsl(var(--input));
+  --qt-accent: hsl(var(--primary));
+  --qt-on-accent: hsl(var(--primary-foreground));
+}
+
+.quant-theme {
+  color: var(--qt-ink);
+}
+
+.quant-theme .vben-menu:is(.is-light, .is-dark) {
+  --menu-item-color: var(--qt-body);
+  --menu-item-active-color: var(--qt-accent);
+  --menu-item-active-background-color: var(--qt-accent-soft);
+  --menu-submenu-active-color: var(--qt-accent);
+  --menu-item-hover-color: var(--qt-ink);
+  --menu-item-hover-background-color: var(--qt-raised);
+}
+
+.quant-theme .tabs-chrome__item.is-active .tabs-chrome__item-main {
+  color: var(--qt-accent);
+}
+
+.quant-theme .tabs-chrome__item.is-active .tabs-chrome__background-content {
+  background-color: var(--qt-accent-soft);
+}
+
+.quant-theme .tabs-chrome__item.is-active .tabs-chrome__background svg {
+  fill: var(--qt-accent-soft);
+}

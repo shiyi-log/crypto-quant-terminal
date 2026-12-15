@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
@@ -141,6 +142,9 @@ def main(argv: list[str] | None = None) -> int:
         return research_main(forwarded)
 
     if args.command == "api":
+        # apps.api 在导入时创建服务，必须先传入命令行选中的配置。
+        if args.config is not None:
+            os.environ["QUANT_CONFIG_FILE"] = str(args.config.resolve())
         from apps.api.server import main as api_main
 
         return api_main(["--host", args.host, "--port", str(args.port)])

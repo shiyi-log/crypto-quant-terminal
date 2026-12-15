@@ -129,3 +129,51 @@ def test_adapter_rejects_non_mainnet_hosts_and_testnet_or_non_fapi_paths():
     transport = AiohttpPublicTransport()
     with pytest.raises(ValueError, match="outside the USD-M API"):
         asyncio.run(transport.get("/api/v3/ticker/price"))
+
+
+def test_mark_klines_use_exchange_close_column_and_fixed_batch_cutoff():
+    start = 1_800_000_000_000
+    cutoff = start + 899_900
+    close = start + 899_999
+    transport = FakeTransport({
+        "/fapi/v1/markPriceKlines": [[
+            start, "1", "1.3", "0.9", "1.2", "0", close, "0", 0, "0", "0", "0",
+        ]],
+    })
+    source = BinanceUsdMSource(transport, clock_ms=lambda: (close + 1_000) * 1_000_000)
+    candle, = asyncio.run(source.candles("BTCUSDT", "15m", mark_price=True, now_ms=cutoff))
+    assert transport.calls[0][1]["endTime"] == cutoff
+    assert candle.close_time_ms == close
+    assert not candle.is_closed
+
+
+def test_live_observation_fetch_time_records_receipt_after_transport():
+    start = 1_800_000_000_000
+    received = start
+
+    def delayed(response):
+        def reply(params):
+            nonlocal received
+            received += 500
+            return response
+        return reply
+
+    transport = FakeTransport({
+        "/fapi/v1/ticker/24hr": delayed([{
+            "symbol": "BTCUSDT", "quoteVolume": "1234", "closeTime": start + 400,
+        }]),
+        "/fapi/v1/premiumIndex": delayed({
+            "symbol": "BTCUSDT", "markPrice": "100", "time": start + 900,
+        }),
+        "/fapi/v1/fundingRate": delayed([{
+            "symbol": "BTCUSDT", "fundingTime": start + 1_400, "fundingRate": "0.0001",
+        }]),
+    })
+    source = BinanceUsdMSource(transport, clock_ms=lambda: received * 1_000_000)
+    ticker, = asyncio.run(source.ticker_24h())
+    mark = asyncio.run(source.mark_price("BTCUSDT"))
+    funding, = asyncio.run(source.funding_rates("BTCUSDT"))
+    assert ticker.fetched_at_ms == start + 500
+    assert mark.fetched_at_ms == start + 1_000
+    assert funding.fetched_at_ms == start + 1_500
+    assert mark.event_time_ms == start + 900

@@ -31,9 +31,6 @@ function isLocalRead({ headers, method, socket, url }: IncomingMessage) {
 export default defineConfig(async (env?: ConfigEnv) => {
   const port = process.env.QUANT_API_PORT ?? '';
   const explicitPort = /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65_535;
-  const fallback = process.env.QUANT_DEV_AUTH_PORT
-    ? `http://localhost:${process.env.QUANT_DEV_AUTH_PORT}`
-    : 'http://127.0.0.1:8892';
   return {
     application: {},
     vite: {
@@ -56,7 +53,9 @@ export default defineConfig(async (env?: ConfigEnv) => {
                 }
               });
             },
-            target: explicitPort ? `http://127.0.0.1:${port}` : fallback,
+            target: explicitPort
+              ? `http://127.0.0.1:${port}`
+              : 'http://127.0.0.1:8892',
             ws: true,
           },
         },

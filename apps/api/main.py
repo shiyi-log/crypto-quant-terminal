@@ -117,7 +117,7 @@ def create_app(
     demo_settings_handler: DemoSettingsHandler | None = None,
 ) -> FastAPI:
     """Build an API app around an explicit read-only provider."""
-    app = FastAPI(title="Quant Terminal API", version="0.1.0")
+    app = FastAPI(title="Quant Terminal API", version="0.1.1")
 
     for name in _ENDPOINTS:
         path = f"/api/v1/{name}"

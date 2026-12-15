@@ -133,7 +133,8 @@ def _parse_candle(
     if not isinstance(row, Sequence) or isinstance(row, str | bytes) or len(row) < minimum:
         raise ValueError(f"{kind} kline row has an invalid shape")
     open_time = _timestamp(row[0], "open_time")
-    close_time = _timestamp(row[6 if kind == "trade" else 5], "close_time")
+    # Full Binance mark klines include an ignored volume field before close time.
+    close_time = _timestamp(row[5 if len(row) == 6 else 6], "close_time")
     open_price = decimal_value(row[1], "open", positive=True)
     high = decimal_value(row[2], "high", positive=True)
     low = decimal_value(row[3], "low", positive=True)
@@ -183,8 +184,8 @@ class BinanceUsdMSource:
         return ContractManifest("binance_usdm", exchange_time_ms, fetched_at, entries)
 
     async def ticker_24h(self) -> tuple[Ticker24h, ...]:
-        fetched_at = self._now_ms()
         payload = await self.transport.get("/fapi/v1/ticker/24hr")
+        fetched_at = self._now_ms()
         if not isinstance(payload, list):
             raise ValueError("24 hour ticker response must be a list")
         return tuple(
@@ -211,6 +212,9 @@ class BinanceUsdMSource:
         params: dict[str, str | int] = {"symbol": symbol, "interval": interval, "limit": limit}
         if start_time_ms is not None:
             params["startTime"] = start_time_ms
+        # A request crossing a candle boundary must not fetch a later opening.
+        if now_ms is not None:
+            end_time_ms = now_ms if end_time_ms is None else min(end_time_ms, now_ms)
         if end_time_ms is not None:
             params["endTime"] = end_time_ms
         payload = await self.transport.get(endpoint, params)
@@ -222,8 +226,8 @@ class BinanceUsdMSource:
 
     async def mark_price(self, symbol: str) -> MarkPrice:
         symbol = _symbol(symbol)
-        fetched_at = self._now_ms()
         payload = await self.transport.get("/fapi/v1/premiumIndex", {"symbol": symbol})
+        fetched_at = self._now_ms()
         return MarkPrice(
             symbol=symbol,
             mark_price=decimal_value(payload["markPrice"], "markPrice", positive=True),
@@ -241,8 +245,8 @@ class BinanceUsdMSource:
         symbol = _symbol(symbol)
         if not 1 <= limit <= 1000:
             raise ValueError("funding history limit must be between 1 and 1000")
-        fetched_at = self._now_ms()
         payload = await self.transport.get("/fapi/v1/fundingRate", {"symbol": symbol, "limit": limit})
+        fetched_at = self._now_ms()
         if not isinstance(payload, list):
             raise ValueError("funding response must be a list")
         result = []

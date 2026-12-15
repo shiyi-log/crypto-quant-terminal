@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from decimal import Decimal
+
+import pytest
 
 from apps.orchestrator import (
     MarketCycle,
@@ -169,6 +172,62 @@ def test_dispatch_stops_after_first_unconfirmed_order(tmp_path) -> None:
     assert result.can_increase is False
     assert any(reason.startswith("execution_dispatch_unknown:") for reason in result.reasons)
     assert result.quarantined_order_ids == (port.commands[0].intent.client_order_id,)
+
+
+def test_sub_tick_marks_produce_legal_limits_within_side_budgets(tmp_path) -> None:
+    market = FakeMarket()
+    market.cycle = replace(market.cycle, observations=tuple(
+        item.model_copy(update={"price": Decimal("10.001"), "tick_size": Decimal("0.25")})
+        for item in market.cycle.observations
+    ))
+    port = RecordingExecutionPort()
+    store = SQLiteWorkflowStore(tmp_path / "execution.sqlite3")
+    orchestrator = StrategyOrchestrator(
+        market,
+        account_source=HealthyAccount(),
+        checks_source=HealthyChecks(),
+        execution=ExecutionService(
+            port=port, execution_enabled=True, allow_increase=True, store=store,
+        ),
+        mode=OrchestratorMode.DEMO,
+    )
+    try:
+        result = asyncio.run(orchestrator.run_once())
+    finally:
+        store.close()
+    assert len(result.signals) == len(port.commands) == 20
+    orders = [command.intent for command in port.commands]
+    assert {(order.side, order.limit_price) for order in orders} == {
+        ("BUY", Decimal("10")), ("SELL", Decimal("10.25"))
+    }
+    for side in ("BUY", "SELL"):
+        side_orders = [order for order in orders if order.side == side]
+        assert sum(order.quantity * order.limit_price for order in side_orders) <= Decimal("750")
+        assert sum(order.quantity * Decimal("10.001") for order in side_orders) <= Decimal("750")
+
+
+@pytest.mark.parametrize(
+    ("tick_size", "reason"),
+    [("0.25", "order_below_exchange_minimum"), ("11", "limit_price_below_tick")],
+)
+def test_buy_limit_must_remain_executable_after_rounding(tick_size, reason) -> None:
+    market = FakeMarket()
+    observation = market.cycle.observations[0].model_copy(update={
+        "price": Decimal("10.001"),
+        "min_notional": Decimal("10.001"),
+        "tick_size": Decimal(tick_size),
+    })
+    portfolio = Portfolio(
+        targets=(Target(
+            symbol=observation.symbol, side="long", quantity=Decimal("1"), price=observation.price,
+        ),),
+        equity=Decimal("1000"),
+    )
+    with pytest.raises(ValueError, match=reason):
+        StrategyOrchestrator(market)._order_deltas(
+            portfolio=portfolio, positions=(), created_at_ms=100,
+            market=replace(market.cycle, observations=(observation,)),
+        )
 
 
 def test_repeated_market_cycle_never_resubmits_same_targets(tmp_path) -> None:

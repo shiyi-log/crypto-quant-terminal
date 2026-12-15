@@ -6,3 +6,9 @@ artifacts/data-repair-20261013/backup-derived-flow-fields-20261013.jsonl filter=
 research_multi_strategy/verified/backup_20261013/backfill_backup_20261012T191500Z.jsonl filter=lfs diff=lfs merge=lfs -text
 research_multi_strategy/verified/backup_20261013/migration_backup_20261012T191353Z.csv filter=lfs diff=lfs merge=lfs -text
 research_multi_strategy/verified/backup_20261013/orderflow_flow_imbal_PRE-MIGRATION_20261012T191136Z.csv filter=lfs diff=lfs merge=lfs -text
+# 源码归档排除历史运行记录和本机工具配置，保留 Git 中的原始材料。
+/artifacts export-ignore
+/.playwright-cli export-ignore
+/.agent-bus.json export-ignore
+/.mcp.json export-ignore
+/mimocode.jsonc export-ignore

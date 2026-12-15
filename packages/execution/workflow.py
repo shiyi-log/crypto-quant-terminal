@@ -217,8 +217,11 @@ class OrderWorkflow:
     fills: tuple[FillEvidence, ...] = ()
     quarantine_reason: str | None = None
     last_observed_at_ms: int | None = None
+    fallback_blocked: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.fallback_blocked) is not bool:
+            raise ExecutionValidationError("fallback_blocked must be a bool")
         _decimal(self.executed_quantity, "executed_quantity", allow_zero=True)
         _decimal(self.fallback_executed_quantity, "fallback_executed_quantity", allow_zero=True)
         if not isinstance(self.fallback_fills, tuple) or not all(
@@ -465,6 +468,11 @@ def apply_cancel_observation(
     remaining = workflow.intent.quantity - observation.executed_quantity
     if remaining == ZERO:
         return Transition(replace(workflow, status=OrderStatus.FILLED, **common))
+    if workflow.fallback_blocked:
+        return Transition(
+            replace(workflow, status=OrderStatus.CANCELLED, **common),
+            reason="fallback_blocked",
+        )
     fallback_qty = _fallback_quantity(workflow.intent, remaining)
     if fallback_qty == ZERO:
         return Transition(

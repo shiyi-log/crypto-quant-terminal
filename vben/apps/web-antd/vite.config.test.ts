@@ -121,3 +121,10 @@ it('preserves the caller authorization', async () => {
   });
   expect(result.authorization).toBe('Bearer original');
 });
+
+it('keeps the quant API separate from the legacy auth service', async () => {
+  expect(await proxyRequest({ port: '' })).toEqual({
+    authorization: undefined,
+    target: 'http://127.0.0.1:8892',
+  });
+});

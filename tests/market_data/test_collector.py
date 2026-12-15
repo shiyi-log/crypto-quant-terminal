@@ -1,11 +1,15 @@
 import asyncio
 from decimal import Decimal
 
-from apps.collector.service import PublicMarketCollector, select_universe
+import pytest
+
+from apps.collector.service import VOLATILITY_HISTORY_BARS, PublicMarketCollector, select_universe
 from packages.market_data.models import (
+    Candle,
     ContractManifest,
     ContractManifestEntry,
     FundingRate,
+    INTERVAL_MS,
     MarkPrice,
     Ticker24h,
 )
@@ -90,3 +94,80 @@ def test_collector_returns_explicit_empty_series_and_quality_without_fallback_da
     assert batch.volatility_assessments[0].state == "unknown"
     assert batch.volatility_assessments[0].data_quality == "missing"
     assert source.request_count == 1
+
+
+class DelayedSource(FakeSource):
+    """Exchange clock advances while collecting, independent of the host wall clock."""
+
+    def __init__(self, now, mark_offset_ms):
+        super().__init__(now)
+        self.elapsed_ms = 0
+        self.mark_offset_ms = mark_offset_ms
+        self.candle_cutoffs = []
+
+    async def ticker_24h(self):
+        self.elapsed_ms = 300
+        return (Ticker24h("C00USDT", Decimal("2"), self.now + 200, self.now + 300),)
+
+    async def candles(self, symbol, interval, *, limit, mark_price, now_ms):
+        self.candle_cutoffs.append(now_ms)
+        self.elapsed_ms += 1000
+        if interval != "15m" or mark_price:
+            return ()
+        step = INTERVAL_MS["15m"]
+        boundary = self.now // step * step
+        return tuple(
+            Candle(
+                symbol, interval, end - step, end - 1,
+                Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1"),
+                Decimal("1"), Decimal("1"), 1, True,
+            )
+            for end in range(boundary - (VOLATILITY_HISTORY_BARS - 1) * step, boundary + 1, step)
+        )
+
+    async def mark_price(self, symbol):
+        self.elapsed_ms += 1000
+        received = self.now + self.elapsed_ms
+        return MarkPrice(
+            symbol, Decimal("1"), Decimal("1"), None, None,
+            received + self.mark_offset_ms, received,
+        )
+
+    async def funding_rates(self, symbol, *, limit):
+        self.elapsed_ms += 1000
+        received = self.now + self.elapsed_ms
+        return (FundingRate(symbol, received - 300, Decimal("0.0001"), None, received),)
+
+
+@pytest.mark.parametrize(
+    ("offset_ms", "state", "reasons"),
+    [
+        (-200, "fresh", ()),
+        (1, "invalid", ("observation_from_future",)),
+        (-60_001, "stale", ("freshness_budget_exceeded",)),
+    ],
+)
+def test_observation_clock_advances_without_changing_candle_cutoff(offset_ms, state, reasons):
+    # The first clock sample is just before the next 15m boundary.
+    start = 1_800_000_000_000 - 100
+    source = DelayedSource(start, offset_ms)
+    collector = PublicMarketCollector(
+        source, max_symbols=1, min_listing_age_ms=0,
+        clock_ms=lambda: (start + 3_600_000) * 1_000_000,
+        monotonic_ns=lambda: source.elapsed_ms * 1_000_000,
+    )
+
+    batch = asyncio.run(collector.collect_once())
+
+    assert batch.exchange_time_ms == start
+    assert set(source.candle_cutoffs) == {start}
+    snapshot, = batch.symbols
+    assert snapshot.candles[-1].close_time_ms == start // 900_000 * 900_000 - 1
+    assert snapshot.quality_for("candles:15m").state == "fresh"
+    assert snapshot.quality_for("ticker_24h").state == "fresh"
+    assert snapshot.quality_for("funding").state == "fresh"
+    report = snapshot.quality_for("mark_price")
+    assert report.state == state
+    assert report.reasons == reasons
+    assert report.as_of_ms == snapshot.mark_price.event_time_ms
+    assert report.age_ms == -offset_ms

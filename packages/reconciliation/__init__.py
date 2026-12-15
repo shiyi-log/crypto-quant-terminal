@@ -105,26 +105,69 @@ def _valid_decimal(value: Decimal) -> bool:
 
 
 def _freshness(
-    observed_at_ms: int | None,
+    local: tuple[OrderSnapshot | BalanceSnapshot | PositionSnapshot, ...],
+    venue: tuple[OrderSnapshot | BalanceSnapshot | PositionSnapshot, ...],
     *,
     as_of_ms: int | None,
     max_age_ms: int,
-) -> tuple[bool, list[ReconciliationIssue]]:
-    issues: list[ReconciliationIssue] = []
-    if not _valid_ms(observed_at_ms):
-        return False, [ReconciliationIssue("observation_time_unknown", "observation timestamp is missing")]
-    if not _valid_ms(as_of_ms):
-        return False, [ReconciliationIssue("reconciliation_time_unknown", "reconciliation timestamp is missing")]
-    if not isinstance(max_age_ms, int) or isinstance(max_age_ms, bool) or max_age_ms < 0:
+) -> tuple[int | None, bool, list[ReconciliationIssue]]:
+    """Check every raw observation before duplicate or invalid keys are discarded."""
+    if not _valid_ms(max_age_ms):
         raise ValueError("max_age_ms must be a non-negative integer")
-    age = as_of_ms - observed_at_ms
-    if age < 0:
-        issues.append(ReconciliationIssue("observation_from_future", "observation is newer than reconciliation time"))
-        return False, issues
-    if age > max_age_ms:
-        issues.append(ReconciliationIssue("stale_observation", f"observation age {age}ms exceeds {max_age_ms}ms"))
-        return False, issues
-    return True, issues
+    issues: list[ReconciliationIssue] = []
+    if not local and not venue:
+        issues.append(
+            ReconciliationIssue("observation_time_unknown", "observation timestamp is missing")
+        )
+    valid_clock = _valid_ms(as_of_ms)
+    if not valid_clock:
+        issues.append(
+            ReconciliationIssue(
+                "reconciliation_time_unknown", "reconciliation timestamp is missing"
+            )
+        )
+
+    timestamps: list[int] = []
+    for source, rows in (("local", local), ("venue", venue)):
+        for row in rows:
+            if isinstance(row, OrderSnapshot):
+                key = row.client_order_id
+            elif isinstance(row, BalanceSnapshot):
+                key = row.asset
+            else:
+                key = f"{row.symbol}:{row.side}"
+            if not _valid_ms(row.observed_at_ms):
+                issues.append(
+                    ReconciliationIssue(
+                        "observation_time_unknown",
+                        f"{source} observation timestamp is missing",
+                        key=key,
+                    )
+                )
+                continue
+            timestamps.append(row.observed_at_ms)
+            if not valid_clock:
+                continue
+            age = as_of_ms - row.observed_at_ms
+            if age < 0:
+                issues.append(
+                    ReconciliationIssue(
+                        "observation_from_future",
+                        f"{source} observation is newer than reconciliation time",
+                        key=key,
+                    )
+                )
+            elif age > max_age_ms:
+                issues.append(
+                    ReconciliationIssue(
+                        "stale_observation",
+                        f"{source} observation age {age}ms exceeds {max_age_ms}ms",
+                        key=key,
+                    )
+                )
+    # The report expires when its oldest observation expires.
+    oldest = min(timestamps, default=None) if len(timestamps) == len(local) + len(venue) else None
+    return oldest, not issues, issues
 
 
 def _index(items: Iterable[object], key_name: str) -> tuple[dict[str, object], list[ReconciliationIssue]]:
@@ -150,13 +193,12 @@ def reconcile_orders(
     max_age_ms: int = 60_000,
 ) -> ReconciliationReport:
     """Compare local order intent/state with a supplied venue snapshot."""
-    local_rows, issues = _index(local, "client_order_id")
+    local, venue = tuple(local), tuple(venue)
+    observed_at, fresh, issues = _freshness(local, venue, as_of_ms=as_of_ms, max_age_ms=max_age_ms)
+    local_rows, local_issues = _index(local, "client_order_id")
     venue_rows, venue_issues = _index(venue, "client_order_id")
+    issues.extend(local_issues)
     issues.extend(venue_issues)
-    observed = [row.observed_at_ms for row in (*local_rows.values(), *venue_rows.values())]
-    observed_at = max(observed) if observed and all(_valid_ms(x) for x in observed) else None
-    fresh, freshness_issues = _freshness(observed_at, as_of_ms=as_of_ms, max_age_ms=max_age_ms)
-    issues.extend(freshness_issues)
     complete = True
     for key in sorted(set(local_rows) | set(venue_rows)):
         left = local_rows.get(key)
@@ -208,13 +250,12 @@ def reconcile_balances(
     """Compare balances by asset with an exact, explicit tolerance."""
     if not _valid_decimal(tolerance):
         raise ValueError("tolerance must be a non-negative finite Decimal")
-    local_rows, issues = _index(local, "asset")
+    local, venue = tuple(local), tuple(venue)
+    observed_at, fresh, issues = _freshness(local, venue, as_of_ms=as_of_ms, max_age_ms=max_age_ms)
+    local_rows, local_issues = _index(local, "asset")
     venue_rows, venue_issues = _index(venue, "asset")
+    issues.extend(local_issues)
     issues.extend(venue_issues)
-    observed_values = [row.observed_at_ms for row in (*local_rows.values(), *venue_rows.values())]
-    observed_at = max(observed_values) if observed_values and all(_valid_ms(x) for x in observed_values) else None
-    fresh, freshness_issues = _freshness(observed_at, as_of_ms=as_of_ms, max_age_ms=max_age_ms)
-    issues.extend(freshness_issues)
     complete = True
     for key in sorted(set(local_rows) | set(venue_rows)):
         left = local_rows.get(key)
@@ -246,13 +287,12 @@ def reconcile_positions(
     """Compare position quantity and entry price by ``symbol:side``."""
     if not _valid_decimal(tolerance):
         raise ValueError("tolerance must be a non-negative finite Decimal")
-    local_rows, issues = _position_index(local)
+    local, venue = tuple(local), tuple(venue)
+    observed_at, fresh, issues = _freshness(local, venue, as_of_ms=as_of_ms, max_age_ms=max_age_ms)
+    local_rows, local_issues = _position_index(local)
     venue_rows, venue_issues = _position_index(venue)
+    issues.extend(local_issues)
     issues.extend(venue_issues)
-    observed_values = [row.observed_at_ms for row in (*local_rows.values(), *venue_rows.values())]
-    observed_at = max(observed_values) if observed_values and all(_valid_ms(x) for x in observed_values) else None
-    fresh, freshness_issues = _freshness(observed_at, as_of_ms=as_of_ms, max_age_ms=max_age_ms)
-    issues.extend(freshness_issues)
     complete = True
     for key in sorted(set(local_rows) | set(venue_rows)):
         left, right = local_rows.get(key), venue_rows.get(key)
@@ -321,7 +361,7 @@ def reconcile_account(
     )
     issues = tuple(issue for report in reports for issue in report.issues)
     observed_values = [report.observed_at_ms for report in reports if report.observed_at_ms is not None]
-    observed_at = max(observed_values) if observed_values else None
+    observed_at = min(observed_values) if len(observed_values) == len(reports) else None
     fresh = all(report.fresh for report in reports)
     complete = all(report.complete for report in reports)
     if any(report.state is ReconciliationState.UNKNOWN for report in reports):

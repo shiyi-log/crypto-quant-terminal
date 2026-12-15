@@ -94,7 +94,6 @@ def test_duplicate_symbol_at_same_decision_time_is_rejected() -> None:
         {"liquid": False},
         {"complete": False},
         {"volume_24h_usdt": Decimal(0)},
-        {"price": Decimal("10.001")},
         {"min_quantity": Decimal("12.001")},
         {"quantity_step": Decimal(5), "min_notional": Decimal(101)},
         {"vol_by_timeframe": {key: Decimal(0) for key in ("15m", "1h", "4h", "1d")}},
@@ -103,6 +102,18 @@ def test_duplicate_symbol_at_same_decision_time_is_rejected() -> None:
 def test_invalid_or_unexecutable_market_is_excluded(update) -> None:
     item = make_observation(1).model_copy(update=update)
     assert select_universe([item], AS_OF, equity=Decimal("1000")) == ()
+
+
+def test_sub_tick_mark_is_preserved_in_universe_and_momentum() -> None:
+    item = make_observation(1, momentum=1).model_copy(update={"price": Decimal("10.001")})
+    observations = (item, make_observation(2, momentum=-1))
+    universe = select_universe(observations, AS_OF, equity=Decimal("1000"))
+    assert universe == observations
+    assert universe[0].price == Decimal("10.001")
+    signals = calculate_cross_sectional_momentum(observations, AS_OF, equity=Decimal("1000"))
+    assert [(signal.symbol, signal.side) for signal in signals] == [
+        ("COIN01USDT", "long"), ("COIN02USDT", "short")
+    ]
 
 
 def test_small_account_notional_at_exact_limit() -> None:

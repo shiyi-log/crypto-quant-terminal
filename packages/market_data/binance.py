@@ -1,0 +1,287 @@
+"""Read-only public REST adapter for Binance USDⓈ-M Futures."""
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Mapping, Sequence
+from decimal import Decimal
+from typing import Any, Protocol
+
+from .models import (
+    Candle,
+    ContractManifest,
+    ContractManifestEntry,
+    FundingRate,
+    INTERVAL_MS,
+    Interval,
+    MarkPrice,
+    SUPPORTED_INTERVALS,
+    Ticker24h,
+    decimal_value,
+)
+
+BASE_URL = "https://fapi.binance.com"
+
+
+class PublicDataUnavailable(RuntimeError):
+    """The configured mainnet public endpoint cannot provide this observation."""
+
+    def __init__(self, status: int, code: str, path: str):
+        super().__init__(f"Binance USD-M public data unavailable ({status}, {code}) for {path}")
+        self.status = status
+        self.code = code
+        self.path = path
+
+
+class PublicTransport(Protocol):
+    async def get(self, path: str, params: Mapping[str, str | int] | None = None) -> Any: ...
+
+
+class AiohttpPublicTransport:
+    """Lazy HTTP transport. A session opens only after an explicit collector call."""
+
+    def __init__(self, base_url: str = BASE_URL, timeout_seconds: float = 10.0, retries: int = 2):
+        if base_url.rstrip("/") != BASE_URL:
+            raise ValueError("only Binance USD-M public REST host is allowed")
+        if timeout_seconds <= 0 or retries < 0:
+            raise ValueError("timeout must be positive and retries nonnegative")
+        self._timeout_seconds = timeout_seconds
+        self._retries = retries
+        self._session: Any | None = None
+
+    async def __aenter__(self) -> AiohttpPublicTransport:
+        await self._ensure_session()
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._session is not None:
+            await self._session.close()
+            self._session = None
+
+    async def _ensure_session(self) -> None:
+        if self._session is None:
+            import aiohttp
+
+            timeout = aiohttp.ClientTimeout(total=self._timeout_seconds)
+            self._session = aiohttp.ClientSession(base_url=BASE_URL, timeout=timeout)
+
+    async def get(self, path: str, params: Mapping[str, str | int] | None = None) -> Any:
+        if not path.startswith("/fapi/v1/") or ".." in path:
+            raise ValueError("public endpoint path is outside the USD-M API")
+        await self._ensure_session()
+        assert self._session is not None
+        for attempt in range(self._retries + 1):
+            async with self._session.get(path, params=params) as response:
+                if response.status == 451:
+                    await response.read()
+                    raise PublicDataUnavailable(451, "region_unavailable", path)
+                if response.status in (418, 429, 500, 502, 503, 504) and attempt < self._retries:
+                    retry_after = response.headers.get("Retry-After")
+                    try:
+                        delay = min(max(float(retry_after), 0.0), 3.0) if retry_after else 0.25 * (2**attempt)
+                    except ValueError:
+                        delay = 0.25 * (2**attempt)
+                    await response.read()
+                    await asyncio.sleep(delay)
+                    continue
+                if response.status >= 400:
+                    await response.read()
+                    code = {
+                        418: "ip_banned",
+                        429: "rate_limited",
+                    }.get(response.status, "http_error")
+                    raise PublicDataUnavailable(
+                        response.status, code, path,
+                    )
+                response.raise_for_status()
+                return await response.json()
+        raise PublicDataUnavailable(503, "request_retries_exhausted", path)
+
+
+def _timestamp(value: object, field: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be an integer timestamp")
+    try:
+        result = int(value)  # Binance sends millisecond timestamps as JSON numbers.
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be an integer timestamp") from exc
+    if result < 0 or str(value).strip() != str(result):
+        raise ValueError(f"{field} must be a nonnegative integer timestamp")
+    return result
+
+
+def _symbol(value: object) -> str:
+    if not isinstance(value, str) or not value or value != value.upper():
+        raise ValueError("symbol must be a nonempty uppercase string")
+    if not all(char.isalnum() or char == "_" for char in value):
+        raise ValueError("symbol contains unsupported characters")
+    return value
+
+
+def _parse_candle(
+    symbol: str,
+    interval: Interval,
+    row: Sequence[object],
+    *,
+    now_ms: int,
+    kind: str,
+) -> Candle:
+    minimum = 12 if kind == "trade" else 6
+    if not isinstance(row, Sequence) or isinstance(row, str | bytes) or len(row) < minimum:
+        raise ValueError(f"{kind} kline row has an invalid shape")
+    open_time = _timestamp(row[0], "open_time")
+    close_time = _timestamp(row[6 if kind == "trade" else 5], "close_time")
+    open_price = decimal_value(row[1], "open", positive=True)
+    high = decimal_value(row[2], "high", positive=True)
+    low = decimal_value(row[3], "low", positive=True)
+    close = decimal_value(row[4], "close", positive=True)
+    base_volume = decimal_value(row[5 if kind == "trade" else 0], "volume") if kind == "trade" else Decimal("0")
+    if base_volume < 0:
+        raise ValueError("base_volume cannot be negative")
+    quote_volume = decimal_value(row[7], "quote_volume") if kind == "trade" else None
+    if quote_volume is not None and quote_volume < 0:
+        raise ValueError("quote_volume cannot be negative")
+    trade_count = _timestamp(row[8], "trade_count") if kind == "trade" else None
+    if high < max(open_price, close, low) or low > min(open_price, close, high):
+        raise ValueError("kline row has invalid OHLC values")
+    if close_time < open_time or close_time - open_time >= INTERVAL_MS[interval]:
+        raise ValueError("kline timestamps are inconsistent with the interval")
+    return Candle(
+        _symbol(symbol), interval, open_time, close_time, open_price, high, low, close,
+        base_volume, quote_volume, trade_count, close_time < now_ms, kind,  # type: ignore[arg-type]
+    )
+
+
+class BinanceUsdMSource:
+    """Public USDⓈ-M market data. No credentials, order routes, or account calls exist."""
+
+    def __init__(self, transport: PublicTransport | None = None, clock_ms=time.time_ns):
+        self.transport = transport or AiohttpPublicTransport()
+        self.clock_ms = clock_ms
+
+    def _now_ms(self) -> int:
+        return self.clock_ms() // 1_000_000
+
+    async def aclose(self) -> None:
+        close = getattr(self.transport, "aclose", None)
+        if close is not None:
+            await close()
+
+    async def server_time(self) -> int:
+        payload = await self.transport.get("/fapi/v1/time")
+        return _timestamp(payload["serverTime"], "serverTime")
+
+    async def contract_manifest(self, exchange_time_ms: int | None = None) -> ContractManifest:
+        fetched_at = self._now_ms()
+        if exchange_time_ms is None:
+            exchange_time_ms = await self.server_time()
+        payload = await self.transport.get("/fapi/v1/exchangeInfo")
+        entries = tuple(_manifest_entry(row) for row in payload.get("symbols", []))
+        return ContractManifest("binance_usdm", exchange_time_ms, fetched_at, entries)
+
+    async def ticker_24h(self) -> tuple[Ticker24h, ...]:
+        fetched_at = self._now_ms()
+        payload = await self.transport.get("/fapi/v1/ticker/24hr")
+        if not isinstance(payload, list):
+            raise ValueError("24 hour ticker response must be a list")
+        return tuple(
+            Ticker24h(
+                _symbol(row["symbol"]),
+                decimal_value(row["quoteVolume"], "quoteVolume"),
+                _timestamp(row["closeTime"], "closeTime") if row.get("closeTime") is not None else None,
+                fetched_at,
+            )
+            for row in payload
+        )
+
+    async def candles(
+        self, symbol: str, interval: Interval, *, limit: int = 500, mark_price: bool = False,
+        now_ms: int | None = None, start_time_ms: int | None = None,
+        end_time_ms: int | None = None,
+    ) -> tuple[Candle, ...]:
+        symbol = _symbol(symbol)
+        if interval not in SUPPORTED_INTERVALS:
+            raise ValueError("unsupported interval")
+        if not 1 <= limit <= 1500:
+            raise ValueError("kline limit must be between 1 and 1500")
+        endpoint = "/fapi/v1/markPriceKlines" if mark_price else "/fapi/v1/klines"
+        params: dict[str, str | int] = {"symbol": symbol, "interval": interval, "limit": limit}
+        if start_time_ms is not None:
+            params["startTime"] = start_time_ms
+        if end_time_ms is not None:
+            params["endTime"] = end_time_ms
+        payload = await self.transport.get(endpoint, params)
+        if not isinstance(payload, list):
+            raise ValueError("kline response must be a list")
+        now = self._now_ms() if now_ms is None else now_ms
+        kind = "mark" if mark_price else "trade"
+        return tuple(_parse_candle(symbol, interval, row, now_ms=now, kind=kind) for row in payload)
+
+    async def mark_price(self, symbol: str) -> MarkPrice:
+        symbol = _symbol(symbol)
+        fetched_at = self._now_ms()
+        payload = await self.transport.get("/fapi/v1/premiumIndex", {"symbol": symbol})
+        return MarkPrice(
+            symbol=symbol,
+            mark_price=decimal_value(payload["markPrice"], "markPrice", positive=True),
+            index_price=decimal_value(payload["indexPrice"], "indexPrice", positive=True)
+            if payload.get("indexPrice") not in (None, "") else None,
+            last_funding_rate=decimal_value(payload["lastFundingRate"], "lastFundingRate")
+            if payload.get("lastFundingRate") not in (None, "") else None,
+            next_funding_time_ms=_timestamp(payload["nextFundingTime"], "nextFundingTime")
+            if payload.get("nextFundingTime") is not None else None,
+            event_time_ms=_timestamp(payload["time"], "time"),
+            fetched_at_ms=fetched_at,
+        )
+
+    async def funding_rates(self, symbol: str, *, limit: int = 1) -> tuple[FundingRate, ...]:
+        symbol = _symbol(symbol)
+        if not 1 <= limit <= 1000:
+            raise ValueError("funding history limit must be between 1 and 1000")
+        fetched_at = self._now_ms()
+        payload = await self.transport.get("/fapi/v1/fundingRate", {"symbol": symbol, "limit": limit})
+        if not isinstance(payload, list):
+            raise ValueError("funding response must be a list")
+        result = []
+        for row in payload:
+            if _symbol(row["symbol"]) != symbol:
+                raise ValueError("funding response symbol mismatch")
+            result.append(FundingRate(
+                symbol=symbol,
+                funding_time_ms=_timestamp(row["fundingTime"], "fundingTime"),
+                rate=decimal_value(row["fundingRate"], "fundingRate"),
+                mark_price=decimal_value(row["markPrice"], "markPrice", positive=True)
+                if row.get("markPrice") not in (None, "") else None,
+                fetched_at_ms=fetched_at,
+            ))
+        return tuple(result)
+
+
+def _manifest_entry(row: Mapping[str, Any]) -> ContractManifestEntry:
+    filters = {item.get("filterType"): item for item in row.get("filters", [])}
+    price_filter = filters.get("PRICE_FILTER", {})
+    lot_filter = filters.get("LOT_SIZE", {})
+    notional_filter = filters.get("MIN_NOTIONAL") or filters.get("NOTIONAL") or {}
+    return ContractManifestEntry(
+        symbol=_symbol(row["symbol"]),
+        status=str(row.get("status", "UNKNOWN")),
+        contract_type=str(row.get("contractType", "UNKNOWN")),
+        quote_asset=str(row.get("quoteAsset", "")),
+        margin_asset=str(row.get("marginAsset", "")),
+        onboard_time_ms=_timestamp(row["onboardDate"], "onboardDate")
+        if row.get("onboardDate") is not None else None,
+        delivery_time_ms=_timestamp(row["deliveryDate"], "deliveryDate")
+        if row.get("deliveryDate") is not None else None,
+        tick_size=decimal_value(price_filter["tickSize"], "tickSize", positive=True)
+        if price_filter.get("tickSize") is not None else None,
+        quantity_step=decimal_value(lot_filter["stepSize"], "stepSize", positive=True)
+        if lot_filter.get("stepSize") is not None else None,
+        min_quantity=decimal_value(lot_filter["minQty"], "minQty", positive=True)
+        if lot_filter.get("minQty") is not None else None,
+        min_notional=decimal_value(
+            notional_filter.get("notional", notional_filter.get("minNotional")), "minNotional", positive=True
+        ) if notional_filter.get("notional", notional_filter.get("minNotional")) is not None else None,
+    )

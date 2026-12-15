@@ -3,12 +3,13 @@ import type { Router } from 'vue-router';
 import { LOGIN_PATH } from '@vben/constants';
 import { preferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
-import { startProgress, stopProgress } from '@vben/utils';
+import { generateMenus, startProgress, stopProgress } from '@vben/utils';
 
 import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { useAuthStore } from '#/store';
 
 import { generateAccess } from './access';
+import quantRoutes from './routes/modules/quant';
 
 /**
  * 通用守卫配置
@@ -52,12 +53,33 @@ function setupAccessGuard(router: Router) {
 
     // 基本路由，这些路由不需要进入权限拦截
     if (coreRouteNames.includes(to.name as string)) {
+      if (to.meta.ignoreAccess && !accessStore.isAccessChecked) {
+        accessStore.setAccessMenus(generateMenus(quantRoutes, router));
+        accessStore.setAccessRoutes(quantRoutes);
+        accessStore.setIsAccessChecked(true);
+      }
       if (to.path === LOGIN_PATH && accessStore.accessToken) {
         return decodeURIComponent(
           (to.query?.redirect as string) ||
             userStore.userInfo?.homePath ||
             preferences.app.defaultHomePath,
         );
+      }
+      return true;
+    }
+
+    // 本地量化终端是只读审计界面，默认不依赖上游登录 mock。
+    // 首次访问仍生成前端静态菜单，让 Vben 布局保留导航、标签页和刷新能力。
+    if (to.meta.ignoreAccess) {
+      if (!accessStore.isAccessChecked) {
+        const { accessibleMenus, accessibleRoutes } = await generateAccess({
+          roles: ['quant-readonly'],
+          router,
+          routes: accessRoutes,
+        });
+        accessStore.setAccessMenus(accessibleMenus);
+        accessStore.setAccessRoutes(accessibleRoutes);
+        accessStore.setIsAccessChecked(true);
       }
       return true;
     }

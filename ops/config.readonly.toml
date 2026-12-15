@@ -1,0 +1,18 @@
+# Compose-only configuration. It keeps every account and order capability off.
+[market_data]
+enabled = true
+venue = "binance_usdm"
+http_base_url = "https://fapi.binance.com"
+websocket_base_url = "wss://fstream.binance.com"
+request_timeout_seconds = 10
+
+[paper]
+enabled = false
+
+[demo]
+enabled = false
+account_read_enabled = false
+order_submission_enabled = false
+
+[reconciliation]
+enabled = false

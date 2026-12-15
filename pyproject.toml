@@ -1,31 +1,23 @@
 [project]
 name = "quant-terminal"
-version = "0.0.1"
-description = "量化终端后端、数据库与 Python 运维入口"
+version = "0.1.0"
+description = "Binance USD-M research, portfolio risk, and execution terminal"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "aiohttp>=3.10,<4",
-    "ccxt==4.5.85",
-    "cryptography>=50,<51",
+    "fastapi>=0.115,<1",
     "numpy>=2.2,<3",
-    "pandas>=2.2,<4",
     "psycopg[binary,pool]>=3.2,<4",
-    "pyarrow>=17,<24",
-    "python-dotenv>=1,<2",
-    "statsmodels>=0.14.4,<0.15",
-    "websockets>=14,<17",
+    "pydantic>=2.10,<3",
+    "uvicorn[standard]>=0.34,<1",
 ]
 
-[project.optional-dependencies]
-# 新环境可选择安装交易引擎；本机复用 bot/.venv，不改动模型训练环境。
-trading = ["freqtrade>=2026.9,<2027"]
-# FreqAI 的模型、数据管线和训练依赖与基础交易引擎分开安装。
-freqai = ["freqtrade[freqai]>=2026.9,<2027"]
-# 仅研究/训练环境需要 PyTorch，服务默认安装不拉入训练依赖。
-research = ["torch>=2.4"]
-
 [dependency-groups]
-dev = ["pytest>=9,<10", "ruff>=0.12,<1"]
+dev = [
+    "httpx>=0.27,<1",
+    "pytest>=8.3,<10",
+    "ruff>=0.12,<1",
+]
 
 [tool.uv]
 package = false
@@ -37,7 +29,6 @@ testpaths = ["tests"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-include = ["manage.py", "runtime_config.py", "data_store.py", "data_sync.py", "market_stream.py", "tests/test_*.py"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

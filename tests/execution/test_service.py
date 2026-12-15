@@ -1,0 +1,366 @@
+from decimal import Decimal
+
+import pytest
+
+from apps.execution import ExecutionService, SQLiteWorkflowStore
+from packages.execution import (
+    DispatchResult,
+    FillEvidence,
+    ObservationStatus,
+    OrderIntent,
+    OrderObservation,
+    OrderStatus,
+    SubmitMarket,
+)
+
+
+class FakePort:
+    def __init__(
+        self,
+        observations=(),
+        *,
+        dispatch_status="submitted",
+        cancel_status="cancel_requested",
+        observer_error=None,
+    ):
+        self.observations = list(observations)
+        self.dispatch_status = dispatch_status
+        self.cancel_status = cancel_status
+        self.observer_error = observer_error
+        self.commands = []
+        self.observe_calls = []
+
+    def dispatch(self, command):
+        self.commands.append(command)
+        status = self.cancel_status if type(command).__name__ == "CancelOrder" else self.dispatch_status
+        return DispatchResult(status, "fake", type(command).__name__)
+
+    def observe_order(self, **kwargs):
+        self.observe_calls.append(kwargs)
+        if self.observer_error:
+            raise self.observer_error
+        if not self.observations:
+            raise TimeoutError("fake timeout")
+        return self.observations.pop(0)
+
+
+def make_intent(reduce_only=False):
+    return OrderIntent(
+        client_order_id="service-1",
+        symbol="BTCUSDT",
+        side="BUY",
+        quantity=Decimal("1"),
+        quantity_step=Decimal("0.01"),
+        limit_price=Decimal("100"),
+        created_at_ms=1,
+        timeout_at_ms=2,
+        reduce_only=reduce_only,
+    )
+
+
+def make_observation(status, *, at, quantity="0", price=None):
+    fills = ()
+    if Decimal(quantity) > 0:
+        assert price is not None
+        fills = (
+            FillEvidence(
+                fill_id=f"fill-{at}",
+                quantity=Decimal(quantity),
+                expected_price=Decimal("100"),
+                actual_price=Decimal(price),
+                fee=Decimal("0.01"),
+                funding_fee=Decimal("0"),
+                realized_pnl=Decimal("0"),
+                occurred_at_ms=at,
+            ),
+        )
+    return OrderObservation(
+        status=status,
+        observed_at_ms=at,
+        executed_quantity=Decimal(quantity),
+        average_price=Decimal(price) if price is not None else None,
+        venue_order_id="venue-1",
+        fills=fills,
+    )
+
+
+def make_enabled_service(tmp_path, port):
+    return ExecutionService(
+        port=port,
+        execution_enabled=True,
+        allow_increase=True,
+        store=SQLiteWorkflowStore(tmp_path / "execution.sqlite3"),
+    )
+
+
+def test_service_defaults_to_blocked_and_keeps_workflow_audit():
+    service = ExecutionService()
+    result = service.start(make_intent())
+    assert result.transition.workflow.status is OrderStatus.BLOCKED
+    assert result.dispatch is None
+    assert service.blocked()
+    assert not service.has_open_work()
+
+
+def test_service_rejects_duplicate_intents():
+    service = ExecutionService()
+    service.start(make_intent())
+    try:
+        service.start(make_intent())
+    except ValueError as error:
+        assert "duplicate" in str(error)
+    else:
+        raise AssertionError("duplicate intent was accepted")
+
+
+def test_advance_polls_limit_then_times_out_to_cancel_and_market_fallback(tmp_path):
+    port = FakePort(
+        [
+            make_observation(ObservationStatus.OPEN, at=1),
+            make_observation(ObservationStatus.OPEN, at=2),
+            make_observation(ObservationStatus.CANCELLED, at=3, quantity="0.20", price="100"),
+        ]
+    )
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+
+    opened = service.advance("service-1", now_ms=1)
+    assert opened.transition.workflow.status is OrderStatus.LIMIT_OPEN
+    assert len(port.observe_calls) == 1
+
+    cancel = service.advance("service-1", now_ms=2)
+    assert cancel.transition.workflow.status is OrderStatus.CANCEL_REQUESTED
+    assert type(port.commands[-1]).__name__ == "CancelOrder"
+    assert len(port.observe_calls) == 2
+
+    fallback = service.advance("service-1", now_ms=3)
+    assert fallback.transition.workflow.status is OrderStatus.FALLBACK_SUBMITTING
+    assert isinstance(port.commands[-1], SubmitMarket)
+    assert port.commands[-1].intent.quantity == Decimal("0.20")
+    assert port.observe_calls[-1]["client_order_id"] == "service-1"
+
+
+def test_advance_polls_fallback_by_its_own_client_order_id(tmp_path):
+    fallback_filled = make_observation(
+        ObservationStatus.FILLED,
+        at=4,
+        quantity="0.25",
+        price="101",
+    )
+    port = FakePort(
+        [
+            make_observation(ObservationStatus.OPEN, at=1),
+            make_observation(ObservationStatus.OPEN, at=2),
+            make_observation(ObservationStatus.CANCELLED, at=3),
+            fallback_filled,
+        ]
+    )
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+    service.advance("service-1", now_ms=1)
+    service.advance("service-1", now_ms=2)
+    # The limit cancel has no fill, so the fallback quantity is 0.25.
+    service.advance("service-1", now_ms=3)
+    filled = service.advance("service-1", now_ms=4)
+    assert filled.transition.workflow.status is OrderStatus.FILLED
+    assert port.observe_calls[-1]["client_order_id"] == "service-1:m25"
+    assert port.observe_calls[-1]["venue_order_id"] is None
+
+
+def test_advance_quarantines_unknown_order_status(tmp_path):
+    port = FakePort([make_observation(ObservationStatus.UNKNOWN, at=1)])
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+    result = service.advance("service-1", now_ms=1)
+    assert result.transition.workflow.status is OrderStatus.QUARANTINED
+    assert result.transition.workflow.quarantine_reason == "limit_order_status_unknown"
+    assert not service.has_open_work()
+
+
+def test_advance_quarantines_observation_timeout_and_network_failures(tmp_path):
+    for error in (TimeoutError("slow"), OSError("offline")):
+        port = FakePort(observer_error=error)
+        service = ExecutionService(
+            port=port,
+            execution_enabled=True,
+            allow_increase=True,
+            store=SQLiteWorkflowStore(tmp_path / f"{type(error).__name__}.sqlite3"),
+        )
+        service.start(make_intent())
+        result = service.advance("service-1", now_ms=1)
+        assert result.transition.workflow.status is OrderStatus.QUARANTINED
+        assert result.transition.workflow.quarantine_reason == f"order_observation_failed:{type(error).__name__}"
+
+
+def test_advance_quarantines_when_port_has_no_observer(tmp_path):
+    class SubmitOnlyPort:
+        def dispatch(self, command):
+            return DispatchResult("submitted", "accepted", type(command).__name__)
+
+    service = make_enabled_service(tmp_path, SubmitOnlyPort())
+    service.start(make_intent())
+    result = service.advance("service-1", now_ms=1)
+    assert result.transition.workflow.status is OrderStatus.QUARANTINED
+    assert result.transition.workflow.quarantine_reason == "order_observer_not_configured"
+
+
+def test_advance_quarantines_cancel_unknown_without_market_fallback(tmp_path):
+    port = FakePort(
+        [
+            make_observation(ObservationStatus.OPEN, at=1),
+            make_observation(ObservationStatus.OPEN, at=2),
+            make_observation(ObservationStatus.UNKNOWN, at=3),
+        ]
+    )
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+    service.advance("service-1", now_ms=1)
+    service.advance("service-1", now_ms=2)
+    before = len(port.commands)
+    result = service.advance("service-1", now_ms=3)
+    assert result.transition.workflow.status is OrderStatus.QUARANTINED
+    assert len(port.commands) == before
+
+
+def test_pending_limit_submission_at_timeout_is_quarantined(tmp_path):
+    port = FakePort([make_observation(ObservationStatus.PENDING, at=2)])
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+    result = service.advance("service-1", now_ms=2)
+    assert result.transition.workflow.status is OrderStatus.QUARANTINED
+    assert result.transition.workflow.quarantine_reason == "limit_submission_unresolved_at_timeout"
+
+
+def test_dispatch_network_result_quarantines_order(tmp_path):
+    port = FakePort([make_observation(ObservationStatus.OPEN, at=1)], dispatch_status="unknown")
+    service = make_enabled_service(tmp_path, port)
+    result = service.start(make_intent())
+    assert result.transition.workflow.status is OrderStatus.QUARANTINED
+
+
+def test_unrecognized_dispatch_result_quarantines_order(tmp_path):
+    port = FakePort([make_observation(ObservationStatus.OPEN, at=1)], dispatch_status="accepted-ish")
+    service = make_enabled_service(tmp_path, port)
+
+    result = service.start(make_intent())
+
+    assert result.transition.workflow.status is OrderStatus.QUARANTINED
+    assert result.transition.workflow.quarantine_reason == "dispatch_unrecognized_status:accepted-ish"
+
+
+def test_cancel_dispatch_rejection_quarantines_possible_open_order(tmp_path):
+    port = FakePort(
+        [
+            make_observation(ObservationStatus.OPEN, at=1),
+            make_observation(ObservationStatus.OPEN, at=2),
+        ],
+        cancel_status="rejected",
+    )
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+    service.advance("service-1", now_ms=1)
+    result = service.advance("service-1", now_ms=2)
+    assert result.transition.workflow.status is OrderStatus.QUARANTINED
+    assert result.transition.workflow.quarantine_reason == "cancel_dispatch_rejected"
+
+
+def test_fallback_open_is_quarantined_after_bounded_timeout(tmp_path):
+    port = FakePort(
+        [
+            make_observation(ObservationStatus.OPEN, at=1),
+            make_observation(ObservationStatus.OPEN, at=2),
+            make_observation(ObservationStatus.CANCELLED, at=3),
+            make_observation(ObservationStatus.PARTIALLY_FILLED, at=4, quantity="0.10", price="101"),
+        ]
+    )
+    service = make_enabled_service(tmp_path, port)
+    service.start(make_intent())
+    service.advance("service-1", now_ms=1)
+    service.advance("service-1", now_ms=2)
+    service.advance("service-1", now_ms=3)
+    partial = service.advance("service-1", now_ms=4)
+    assert partial.transition.workflow.status is OrderStatus.FALLBACK_OPEN
+
+    timed_out = service.advance("service-1", now_ms=60_004)
+
+    assert timed_out.transition.workflow.status is OrderStatus.QUARANTINED
+    assert timed_out.transition.workflow.quarantine_reason == "fallback_order_timeout"
+    assert not service.has_open_work()
+
+
+def test_execution_enabled_requires_durable_store():
+    with pytest.raises(ValueError, match="durable workflow store"):
+        ExecutionService(
+            port=FakePort(),
+            execution_enabled=True,
+            allow_increase=True,
+            store=SQLiteWorkflowStore(":memory:"),
+        )
+
+
+def test_active_workflow_recovers_after_process_restart(tmp_path):
+    path = tmp_path / "execution.sqlite3"
+    first_port = FakePort()
+    first_store = SQLiteWorkflowStore(path)
+    first_service = ExecutionService(
+        port=first_port,
+        execution_enabled=True,
+        allow_increase=True,
+        store=first_store,
+    )
+    first_service.start(make_intent())
+    first_store.close()
+
+    recovery_port = FakePort([make_observation(ObservationStatus.OPEN, at=1)])
+    recovered_store = SQLiteWorkflowStore(path)
+    recovered_service = ExecutionService(
+        port=recovery_port,
+        execution_enabled=True,
+        allow_increase=True,
+        store=recovered_store,
+    )
+    assert recovered_service.workflows[0].status is OrderStatus.LIMIT_SUBMITTING
+
+    result = recovered_service.advance("service-1", now_ms=1)
+
+    assert result.transition.workflow.status is OrderStatus.LIMIT_OPEN
+    assert recovery_port.observe_calls[0]["client_order_id"] == "service-1"
+    recovered_store.close()
+
+
+def test_fallback_fill_evidence_survives_process_restart(tmp_path):
+    path = tmp_path / "execution.sqlite3"
+    port = FakePort(
+        [
+            make_observation(ObservationStatus.OPEN, at=1),
+            make_observation(ObservationStatus.OPEN, at=2),
+            make_observation(ObservationStatus.CANCELLED, at=3),
+            make_observation(ObservationStatus.PARTIALLY_FILLED, at=4, quantity="0.10", price="101"),
+        ]
+    )
+    store = SQLiteWorkflowStore(path)
+    service = ExecutionService(
+        port=port,
+        execution_enabled=True,
+        allow_increase=True,
+        store=store,
+    )
+    service.start(make_intent())
+    service.advance("service-1", now_ms=1)
+    service.advance("service-1", now_ms=2)
+    service.advance("service-1", now_ms=3)
+    partial = service.advance("service-1", now_ms=4)
+    assert partial.transition.workflow.fallback_fills
+    store.close()
+
+    recovered_store = SQLiteWorkflowStore(path)
+    recovered = ExecutionService(
+        port=FakePort(),
+        execution_enabled=True,
+        allow_increase=True,
+        store=recovered_store,
+    )
+    restored = recovered.workflows[0]
+    assert restored.status is OrderStatus.FALLBACK_OPEN
+    assert tuple(fill.fill_id for fill in restored.fallback_fills) == ("fill-4",)
+    recovered_store.close()

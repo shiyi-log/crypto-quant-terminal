@@ -5,6 +5,8 @@ import { preferences } from '@vben/preferences';
 
 import { $t } from '#/locales';
 
+import quantRoutes from './modules/quant';
+
 const BasicLayout = () => import('#/layouts/basic.vue');
 const AuthPageLayout = () => import('#/layouts/auth.vue');
 /** 全局404页面 */
@@ -36,7 +38,7 @@ const coreRoutes: RouteRecordRaw[] = [
     name: 'Root',
     path: '/',
     redirect: preferences.app.defaultHomePath,
-    children: [],
+    children: quantRoutes,
   },
   {
     component: AuthPageLayout,

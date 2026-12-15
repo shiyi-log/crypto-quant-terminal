@@ -10,13 +10,15 @@ remain explicitly unavailable.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import os
+from uuid import uuid4
 from pathlib import Path
 from typing import Any
 
-from apps.config import RuntimeConfig, load_config
+from apps.config import DemoConfig, RuntimeConfig, load_config
 from apps.supervisor.main import build_status
+from packages.execution import BinanceDemoExecutionPort, DEMO_BASE_URL
 
 from .market_provider import PublicMarketProvider
 from packages.exchange.binance_account import (
@@ -50,6 +52,10 @@ class RuntimeReadinessProvider:
     credential_store: DemoCredentialStore | None = None
     _demo_credentials: DemoCredentials | None = None
     _demo_account_read_enabled: bool = False
+    _settings_revision: str = field(default_factory=lambda: uuid4().hex, init=False)
+    demo_execution_port: BinanceDemoExecutionPort = field(
+        default_factory=BinanceDemoExecutionPort, init=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         self.market = self.market or PublicMarketProvider()
@@ -60,7 +66,8 @@ class RuntimeReadinessProvider:
             self._demo_credentials = self.credential_store.load()
         except DemoCredentialStoreError:
             self._demo_credentials = None
-        if self._demo_credentials is None:
+        saved_credentials = self._demo_credentials
+        if saved_credentials is None:
             env_key = os.environ.get("BINANCE_DEMO_API_KEY", "").strip()
             env_secret = os.environ.get("BINANCE_DEMO_API_SECRET", "").strip()
             if env_key and env_secret:
@@ -74,16 +81,63 @@ class RuntimeReadinessProvider:
             if stored_read_enabled is None
             else stored_read_enabled
         )
-        self._demo_account_read_enabled = bool(configured_read_enabled and self._demo_credentials)
-        if self._demo_account_read_enabled:
-            self.config = replace(
-                self.config,
-                demo=replace(self.config.demo, enabled=True, account_read_enabled=True),
+        read = bool(configured_read_enabled and self._demo_credentials)
+        submit = False
+        if read and stored_read_enabled is True and saved_credentials:
+            try:
+                submit = self.credential_store.submission_enabled(saved_credentials)
+            except DemoCredentialStoreError:
+                pass  # An unreadable grant must never enable the order adapter.
+        self._apply_demo_settings(read, submit)
+
+    def _check_demo_permission(self) -> bool:
+        """Recheck the local grant before dispatch, including changes by other processes."""
+        assert self.credential_store is not None
+        if not self.demo_execution_port.enabled:
+            return False
+        try:
+            credentials = self.credential_store.load()
+            if (
+                credentials is not None
+                and credentials == self._demo_credentials
+                and self.credential_store.load_account_read_enabled() is True
+                and self.credential_store.submission_enabled(credentials)
+            ):
+                return True
+        except DemoCredentialStoreError:
+            pass
+        self._apply_demo_settings(self._demo_account_read_enabled, False)
+        return False
+
+    def _apply_demo_settings(self, read: bool, submit: bool) -> None:
+        """Configure only the Demo adapter. No scheduler or workflow is started."""
+        assert self.config is not None
+        credentials = self._demo_credentials
+        if not submit or not read or credentials is None:
+            self.demo_execution_port.enabled = False
+            self.demo_execution_port = BinanceDemoExecutionPort()
+        elif not self.demo_execution_port.enabled:
+            self.demo_execution_port = BinanceDemoExecutionPort(
+                credentials.api_key, credentials.api_secret, enabled=True,
+                permission_check=self._check_demo_permission,
             )
+        self._settings_revision = uuid4().hex
+        self._demo_account_read_enabled = read
+        self.config = replace(
+            self.config,
+            demo=DemoConfig(
+                enabled=read,
+                account_read_enabled=read,
+                order_submission_enabled=self.demo_execution_port.enabled,
+            ),
+        )
 
     def demo_settings(self) -> dict[str, Any]:
         """Return non-secret Demo configuration for the settings screen."""
         assert self.credential_store is not None
+        assert self.config is not None
+        self._check_demo_permission()
+        demo = _configured_or_disabled(self.config, "demo")
         try:
             status = self.credential_store.status()
         except DemoCredentialStoreError as exc:
@@ -96,7 +150,9 @@ class RuntimeReadinessProvider:
                 "enabled": False,
                 "account_read_enabled": False,
                 "order_submission_enabled": False,
-                "endpoint": "https://demo-fapi.binance.com",
+                "execution_ready": False,
+                "execution_blocker": exc.code,
+                "endpoint": DEMO_BASE_URL,
                 "reason": exc.code,
             }
         return {
@@ -107,8 +163,11 @@ class RuntimeReadinessProvider:
             "storage": status["storage"],
             "enabled": self._demo_account_read_enabled,
             "account_read_enabled": self._demo_account_read_enabled,
-            "order_submission_enabled": False,
-            "endpoint": "https://demo-fapi.binance.com",
+            "order_submission_enabled": demo["order_submission_enabled"],
+            "settings_revision": self._settings_revision,
+            "execution_ready": demo["execution_ready"],
+            "execution_blocker": demo["reason"],
+            "endpoint": DEMO_BASE_URL,
         }
 
     def configure_demo_settings(
@@ -120,32 +179,38 @@ class RuntimeReadinessProvider:
         account_read_enabled: bool = True,
         order_submission_enabled: bool = False,
     ) -> dict[str, Any]:
-        """Save Demo read credentials and update only the local read switch."""
-        if order_submission_enabled:
-            raise ValueError("demo_order_submission_is_disabled")
+        """Require a separate local opt-in for the previously saved Demo account."""
+        flags = (enabled, account_read_enabled, order_submission_enabled)
+        if any(type(flag) is not bool for flag in flags):
+            raise ValueError("demo_settings_boolean_fields_required")
         api_key = api_key.strip()
         api_secret = api_secret.strip()
         assert self.credential_store is not None
         if bool(api_key) != bool(api_secret):
             raise ValueError("api_key_and_api_secret_must_be_provided_together")
+        if order_submission_enabled:
+            if (
+                api_key or not enabled or not account_read_enabled
+                or not self._demo_account_read_enabled
+                or self._demo_credentials is None
+                or self.credential_store.load() != self._demo_credentials
+                or self.credential_store.load_account_read_enabled() is not True
+            ):
+                raise ValueError("demo_submission_requires_saved_account_read")
+            self.credential_store.save_submission_permission(self._demo_credentials)
+            self._apply_demo_settings(True, True)
+            return self.demo_settings()
+        if account_read_enabled and not api_key and self._demo_credentials is None:
+            raise ValueError("api_key_and_api_secret_required")
+        # Revoke before rotating credentials or changing the account read switch.
+        self._apply_demo_settings(self._demo_account_read_enabled, False)
+        self.credential_store.save_submission_permission(None)
         if api_key and api_secret:
             self.credential_store.save(api_key, api_secret)
             self._demo_credentials = DemoCredentials(api_key, api_secret)
-        if account_read_enabled and self._demo_credentials is None:
-            raise ValueError("api_key_and_api_secret_required")
         effective_enabled = bool(enabled and account_read_enabled and self._demo_credentials)
         self.credential_store.save_account_read_enabled(effective_enabled)
-        assert self.config is not None
-        self.config = replace(
-            self.config,
-            demo=replace(
-                self.config.demo,
-                enabled=effective_enabled,
-                account_read_enabled=effective_enabled,
-                order_submission_enabled=False,
-            ),
-        )
-        self._demo_account_read_enabled = effective_enabled
+        self._apply_demo_settings(effective_enabled, False)
         return self.demo_settings()
 
     async def test_demo_connection(self, *, api_key: str, api_secret: str) -> dict[str, Any]:
@@ -190,9 +255,9 @@ class RuntimeReadinessProvider:
 
     def clear_demo_settings(self) -> dict[str, Any]:
         assert self.credential_store is not None
+        self._apply_demo_settings(False, False)
         self.credential_store.delete()
         self._demo_credentials = None
-        self._demo_account_read_enabled = False
         return self.demo_settings()
 
     async def handle_demo_settings(
@@ -214,15 +279,16 @@ class RuntimeReadinessProvider:
             )
         if action != "save":
             raise ValueError("unsupported_demo_settings_action")
-        for key in ("enabled", "account_read_enabled", "order_submission_enabled"):
-            if type(values.get(key)) is not bool:
-                raise ValueError("demo_settings_boolean_fields_required")
+        if values.get("order_submission_enabled") is True:
+            self._check_demo_permission()
+            if values.get("settings_revision") != self._settings_revision:
+                raise ValueError("demo_settings_changed_reload_required")
         return self.configure_demo_settings(
             api_key=str(values.get("api_key", "")),
             api_secret=str(values.get("api_secret", "")),
-            enabled=values["enabled"],
-            account_read_enabled=values["account_read_enabled"],
-            order_submission_enabled=values["order_submission_enabled"],
+            enabled=values.get("enabled"),
+            account_read_enabled=values.get("account_read_enabled"),
+            order_submission_enabled=values.get("order_submission_enabled"),
         )
 
     async def _service(self, name: str) -> dict[str, Any] | None:
@@ -244,6 +310,7 @@ class RuntimeReadinessProvider:
         assert self.market is not None
         assert self.config is not None
         market = dict(await self.market("health"))
+        self._check_demo_permission()
         status = build_status(self.config)
         runtime = {
             "status": status["status"],
@@ -485,6 +552,8 @@ class RuntimeReadinessProvider:
                 "reason": "strategy_scheduler_not_started",
             }
         if name == "modes":
+            self._check_demo_permission()
+            demo = _configured_or_disabled(self.config, "demo")
             return {
                 **_common(),
                 "status": "ready_read_only",
@@ -500,7 +569,9 @@ class RuntimeReadinessProvider:
                         "enabled": self.config.demo.enabled,
                         "state": "disabled" if not self.config.demo.enabled else "blocked",
                         "account_read_enabled": self.config.demo.account_read_enabled,
-                        "order_submission_enabled": False,
+                        "order_submission_enabled": demo["order_submission_enabled"],
+                        "execution_ready": demo["execution_ready"],
+                        "execution_blocker": demo["reason"],
                         "orders_sent": False,
                     },
                     {"mode": "live", "enabled": False, "state": "disabled", "orders_sent": False},

@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 SERVICE = "quant-terminal/binance-demo"
@@ -28,8 +28,15 @@ class DemoCredentialStoreError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class DemoCredentials:
-    api_key: str
-    api_secret: str
+    api_key: str = field(repr=False)
+    api_secret: str = field(repr=False)
+
+    @property
+    def submission_marker(self) -> str:
+        """Bind the local opt-in to this Demo credential pair."""
+        return hashlib.sha256(
+            f"binance-usdm-demo-orders\0{self.api_key}\0{self.api_secret}".encode()
+        ).hexdigest()
 
 
 class DemoCredentialStore:
@@ -119,14 +126,25 @@ class DemoCredentialStore:
         return value == "1"
 
     def save_account_read_enabled(self, enabled: bool) -> None:
-        value = "1" if enabled else "0"
+        self._save_marker("account-read-enabled", "1" if enabled else "0")
+
+    def submission_enabled(self, credentials: DemoCredentials) -> bool:
+        return self._read("order-submission-enabled") == credentials.submission_marker
+
+    def save_submission_permission(self, credentials: DemoCredentials | None) -> None:
+        value = credentials.submission_marker if credentials is not None else "0"
+        self._save_marker("order-submission-enabled", value)
+        if self._read("order-submission-enabled") != value:
+            raise DemoCredentialStoreError("submission_marker_not_saved")
+
+    def _save_marker(self, name: str, value: str) -> None:
         if not self.available:
             raise DemoCredentialStoreError("macos_keychain_unavailable")
         self._run(
             [
                 "add-generic-password",
                 "-a",
-                f"{self.account}:account-read-enabled",
+                f"{self.account}:{name}",
                 "-s",
                 self.service,
                 "-U",
@@ -138,7 +156,7 @@ class DemoCredentialStore:
     def delete(self) -> None:
         if not self.available:
             raise DemoCredentialStoreError("macos_keychain_unavailable")
-        for name in ("api-key", "api-secret", "account-read-enabled"):
+        for name in ("order-submission-enabled", "api-key", "api-secret", "account-read-enabled"):
             try:
                 self._run(
                     ["delete-generic-password", "-a", f"{self.account}:{name}", "-s", self.service]

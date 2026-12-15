@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
 
@@ -20,18 +20,41 @@ const form = reactive({
   account_read_enabled: false,
   api_key: '',
   api_secret: '',
-  enabled: true,
+  order_submission_enabled: false,
 });
+
+const canSetSubmission = computed(
+  () =>
+    settings.value?.configured === true &&
+    settings.value.account_read_enabled === true &&
+    !!settings.value.settings_revision &&
+    form.account_read_enabled &&
+    !form.api_key.trim() &&
+    !form.api_secret,
+);
+
+watch(
+  canSetSubmission,
+  (allowed) => {
+    if (!allowed) form.order_submission_enabled = false;
+  },
+  { flush: 'sync' },
+);
+
+function applySettings(saved: QuantDemoSettings) {
+  settings.value = saved;
+  form.api_secret = '';
+  form.api_key = '';
+  form.account_read_enabled = saved.account_read_enabled === true;
+  form.order_submission_enabled =
+    canSetSubmission.value && saved.order_submission_enabled === true;
+}
 
 async function loadSettings() {
   loading.value = true;
   error.value = '';
   try {
-    settings.value = await getQuantDemoSettings();
-    form.enabled = settings.value.configured
-      ? settings.value.enabled === true
-      : true;
-    form.account_read_enabled = settings.value.account_read_enabled === true;
+    applySettings(await getQuantDemoSettings());
   } catch (requestError) {
     settings.value = null;
     error.value =
@@ -42,12 +65,14 @@ async function loadSettings() {
 }
 
 function payload() {
+  const submit = canSetSubmission.value && form.order_submission_enabled;
   return {
     account_read_enabled: form.account_read_enabled,
     api_key: form.api_key.trim(),
     api_secret: form.api_secret,
-    enabled: form.enabled,
-    order_submission_enabled: false as const,
+    enabled: form.account_read_enabled,
+    order_submission_enabled: submit,
+    ...(submit ? { settings_revision: settings.value?.settings_revision } : {}),
   };
 }
 
@@ -95,13 +120,15 @@ async function saveSettings() {
   error.value = '';
   notice.value = '';
   try {
-    settings.value = await saveQuantDemoSettings(payload());
-    form.api_secret = '';
-    form.api_key = '';
-    notice.value = '设置已保存。Secret 不会在页面中回显';
+    applySettings(await saveQuantDemoSettings(payload()));
+    notice.value = '设置已保存到本机钥匙串';
   } catch (requestError) {
-    error.value =
-      requestError instanceof Error ? requestError.message : '设置保存失败';
+    if (form.order_submission_enabled) {
+      error.value = '提交许可未确认，请刷新页面并核对当前账户后再保存。';
+    } else {
+      error.value =
+        requestError instanceof Error ? requestError.message : '设置保存失败';
+    }
   } finally {
     saving.value = false;
   }
@@ -116,10 +143,7 @@ onMounted(() => void loadSettings());
       <div>
         <p class="settings-kicker">QUANT / CONNECTION SETTINGS</p>
         <h1>Demo 账户设置</h1>
-        <p>
-          配置 Binance USDⓈ-M Demo
-          的只读账户连接，用于读取权益、仓位和订单状态。
-        </p>
+        <p>管理 Binance USDⓈ-M Demo 账户读取和订单提交许可。</p>
       </div>
       <IconifyIcon icon="lucide:key-round" class="header-icon" />
     </header>
@@ -133,11 +157,16 @@ onMounted(() => void loadSettings());
       <section class="notice-card notice-card--warning">
         <IconifyIcon icon="lucide:shield-check" />
         <div>
-          <strong>安全边界</strong>
-          <p>
-            Secret 只发送到本机量化服务，保存到系统
-            Keychain，不写入浏览器存储，不在接口响应中回显。订单提交权限固定关闭。
+          <strong>Demo 执行状态</strong>
+          <p v-if="settings?.execution_ready === true">执行服务已就绪</p>
+          <p
+            v-else-if="
+              settings?.execution_blocker === 'demo_execution_not_composed'
+            "
+          >
+            执行受阻。订单恢复、账实对账和保护单验收尚未完成，开启提交许可后也不会自动交易。
           </p>
+          <p v-else>暂时无法确认执行状态。</p>
         </div>
       </section>
 
@@ -145,7 +174,7 @@ onMounted(() => void loadSettings());
         <div class="card-heading">
           <div>
             <h2>Binance Demo</h2>
-            <p>API Key 创建于 Binance Demo 环境，不能使用主网密钥。</p>
+            <p>仅使用 Demo 密钥。Secret 保存到本机钥匙串，页面不会回显。</p>
           </div>
           <span class="status-pill" :class="{ active: settings?.configured }">{{
             settings?.configured ? '已配置' : '未配置'
@@ -155,6 +184,7 @@ onMounted(() => void loadSettings());
           ><span>API Key</span
           ><input
             v-model="form.api_key"
+            :disabled="saving"
             autocomplete="off"
             placeholder="输入 Demo API Key"
         /></label>
@@ -166,6 +196,7 @@ onMounted(() => void loadSettings());
           ><span>API Secret</span
           ><input
             v-model="form.api_secret"
+            :disabled="saving"
             autocomplete="new-password"
             type="password"
             placeholder="首次配置填写，已配置时留空保留"
@@ -174,14 +205,30 @@ onMounted(() => void loadSettings());
           ><span
             ><strong>启用 Demo 账户读取</strong
             ><small>允许服务读取余额、持仓、未完成订单和成交历史</small></span
-          ><input v-model="form.account_read_enabled" type="checkbox" /><i
-            aria-hidden="true"
+          ><input
+            v-model="form.account_read_enabled"
+            :disabled="saving"
+            type="checkbox" /><i aria-hidden="true"
         /></label>
-        <label class="switch-row switch-row--disabled"
+        <label
+          class="switch-row"
+          :class="{ 'switch-row--disabled': !canSetSubmission || saving }"
           ><span
-            ><strong>Demo 自动下单</strong
-            ><small>执行恢复和账实对账完成前固定关闭</small></span
-          ><input type="checkbox" disabled /><i aria-hidden="true"
+            ><strong>允许提交 Demo 订单</strong>
+            <small v-if="settings?.configured">
+              本机已保存的提交许可{{
+                settings.order_submission_enabled ? '已开启' : '已关闭'
+              }}
+            </small>
+            <small v-if="!canSetSubmission"
+              >请先保存密钥并启用账户读取，再单独开启提交许可。</small
+            >
+            <small v-else>更换密钥或关闭账户读取后，提交许可将一并关闭。</small>
+          </span>
+          <input
+            v-model="form.order_submission_enabled"
+            :disabled="!canSetSubmission || saving"
+            type="checkbox" /><i aria-hidden="true"
         /></label>
         <p v-if="error" class="inline-message inline-message--error">
           <IconifyIcon icon="lucide:circle-alert" />{{ error }}
@@ -211,13 +258,11 @@ onMounted(() => void loadSettings());
       </section>
 
       <section class="steps-card">
-        <h2>启用前检查</h2>
+        <h2>设置步骤</h2>
         <ol>
-          <li>在 Binance Demo 创建 API Key，只授予读取权限。</li>
-          <li>验证账户读取成功后，检查“账户与保证金”和“账实对账”页面。</li>
-          <li>
-            执行恢复、保护单和对账全部通过后，才会由后端单独评估 Demo 下单权限。
-          </li>
+          <li>在 Binance Demo 创建 API Key，验证连接后保存账户读取设置。</li>
+          <li>如需允许提交 Demo 订单，单独开启许可并再次保存。</li>
+          <li>验证连接仅检查账户读取权限，保存设置不会发送订单。</li>
         </ol>
       </section>
     </template>

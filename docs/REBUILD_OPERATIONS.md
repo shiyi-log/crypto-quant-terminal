@@ -23,11 +23,36 @@ http://127.0.0.1:5666/quant/overview
 ./.venv/bin/python run.py api --host 127.0.0.1 --port 8892
 ```
 
-前端服务在 `vben/` 目录启动。
+从仓库根目录启动前端开发服务。使用 `vben/package.json` 声明的 pnpm 11.16.0 安装依赖。
 
 ```bash
+pnpm --dir vben install --frozen-lockfile
 pnpm --dir vben --filter @vben/web-antd dev --host 127.0.0.1 --port 5666
 ```
+
+### 本机 Demo 设置
+
+在同一终端会话中为 API 和 Vite 设置相同的临时 `QUANT_API_READ_TOKEN`，并将
+`QUANT_API_PORT` 设为 API 实际端口。下例仅设置进程环境，在启动两个服务前执行。
+
+```bash
+export QUANT_API_PORT=8892
+export QUANT_API_READ_TOKEN="$(./.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(40))')"
+```
+
+本机开发代理只在明确指定 API 端口时为同源私有只读请求补充认证头。直接请求私有接口仍需
+Bearer 认证。生产环境需单独配置同源服务端代理。不要将读取令牌放入 `VITE_*`、浏览器存储或仓库。
+
+在 macOS 上打开 `/quant/settings`，保存 Binance USDⓈ-M Demo 凭据和账户读取设置，
+验证连接后单独打开“允许提交 Demo 订单”并保存。本机钥匙串会将许可绑定到当前凭据。
+开启请求必须携带最新设置中的 `settings_revision`，页面过期时请刷新并重新核对账户。
+更换凭据、关闭账户读取或关闭提交开关都会撤销许可。回退旧版之前先关闭并保存提交许可，
+旧版不会识别新版许可记录。
+
+通过本机 `GET /api/v1/settings/demo` 和 `GET /api/v1/modes` 检查生效值。
+`order_submission_enabled` 表示 Demo 订单适配器的本地许可，`execution_ready` 表示自动执行服务就绪。
+本版本执行服务仍受阻，连接验证仅检查账户读取。保存设置不会下单、启动调度器或改变 Binance 端权限。
+`run.py status` 只反映 TOML，本机订单许可不能通过 TOML 或仅靠环境变量开启。
 
 ## 数据边界
 
@@ -39,8 +64,8 @@ K 线闭合状态、时间新鲜度、缺口和波动率质量。公共接口不
 市场数据不可用，交易池和信号为空。系统不会回退到 Spot、Testnet、合成行情、旧服务或历史
 收益数字。
 
-Binance Demo 私有账户只读适配器已接入 API，只有同时开启 Demo 账户读取开关并提供
-`BINANCE_DEMO_API_KEY`、`BINANCE_DEMO_API_SECRET` 才会访问。该请求还需要设置
+Binance Demo 私有账户读取需要开启读取开关。凭据优先从 macOS 钥匙串加载，缺失时可从
+`BINANCE_DEMO_API_KEY` 和 `BINANCE_DEMO_API_SECRET` 加载只读凭据。私有接口还需要设置
 `QUANT_API_READ_TOKEN`，调用账户 API 时使用 Bearer token。响应会显示持仓、开放订单、成交、
 收入记录及历史是否触及接口上限。缺少日初权益、历史不完整或没有独立对账证据时，账户仍为
 `partial`，风险门禁止加仓。
@@ -54,20 +79,19 @@ Binance Demo 私有账户只读适配器已接入 API，只有同时开启 Demo 
 | 公共行情 | 开启 | 读取公开行情，不能读取账户 |
 | 纸盘 | 关闭 | 只有在真实行情新鲜且显式启用后才记录纸盘成交 |
 | Demo 账户读取 | 关闭 | 只有显式配置凭据后读取余额、持仓、订单和成交 |
-| Demo 下单 | 关闭 | 必须完成账户读取、对账、保护单和执行验收后再单独启用 |
+| Demo 订单提交许可 | 关闭 | 仅授权本机 Demo 适配器，自动执行仍受恢复、对账、保护单和风险检查约束 |
 | 实盘 | 关闭 | 当前版本没有实盘授权入口 |
 
-Demo 接入前置条件如下。
+自动执行的验收条件如下。
 
-1. 使用独立的 Binance Demo API 密钥，密钥通过运行环境注入，不能写入仓库、日志或前端。
+1. 使用独立的 Binance Demo API 密钥，密钥保存在钥匙串中，不得写入仓库、日志或前端。
 2. 先启用账户只读权限，确认余额、持仓、订单、成交、手续费和资金费可以逐笔读取。
 3. 通过订单、余额和持仓对账，确认账实状态为 `reconciled`。任何 `unknown`、过期或缺失都必须阻断开仓。
 4. 验证限价单、撤单确认、撤单未知隔离、保护单创建和保护单重建。
 5. 在纸盘与 Demo 并行观察至少 30 天，保留每个周期的行情、目标组合、订单意图、成交证据和费用。
 6. 运行期间保持总名义价值、单币名义价值、日损和回撤限制不超过已冻结配置。
 
-Demo 下单开关不能通过修改前端、环境变量拼写错误或绕过配置校验打开。启用前必须有独立的
-配置审查和小额验收记录。
+Demo 自动交易仍需独立配置审查和小额验收记录。客户端的提交许可不会跳过这些检查。
 
 ## 15 分钟周期
 

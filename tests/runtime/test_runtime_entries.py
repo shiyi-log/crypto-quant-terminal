@@ -29,3 +29,35 @@ def test_reconciliation_entry_does_not_create_account_data(capsys) -> None:
 
     assert result == 0
     assert '"status": "not_configured"' in capsys.readouterr().out
+
+
+def test_api_uses_explicit_toml_before_loading_runtime(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+
+    alternate = tmp_path / "alternate.toml"
+    alternate.write_text("[paper]\nenabled = true\n", encoding="utf-8")
+    monkeypatch.setenv("QUANT_CONFIG_FILE", str(tmp_path / "missing.toml"))
+    # Run the actual CLI import order, but never open a socket or the keychain.
+    probe = """
+import os, runpy, sys, uvicorn
+from unittest.mock import patch
+
+def inspect_app(*args, **kwargs):
+    from apps.api.main import _runtime_provider
+    assert _runtime_provider.config.paper.enabled
+    print("explicit_config_loaded")
+
+uvicorn.run = inspect_app
+sys.argv = ["run.py", "api", "--config", sys.argv[1]]
+with patch("os.uname", return_value=os.uname_result(("Linux", *os.uname()[1:]))):
+    runpy.run_path("run.py", run_name="__main__")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", probe, str(alternate)],
+        capture_output=True, text=True, timeout=15,
+        env={k: v for k, v in os.environ.items() if not k.startswith("BINANCE_")},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "explicit_config_loaded" in result.stdout

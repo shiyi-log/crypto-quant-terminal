@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
@@ -232,6 +232,19 @@ class _CycleContext:
 
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
+
+
+def _limit_price(observation: SymbolObservation, side: str) -> Decimal:
+    """买单向下、卖单向上取整，兼容 0.25 等非十进制幂的报价步长。"""
+    with localcontext() as context:
+        context.prec = 50
+        ticks, remainder = divmod(observation.price, observation.tick_size)
+        if side == "SELL" and remainder:
+            ticks += 1
+        price = ticks * observation.tick_size
+        if price <= 0:
+            raise ValueError(f"limit_price_below_tick:{observation.symbol}")
+        return price
 
 
 def _venue_client_order_id(cycle_id: str, symbol: str, side: str) -> str:
@@ -525,15 +538,22 @@ class StrategyOrchestrator:
             step = steps[symbol]
             if quantity % step != 0:
                 raise ValueError(f"position_delta_not_step_aligned:{symbol}")
+            side = "BUY" if delta > 0 else "SELL"
+            limit_price = _limit_price(observation, side)
+            if not reduce_only and (
+                quantity < observation.min_quantity
+                or quantity * limit_price < observation.min_notional
+            ):
+                raise ValueError(f"order_below_exchange_minimum:{symbol}")
             intents.append(OrderIntent(
                 client_order_id=_venue_client_order_id(
-                    f"{self.mode.value}:{market.as_of_ms}", symbol, "BUY" if delta > 0 else "SELL"
+                    f"{self.mode.value}:{market.as_of_ms}", symbol, side
                 ),
                 symbol=symbol,
-                side="BUY" if delta > 0 else "SELL",
+                side=side,
                 quantity=quantity,
                 quantity_step=step,
-                limit_price=observation.price,
+                limit_price=limit_price,
                 created_at_ms=created_at_ms,
                 timeout_at_ms=created_at_ms + self.order_timeout_seconds * 1000,
                 reduce_only=reduce_only,
@@ -606,7 +626,12 @@ class StrategyOrchestrator:
             signals = calculate_cross_sectional_momentum(
                 market.observations, market.as_of_ms, equity=account.equity,
             )
-            prices = {item.symbol: item.price for item in market.observations}
+            # 以标记价与开仓限价中的较高者计算手数，避免向上取整导致空头超预算。
+            shorts = {signal.symbol for signal in signals if signal.side == "short"}
+            prices = {
+                item.symbol: _limit_price(item, "SELL") if item.symbol in shorts else item.price
+                for item in market.observations
+            }
             steps = {item.symbol: item.quantity_step for item in market.observations}
             minimums = {item.symbol: item.min_quantity for item in market.observations}
             notionals = {item.symbol: item.min_notional for item in market.observations}

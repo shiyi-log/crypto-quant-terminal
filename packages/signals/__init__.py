@@ -21,8 +21,7 @@ def _is_executable(item: SymbolObservation, equity: Decimal) -> bool:
     with localcontext() as context:
         context.prec = 50
         try:
-            if item.price % item.tick_size:
-                return False
+            # 标记价是估值依据，允许比交易所限价步长更精细。
             steps = (equity * MAX_SYMBOL_EXPOSURE) // (item.price * item.quantity_step)
             quantity = steps * item.quantity_step
             return quantity >= item.min_quantity and quantity * item.price >= item.min_notional

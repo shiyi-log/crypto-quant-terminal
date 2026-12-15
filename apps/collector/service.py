@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from math import ceil
 
@@ -81,6 +81,7 @@ class PublicMarketCollector:
         mark_freshness_ms: int = DEFAULT_MARK_FRESHNESS_MS,
         funding_freshness_ms: int = DEFAULT_FUNDING_FRESHNESS_MS,
         clock_ms=time.time_ns,
+        monotonic_ns: Callable[[], int] = time.monotonic_ns,
     ):
         if max_symbols <= 0 or concurrency <= 0 or not 1 <= candle_limit <= 1500:
             raise ValueError("invalid collector limits")
@@ -98,6 +99,7 @@ class PublicMarketCollector:
         self.mark_freshness_ms = mark_freshness_ms
         self.funding_freshness_ms = funding_freshness_ms
         self.clock_ms = clock_ms
+        self.monotonic_ns = monotonic_ns
 
     def _now_ms(self) -> int:
         return self.clock_ms() // 1_000_000
@@ -114,8 +116,16 @@ class PublicMarketCollector:
         """Fetch one consistent public snapshot, explicitly called by a caller."""
         try:
             exchange_time_ms = await self.source.server_time()
+            anchor_ns = self.monotonic_ns()
+
+            # All candles use the same exchange cutoff. Live observations arrive
+            # later, so assess each against elapsed time on this batch's clock.
+            def exchange_now_ms() -> int:
+                return exchange_time_ms + (self.monotonic_ns() - anchor_ns) // 1_000_000
+
             manifest = await self.source.contract_manifest(exchange_time_ms)
             tickers = await self.source.ticker_24h()
+            ticker_received_ms = exchange_now_ms()
             ticker_by_symbol = {ticker.symbol: ticker for ticker in tickers}
             symbols = select_universe(
                 manifest,
@@ -147,7 +157,7 @@ class PublicMarketCollector:
                 async with semaphore:
                     return await self._collect_symbol(
                         symbol, ticker_by_symbol[symbol], exchange_time_ms,
-                        histories[symbol][0],
+                        histories[symbol][0], ticker_received_ms, exchange_now_ms,
                     )
 
             snapshots = await asyncio.gather(*(collect_limited(symbol) for symbol in selected))
@@ -267,7 +277,8 @@ class PublicMarketCollector:
         return tuple(assessments)
 
     async def _collect_symbol(
-        self, symbol: str, ticker: Ticker24h, now_ms: int, volatility_history
+        self, symbol: str, ticker: Ticker24h, now_ms: int, volatility_history,
+        ticker_received_ms: int, exchange_now_ms: Callable[[], int],
     ) -> SymbolMarketSnapshot:
         candles = list(volatility_history)
         mark_candles = []
@@ -306,7 +317,7 @@ class PublicMarketCollector:
         try:
             mark_price = await self.source.mark_price(symbol)
             quality.append(("mark_price", assess_observation(
-                mark_price.event_time_ms, now_ms=now_ms, max_age_ms=self.mark_freshness_ms
+                mark_price.event_time_ms, now_ms=exchange_now_ms(), max_age_ms=self.mark_freshness_ms
             )))
         except Exception as exc:
             quality.append(("mark_price", self._failure_report(exc)))
@@ -316,7 +327,7 @@ class PublicMarketCollector:
             funding = await self.source.funding_rates(symbol, limit=1)
             funding_time = max((row.funding_time_ms for row in funding), default=None)
             quality.append(("funding", assess_observation(
-                funding_time, now_ms=now_ms, max_age_ms=self.funding_freshness_ms
+                funding_time, now_ms=exchange_now_ms(), max_age_ms=self.funding_freshness_ms
             )))
             if not funding:
                 quality[-1] = ("funding", QualityReport(
@@ -327,7 +338,7 @@ class PublicMarketCollector:
             errors.append("funding")
 
         quality.append(("ticker_24h", assess_observation(
-            ticker.event_time_ms, now_ms=now_ms,
+            ticker.event_time_ms, now_ms=ticker_received_ms,
             max_age_ms=2 * INTERVAL_MS["15m"],
         )))
         return SymbolMarketSnapshot(

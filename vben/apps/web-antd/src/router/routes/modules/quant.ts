@@ -97,6 +97,12 @@ const routes: RouteRecordRaw[] = [
         meta: { icon: 'lucide:toggle-right', ignoreAccess: true, title: 'Demo 与纸盘', resource: 'modes' },
       },
       {
+        name: 'QuantSettings',
+        path: 'settings',
+        component: () => import('#/views/quant/settings.vue'),
+        meta: { icon: 'lucide:settings-2', ignoreAccess: true, title: 'Demo 账户设置' },
+      },
+      {
         name: 'QuantHealth',
         path: 'health',
         component: () => import('#/views/quant/resource.vue'),

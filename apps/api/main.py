@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import inspect
 import hmac
+import ipaddress
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -21,6 +23,9 @@ from .market_provider import PublicMarketProvider
 from .runtime_provider import RuntimeReadinessProvider
 
 Provider = Callable[[str], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]
+DemoSettingsHandler = Callable[
+    [str, Mapping[str, Any] | None], Mapping[str, Any] | Awaitable[Mapping[str, Any]]
+]
 _ENDPOINTS = (
     "health",
     "account",
@@ -109,6 +114,7 @@ def create_app(
     *,
     private_read_required: bool = False,
     private_read_token: str | None = None,
+    demo_settings_handler: DemoSettingsHandler | None = None,
 ) -> FastAPI:
     """Build an API app around an explicit read-only provider."""
     app = FastAPI(title="Quant Terminal API", version="0.0.1")
@@ -152,6 +158,56 @@ def create_app(
 
         app.add_api_route(path, handler, methods=["GET"], name=f"get_{name}_v1")
         app.add_api_route(f"/{name}", handler, methods=["GET"], name=f"get_{name}")
+
+    async def demo_settings(request: Request):
+        if demo_settings_handler is None:
+            raise HTTPException(status_code=503, detail={"code": "demo_settings_not_configured"})
+        client_host = request.client.host if request.client is not None else ""
+        try:
+            client_is_local = ipaddress.ip_address(client_host).is_loopback
+        except ValueError:
+            client_is_local = client_host == "testclient"
+        origin = request.headers.get("origin")
+        if origin:
+            parsed_origin = urlsplit(origin)
+            origin_host = parsed_origin.hostname or ""
+            try:
+                origin_is_local = ipaddress.ip_address(origin_host).is_loopback
+            except ValueError:
+                origin_is_local = origin_host.lower() == "localhost"
+            if parsed_origin.scheme not in {"http", "https"} or not origin_is_local:
+                raise HTTPException(status_code=403, detail={"code": "local_origin_required"})
+        if not client_is_local:
+            raise HTTPException(status_code=403, detail={"code": "loopback_client_required"})
+        payload: Mapping[str, Any] | None = None
+        action = "get"
+        if request.method == "POST":
+            action = "test" if request.url.path.endswith("/test") else "save"
+            try:
+                body = await request.json()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail={"code": "invalid_json"}) from exc
+            if not isinstance(body, Mapping):
+                raise HTTPException(status_code=422, detail={"code": "settings_payload_must_be_object"})
+            payload = body
+        try:
+            result = demo_settings_handler(action, payload)
+            if inspect.isawaitable(result):
+                result = await result
+        except ValueError as exc:
+            # Values are intentionally reduced to stable error codes so a
+            # malformed request can never echo a credential into the response.
+            raise HTTPException(status_code=422, detail={"code": str(exc)}) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail={"code": "demo_settings_unavailable"}) from exc
+        if not isinstance(result, Mapping):
+            raise HTTPException(status_code=500, detail={"code": "demo_settings_contract_invalid"})
+        return JSONResponse(content=_encode(result))
+
+    app.add_api_route("/api/v1/settings/demo", demo_settings, methods=["GET", "POST"], name="demo_settings_v1")
+    app.add_api_route("/settings/demo", demo_settings, methods=["GET", "POST"], name="demo_settings")
+    app.add_api_route("/api/v1/settings/demo/test", demo_settings, methods=["POST"], name="test_demo_settings_v1")
+    app.add_api_route("/settings/demo/test", demo_settings, methods=["POST"], name="test_demo_settings")
     return app
 
 
@@ -163,4 +219,5 @@ app = create_app(
     _runtime_provider,
     private_read_required=bool(_runtime_provider.config and _runtime_provider.config.demo.account_read_enabled),
     private_read_token=os.environ.get("QUANT_API_READ_TOKEN"),
+    demo_settings_handler=_runtime_provider.handle_demo_settings,
 )

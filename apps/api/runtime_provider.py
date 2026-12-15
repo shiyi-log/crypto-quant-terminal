@@ -10,7 +10,7 @@ remain explicitly unavailable.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from packages.exchange.binance_account import (
     BinanceAccountCredentials,
     BinanceRequestError,
 )
+from .demo_credentials import DemoCredentialStore, DemoCredentialStoreError, DemoCredentials
 
 
 ServiceState = Callable[[], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]
@@ -46,11 +47,183 @@ class RuntimeReadinessProvider:
     config: RuntimeConfig | None = None
     config_path: str | Path | None = None
     service_states: Mapping[str, ServiceState] | None = None
+    credential_store: DemoCredentialStore | None = None
+    _demo_credentials: DemoCredentials | None = None
+    _demo_account_read_enabled: bool = False
 
     def __post_init__(self) -> None:
         self.market = self.market or PublicMarketProvider()
         self.config = self.config or load_config(self.config_path)
         self.service_states = self.service_states or {}
+        self.credential_store = self.credential_store or DemoCredentialStore()
+        try:
+            self._demo_credentials = self.credential_store.load()
+        except DemoCredentialStoreError:
+            self._demo_credentials = None
+        if self._demo_credentials is None:
+            env_key = os.environ.get("BINANCE_DEMO_API_KEY", "").strip()
+            env_secret = os.environ.get("BINANCE_DEMO_API_SECRET", "").strip()
+            if env_key and env_secret:
+                self._demo_credentials = DemoCredentials(env_key, env_secret)
+        try:
+            stored_read_enabled = self.credential_store.load_account_read_enabled()
+        except DemoCredentialStoreError:
+            stored_read_enabled = None
+        configured_read_enabled = (
+            self.config.demo.account_read_enabled
+            if stored_read_enabled is None
+            else stored_read_enabled
+        )
+        self._demo_account_read_enabled = bool(configured_read_enabled and self._demo_credentials)
+        if self._demo_account_read_enabled:
+            self.config = replace(
+                self.config,
+                demo=replace(self.config.demo, enabled=True, account_read_enabled=True),
+            )
+
+    def demo_settings(self) -> dict[str, Any]:
+        """Return non-secret Demo configuration for the settings screen."""
+        assert self.credential_store is not None
+        try:
+            status = self.credential_store.status()
+        except DemoCredentialStoreError as exc:
+            return {
+                **_common("local_demo_settings"),
+                "status": "unavailable",
+                "configured": False,
+                "api_key_masked": None,
+                "storage": "unavailable",
+                "enabled": False,
+                "account_read_enabled": False,
+                "order_submission_enabled": False,
+                "endpoint": "https://demo-fapi.binance.com",
+                "reason": exc.code,
+            }
+        return {
+            **_common("local_demo_settings"),
+            "status": "configured" if status["configured"] else "not_configured",
+            "configured": bool(status["configured"]),
+            "api_key_masked": status["api_key_hint"],
+            "storage": status["storage"],
+            "enabled": self._demo_account_read_enabled,
+            "account_read_enabled": self._demo_account_read_enabled,
+            "order_submission_enabled": False,
+            "endpoint": "https://demo-fapi.binance.com",
+        }
+
+    def configure_demo_settings(
+        self,
+        *,
+        api_key: str = "",
+        api_secret: str = "",
+        enabled: bool = True,
+        account_read_enabled: bool = True,
+        order_submission_enabled: bool = False,
+    ) -> dict[str, Any]:
+        """Save Demo read credentials and update only the local read switch."""
+        if order_submission_enabled:
+            raise ValueError("demo_order_submission_is_disabled")
+        api_key = api_key.strip()
+        api_secret = api_secret.strip()
+        assert self.credential_store is not None
+        if bool(api_key) != bool(api_secret):
+            raise ValueError("api_key_and_api_secret_must_be_provided_together")
+        if api_key and api_secret:
+            self.credential_store.save(api_key, api_secret)
+            self._demo_credentials = DemoCredentials(api_key, api_secret)
+        if account_read_enabled and self._demo_credentials is None:
+            raise ValueError("api_key_and_api_secret_required")
+        effective_enabled = bool(enabled and account_read_enabled and self._demo_credentials)
+        self.credential_store.save_account_read_enabled(effective_enabled)
+        assert self.config is not None
+        self.config = replace(
+            self.config,
+            demo=replace(
+                self.config.demo,
+                enabled=effective_enabled,
+                account_read_enabled=effective_enabled,
+                order_submission_enabled=False,
+            ),
+        )
+        self._demo_account_read_enabled = effective_enabled
+        return self.demo_settings()
+
+    async def test_demo_connection(self, *, api_key: str, api_secret: str) -> dict[str, Any]:
+        """Validate Demo read credentials without saving or returning them."""
+        api_key = api_key.strip()
+        api_secret = api_secret.strip()
+        if not api_key or not api_secret:
+            raise ValueError("api_key_and_api_secret_required")
+        client = BinanceAccountClient(
+            BinanceAccountCredentials(api_key=api_key, api_secret=api_secret),
+            enabled=True,
+        )
+        try:
+            await client.account()
+        except BinanceRequestError as exc:
+            return {
+                **_common("binance_usdm_demo"),
+                "status": "unavailable",
+                "connected": False,
+                "account_readable": False,
+                "reason": "demo_connection_rejected",
+                "error_status": exc.status,
+            }
+        except Exception:
+            return {
+                **_common("binance_usdm_demo"),
+                "status": "unavailable",
+                "connected": False,
+                "account_readable": False,
+                "reason": "demo_connection_failed",
+            }
+        finally:
+            await client.close()
+        return {
+            **_common("binance_usdm_demo"),
+            "status": "ok",
+            "connected": True,
+            "account_readable": True,
+            "history_reconciliation_safe": False,
+            "reason": "account_endpoint_verified_history_not_checked",
+        }
+
+    def clear_demo_settings(self) -> dict[str, Any]:
+        assert self.credential_store is not None
+        self.credential_store.delete()
+        self._demo_credentials = None
+        self._demo_account_read_enabled = False
+        return self.demo_settings()
+
+    async def handle_demo_settings(
+        self, action: str, payload: Mapping[str, Any] | None
+    ) -> Mapping[str, Any]:
+        """Serve the local settings page contract without exposing secrets."""
+        if action == "get":
+            return self.demo_settings()
+        values = dict(payload or {})
+        if action == "test":
+            api_key = str(values.get("api_key", "")).strip()
+            api_secret = str(values.get("api_secret", ""))
+            if not api_key and not api_secret and self._demo_credentials is not None:
+                api_key = self._demo_credentials.api_key
+                api_secret = self._demo_credentials.api_secret
+            return await self.test_demo_connection(
+                api_key=api_key,
+                api_secret=api_secret,
+            )
+        if action != "save":
+            raise ValueError("unsupported_demo_settings_action")
+        for key in ("enabled", "account_read_enabled", "order_submission_enabled"):
+            if type(values.get(key)) is not bool:
+                raise ValueError("demo_settings_boolean_fields_required")
+        return self.configure_demo_settings(
+            api_key=str(values.get("api_key", "")),
+            api_secret=str(values.get("api_secret", "")),
+            enabled=values["enabled"],
+            account_read_enabled=values["account_read_enabled"],
+            order_submission_enabled=values["order_submission_enabled"],
+        )
 
     async def _service(self, name: str) -> dict[str, Any] | None:
         callback = self.service_states.get(name)
@@ -95,7 +268,7 @@ class RuntimeReadinessProvider:
     async def _demo_account(self) -> dict[str, Any]:
         """Read a Demo snapshot only after the account-read switch is enabled."""
         assert self.config is not None
-        if not self.config.demo.enabled or not self.config.demo.account_read_enabled:
+        if not self._demo_account_read_enabled or self._demo_credentials is None:
             return {
                 **_common(),
                 "status": "disabled",
@@ -109,8 +282,8 @@ class RuntimeReadinessProvider:
                 "reason": "demo_account_read_disabled",
             }
 
-        api_key = os.environ.get("BINANCE_DEMO_API_KEY", "")
-        api_secret = os.environ.get("BINANCE_DEMO_API_SECRET", "")
+        api_key = self._demo_credentials.api_key if self._demo_credentials else os.environ.get("BINANCE_DEMO_API_KEY", "")
+        api_secret = self._demo_credentials.api_secret if self._demo_credentials else os.environ.get("BINANCE_DEMO_API_SECRET", "")
         if not api_key.strip() or not api_secret.strip():
             return {
                 **_common(),

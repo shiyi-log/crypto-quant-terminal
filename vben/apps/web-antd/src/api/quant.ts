@@ -107,6 +107,30 @@ export interface QuantHealth extends QuantEnvelope {
   status?: string;
 }
 
+export interface QuantDemoSettings extends QuantEnvelope {
+  account_read_enabled?: boolean;
+  api_key_masked?: string | null;
+  configured?: boolean;
+  enabled?: boolean;
+  order_submission_enabled?: boolean;
+  status?: string;
+}
+
+export interface QuantDemoSettingsInput {
+  account_read_enabled: boolean;
+  api_key: string;
+  api_secret: string;
+  enabled: boolean;
+  order_submission_enabled: false;
+}
+
+export interface QuantDemoConnectionResult extends QuantEnvelope {
+  account_readable?: boolean;
+  connected?: boolean;
+  reason?: string;
+  status?: string;
+}
+
 export type QuantRecord = Record<string, unknown>;
 
 export interface QuantCollection extends QuantEnvelope {
@@ -138,6 +162,18 @@ export async function getQuantRisk() {
 
 export async function getQuantHealth() {
   return quantRequest.get<QuantHealth>('/health');
+}
+
+export async function getQuantDemoSettings() {
+  return quantRequest.get<QuantDemoSettings>('/settings/demo');
+}
+
+export async function saveQuantDemoSettings(data: QuantDemoSettingsInput) {
+  return quantRequest.post<QuantDemoSettings>('/settings/demo', data);
+}
+
+export async function testQuantDemoConnection(data: QuantDemoSettingsInput) {
+  return quantRequest.post<QuantDemoConnectionResult>('/settings/demo/test', data);
 }
 
 export async function getQuantCollection(resource: string) {

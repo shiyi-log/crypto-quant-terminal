@@ -61,7 +61,11 @@ def build_status(config: RuntimeConfig) -> dict[str, Any]:
                 ),
                 "enabled": config.demo.enabled,
                 "account_read_enabled": config.demo.account_read_enabled,
-                "order_submission_enabled": False,
+                "order_submission_enabled": (
+                    config.demo.enabled and config.demo.account_read_enabled
+                    and config.demo.order_submission_enabled
+                ),
+                "execution_ready": False,
                 "reason": "demo_execution_not_composed" if config.demo.enabled else None,
             },
             "reconciliation": {

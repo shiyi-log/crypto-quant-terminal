@@ -112,18 +112,19 @@ def _default_payload(name: str) -> dict[str, Any]:
 def create_app(
     provider: Provider | None = None,
     *,
-    private_read_required: bool = False,
+    private_read_required: bool | Callable[[], bool] = False,
     private_read_token: str | None = None,
     demo_settings_handler: DemoSettingsHandler | None = None,
 ) -> FastAPI:
     """Build an API app around an explicit read-only provider."""
-    app = FastAPI(title="Quant Terminal API", version="0.0.1")
+    app = FastAPI(title="Quant Terminal API", version="0.1.0")
 
     for name in _ENDPOINTS:
         path = f"/api/v1/{name}"
 
         async def handler(request: Request, name: str = name):
-            if private_read_required and name in _PRIVATE_ENDPOINTS:
+            needs_auth = private_read_required() if callable(private_read_required) else private_read_required
+            if needs_auth and name in _PRIVATE_ENDPOINTS:
                 if not private_read_token:
                     raise HTTPException(
                         status_code=503,
@@ -217,7 +218,9 @@ def create_app(
 _runtime_provider = RuntimeReadinessProvider(market=PublicMarketProvider())
 app = create_app(
     _runtime_provider,
-    private_read_required=bool(_runtime_provider.config and _runtime_provider.config.demo.account_read_enabled),
+    private_read_required=lambda: bool(
+        _runtime_provider.config and _runtime_provider.config.demo.account_read_enabled
+    ),
     private_read_token=os.environ.get("QUANT_API_READ_TOKEN"),
     demo_settings_handler=_runtime_provider.handle_demo_settings,
 )

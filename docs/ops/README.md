@@ -1,6 +1,6 @@
 # 量化终端运行与恢复
 
-这套运行配置用于新量化终端。默认行为是只读行情、禁止账户访问、禁止订单提交。启用任何账户读取或执行能力必须先完成 Demo 验收，并在独立配置文件中显式打开。
+这套运行配置用于新量化终端。默认行为是只读行情、禁止账户访问、禁止订单提交。本机 Demo 设置和执行验收步骤见[运行手册](../REBUILD_OPERATIONS.md)。
 
 ## 本地运行
 
@@ -39,9 +39,9 @@ Compose 配置不包含交易密钥，也不会自动启用 paper、Demo 或对�
 
 ## 密钥注入
 
-密钥不写进 Git、TOML、Compose 文件或日志。只读账户适配器通过 `BINANCE_DEMO_API_KEY` 和 `BINANCE_DEMO_API_SECRET` 环境变量访问 Binance Demo。私有账户 API 还要求配置 `QUANT_API_READ_TOKEN`，调用方使用 Bearer token。没有凭据时，账户服务会报告 `demo_credentials_missing`。账户响应保留成交和资金费历史的截断标记，达到 Binance 单次查询上限时不能用于账实验收。
+密钥不写进 Git、TOML、Compose 文件或日志。macOS 优先使用钥匙串，缺少已保存凭据时只读账户适配器可通过 `BINANCE_DEMO_API_KEY` 和 `BINANCE_DEMO_API_SECRET` 环境变量访问 Binance Demo。私有账户 API 还要求配置 `QUANT_API_READ_TOKEN`，调用方使用 Bearer token。没有凭据时，账户服务会报告 `demo_credentials_missing`。账户响应保留成交和资金费历史的截断标记，达到 Binance 单次查询上限时不能用于账实验收。
 
-私有账户读取适配器已经接入只读 API。执行工作流可以保存到 SQLite，执行启用时要求使用持久化存储。Paper 和 Demo runtime、持久化工作流注入、保护单重建及完整对账还没有接入常驻运行服务。配置会拒绝开启 Demo 下单。不要把 Demo 密钥配置为可下单权限，也不要把服务指向实盘账户。
+私有账户读取适配器已经接入只读 API。执行工作流可以保存到 SQLite，执行启用时要求使用持久化存储。Paper 和 Demo runtime、持久化工作流注入、保护单重建及完整对账还没有接入常驻运行服务。TOML 不能启用订单提交。macOS 本机可以为已启用读取的当前 Demo 凭据单独保存订单提交许可。该许可仅适用于 USDⓈ-M Demo 适配器，不能开启实盘。
 
 ## 备份与恢复演练
 
@@ -60,4 +60,4 @@ PostgreSQL 生产账本使用受控环境中的 `pg_dump --format=custom` 和 `p
 
 ## 交易开关
 
-运行状态必须同时满足行情 readiness、账户对账通过、持仓与订单状态已恢复、保护单状态已知、风险门允许加仓和执行端显式启用。任一条件失败时禁止增加仓位，未知订单会冻结后续派单。Paper、Demo 下单和实盘都保持关闭。`config.example.toml`、`ops/config.readonly.toml` 和默认配置都保持交易关闭。
+运行状态必须同时满足行情 readiness、账户对账通过、持仓与订单状态已恢复、保护单状态已知、风险门允许加仓和执行端显式启用。任一条件失败时禁止增加仓位，未知订单会冻结后续派单。Paper、Demo 自动交易和实盘都保持关闭。`config.example.toml`、`ops/config.readonly.toml` 和默认配置都保持交易关闭。

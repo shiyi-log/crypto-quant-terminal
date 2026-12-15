@@ -112,6 +112,8 @@ export interface QuantDemoSettings extends QuantEnvelope {
   api_key_masked?: string | null;
   configured?: boolean;
   enabled?: boolean;
+  execution_blocker?: string | null;
+  execution_ready?: boolean;
   order_submission_enabled?: boolean;
   status?: string;
 }
@@ -121,7 +123,7 @@ export interface QuantDemoSettingsInput {
   api_key: string;
   api_secret: string;
   enabled: boolean;
-  order_submission_enabled: false;
+  order_submission_enabled: boolean;
 }
 
 export interface QuantDemoConnectionResult extends QuantEnvelope {
@@ -173,7 +175,10 @@ export async function saveQuantDemoSettings(data: QuantDemoSettingsInput) {
 }
 
 export async function testQuantDemoConnection(data: QuantDemoSettingsInput) {
-  return quantRequest.post<QuantDemoConnectionResult>('/settings/demo/test', data);
+  return quantRequest.post<QuantDemoConnectionResult>(
+    '/settings/demo/test',
+    data,
+  );
 }
 
 export async function getQuantCollection(resource: string) {

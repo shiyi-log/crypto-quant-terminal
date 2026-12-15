@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
@@ -143,6 +144,7 @@ class BinanceDemoExecutionPort(ExecutionPort):
         api_secret: str = "",
         *,
         enabled: bool = False,
+        permission_check: Callable[[], bool] | None = None,
         transport: DemoTransport | None = None,
         recv_window_ms: int = 5_000,
         clock_ms: Any = lambda: time.time_ns() // 1_000_000,
@@ -154,11 +156,15 @@ class BinanceDemoExecutionPort(ExecutionPort):
         self.api_key = api_key.strip()
         self.api_secret = api_secret.strip()
         self.enabled = enabled
+        self._permission_check = permission_check
         self.transport = transport or (UrllibDemoTransport() if enabled else None)
         self.recv_window_ms = recv_window_ms
         self.clock_ms = clock_ms
         self._dispatch_cache: dict[tuple[str, str], DispatchResult] = {}
         self._expected_prices: dict[str, Decimal] = {}
+
+    def _can_dispatch(self) -> bool:
+        return self.enabled and (self._permission_check is None or self._permission_check())
 
     def _signed_params(self, params: dict[str, str]) -> dict[str, str]:
         signed = dict(params)
@@ -193,7 +199,7 @@ class BinanceDemoExecutionPort(ExecutionPort):
         cached = self._cached(command_type, client_order_id)
         if cached is not None:
             return cached
-        if not self.enabled:
+        if not self._can_dispatch():
             return self._store(
                 command_type,
                 client_order_id,
@@ -305,7 +311,7 @@ class BinanceDemoExecutionPort(ExecutionPort):
         cached = self._cached("ProtectionOrder", order.client_order_id)
         if cached is not None:
             return cached
-        if not self.enabled:
+        if not self._can_dispatch():
             return self._store(
                 "ProtectionOrder",
                 order.client_order_id,

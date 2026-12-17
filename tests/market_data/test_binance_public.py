@@ -54,6 +54,29 @@ def test_parses_trade_and_mark_klines_without_floating_point_conversion():
     ]
 
 
+def test_mark_kline_uses_close_time_after_ignored_volume_in_full_response():
+    transport = FakeTransport({"/fapi/v1/markPriceKlines": [[
+        1_800_000_000_000, "1", "1.3", "0.9", "1.2", "0",
+        1_800_000_899_999, "0", 0, "0", "0", "0",
+    ]]})
+    source = BinanceUsdMSource(transport)
+    mark, = asyncio.run(source.candles(
+        "BTCUSDT", "15m", mark_price=True, now_ms=1_800_000_899_999,
+    ))
+    assert mark.close_time_ms == 1_800_000_899_999
+    assert not mark.is_closed
+    assert mark.kind == "mark" and mark.base_volume == Decimal("0")
+    assert mark.quote_volume is None and mark.trade_count is None
+
+
+def test_rejects_truncated_mark_kline_instead_of_guessing_the_close_time():
+    transport = FakeTransport({"/fapi/v1/markPriceKlines": [[
+        1_800_000_000_000, "1", "1.3", "0.9", "1.2", 1_800_000_899_999, "0",
+    ]]})
+    with pytest.raises(ValueError, match="invalid shape"):
+        asyncio.run(BinanceUsdMSource(transport).candles("BTCUSDT", "15m", mark_price=True))
+
+
 def test_public_adapter_reads_mark_funding_and_current_lifecycle_filters():
     now = 1_800_000_000_000
     transport = FakeTransport({
@@ -90,11 +113,53 @@ def test_public_adapter_reads_mark_funding_and_current_lifecycle_filters():
     assert mark.index_price == Decimal("2500.00")
     assert mark.last_funding_rate == Decimal("-0.0001")
     assert funding[0].rate == Decimal("0.000125")
+    assert ("/fapi/v1/fundingRate", {"symbol": "ETHUSDT", "limit": 1}) in transport.calls
     assert manifest.contracts[0].onboard_time_ms == now - 100 * 86_400_000
     assert manifest.contracts[0].tick_size == Decimal("0.01")
     assert manifest.contracts[0].quantity_step == Decimal("0.001")
     assert manifest.contracts[0].min_notional == Decimal("5")
     assert all(path.startswith("/fapi/v1/") for path, _ in transport.calls)
+
+
+@pytest.mark.parametrize(("bounds", "expected"), [
+    ({"start_time_ms": 0}, {"startTime": 0}),
+    ({"end_time_ms": 1_800_000_000_000}, {"endTime": 1_800_000_000_000}),
+    ({"start_time_ms": 1_800_000_000_000, "end_time_ms": 1_800_000_000_000},
+     {"startTime": 1_800_000_000_000, "endTime": 1_800_000_000_000}),
+])
+def test_funding_history_forwards_only_supplied_inclusive_bounds(bounds, expected):
+    transport = FakeTransport({"/fapi/v1/fundingRate": [{
+        "symbol": "ETHUSDT", "fundingTime": 1_800_000_000_000,
+        "fundingRate": "-0.000125", "markPrice": "2499.99",
+    }]})
+    rows = asyncio.run(BinanceUsdMSource(transport).funding_rates("ETHUSDT", limit=1000, **bounds))
+    assert rows[0].rate == Decimal("-0.000125")
+    assert transport.calls == [
+        ("/fapi/v1/fundingRate", {"symbol": "ETHUSDT", "limit": 1000, **expected}),
+    ]
+
+
+@pytest.mark.parametrize(("start", "end"), [
+    (-1, None), (None, -1), (True, None), (None, 1.5), (2, 1),
+])
+def test_funding_history_rejects_invalid_bounds_before_request(start, end):
+    transport = FakeTransport({"/fapi/v1/fundingRate": []})
+    with pytest.raises(ValueError):
+        asyncio.run(BinanceUsdMSource(transport).funding_rates(
+            "ETHUSDT", start_time_ms=start, end_time_ms=end,
+        ))
+    assert transport.calls == []
+
+
+@pytest.mark.parametrize("funding_time", [99, 201])
+def test_funding_history_rejects_observations_outside_requested_range(funding_time):
+    transport = FakeTransport({"/fapi/v1/fundingRate": [{
+        "symbol": "ETHUSDT", "fundingTime": funding_time, "fundingRate": "-0.000125",
+    }]})
+    with pytest.raises(ValueError, match="outside"):
+        asyncio.run(BinanceUsdMSource(transport).funding_rates(
+            "ETHUSDT", start_time_ms=100, end_time_ms=200,
+        ))
 
 
 @pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity", None, True])

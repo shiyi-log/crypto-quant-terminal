@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import math
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -145,8 +147,8 @@ def require_exit_ask(snapshot: dict[str, Any]) -> float:
     return ask_value
 
 
-def process(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entry: bool = False, daily: bool = False,
-            dry_run_lifecycle: bool = False, conditional_entry: bool = False, file_prefix: str = "") -> dict[str, Any]:
+def _process_locked(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entry: bool = False, daily: bool = False,
+                    dry_run_lifecycle: bool = False, conditional_entry: bool = False, file_prefix: str = "") -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     is_dry_run = bool(dry_run_lifecycle)
     ledger_path = output / (f"{file_prefix}dryrun_ledger_events.jsonl" if is_dry_run else f"{file_prefix}ledger_events.jsonl")
@@ -174,12 +176,32 @@ def process(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_
     rule_hash = digest({"unit": 0.1, "hedge_fee_bps": HEDGE_FEE_BPS, "daily_window_ms": DAILY_WINDOW_MS, "entry": "sell_at_bid"})
     snapshot["rule_hash"] = rule_hash
     old_ledger = read_jsonl(ledger_path)
-    # A retry at the same timestamp must be a no-op. This protects cron/launchd
-    # retries from duplicating fills, hedges, exits, or equity observations.
-    if any(int(row.get("timestamp", -1)) == int(snapshot["timestamp"]) for row in snapshots):
-        existing_report = report_path
-        if existing_report.exists():
-            return json.loads(existing_report.read_text())
+    # A retry for the same UTC decision boundary must be a no-op even when its
+    # quote timestamp differs. This prevents repeated fills, hedges, and fees.
+    scheduled_decision_ts = int(snapshot.get("scheduled_decision_ts", snapshot["timestamp"]))
+    will_process_observation = not (daily and snapshot["schedule_status"] != "on_boundary")
+    exact_snapshot_exists = any(
+        int(row.get("timestamp", -1)) == int(snapshot["timestamp"])
+        for row in snapshots
+    )
+    boundary_already_processed = will_process_observation and any(
+        int(row.get("scheduled_decision_ts", row.get("timestamp", -1))) == scheduled_decision_ts
+        and row.get("schedule_status") != "daily_skipped_outside_boundary"
+        for row in snapshots
+    )
+    if exact_snapshot_exists or boundary_already_processed:
+        if not report_path.exists():
+            raise RuntimeError("duplicate paper boundary exists but its report is missing")
+        existing_report = json.loads(report_path.read_text())
+        existing_snapshot = existing_report.get("snapshot", {})
+        existing_boundary_ts = int(existing_snapshot.get(
+            "scheduled_decision_ts", existing_snapshot.get("timestamp", -1),
+        ))
+        if exact_snapshot_exists and int(existing_snapshot.get("timestamp", -1)) != int(snapshot["timestamp"]):
+            raise RuntimeError("duplicate paper snapshot exists but its report is stale")
+        if boundary_already_processed and existing_boundary_ts != scheduled_decision_ts:
+            raise RuntimeError("paper boundary already processed but its report is stale")
+        return existing_report
     state = load_state(equity_state_path, ledger_path)
     prior_equity = mark_equity(state)
     expiry_quote_cache: dict[tuple[int, float], tuple[float, float]] = {}
@@ -303,6 +325,25 @@ def process(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_
         manifest = {"task": "T027", "run_id": RUN_ID, "execution_evidence": EVIDENCE, "spec_sha256": report["spec_sha256"], "t026_spec_sha256": report["t026_spec_sha256"], "code_sha256": sha256_file(Path(__file__)), "generated_at_utc": datetime.now(UTC).isoformat(), "files": files}
         (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
     return report
+
+
+def process(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entry: bool = False, daily: bool = False,
+            dry_run_lifecycle: bool = False, conditional_entry: bool = False, file_prefix: str = "") -> dict[str, Any]:
+    output.mkdir(parents=True, exist_ok=True)
+    lock_root = Path(tempfile.gettempdir()) / "quant_r11_forward_paper_locks"
+    lock_root.mkdir(parents=True, exist_ok=True)
+    lock_key = hashlib.sha256(f"{output.resolve()}:{file_prefix}".encode()).hexdigest()
+    with (lock_root / f"{lock_key}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _process_locked(
+            output,
+            now_ms=now_ms,
+            record_entry=record_entry,
+            daily=daily,
+            dry_run_lifecycle=dry_run_lifecycle,
+            conditional_entry=conditional_entry,
+            file_prefix=file_prefix,
+        )
 
 
 def main() -> None:

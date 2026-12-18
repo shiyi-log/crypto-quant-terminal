@@ -30,7 +30,7 @@ def _parser() -> argparse.ArgumentParser:
         ("config-check", "Validate the local TOML configuration"),
         ("status", "Show local service readiness without connecting to external services"),
         ("supervisor", "Show or monitor local runtime readiness"),
-        ("paper", "Inspect paper runtime readiness"),
+        ("paper", "Inspect or run paper-only automatic rebalancing"),
         ("reconcile", "Inspect account reconciliation readiness"),
         ("cycle", "Run one real-market dry-run strategy cycle"),
         ("scheduler", "Run the real-market dry-run scheduler every 15 minutes"),
@@ -39,6 +39,10 @@ def _parser() -> argparse.ArgumentParser:
     ):
         child = subparsers.add_parser(name, help=description, description=description)
         child.add_argument("--config", type=Path, help="TOML config path")
+        if name == "paper":
+            modes = child.add_mutually_exclusive_group()
+            modes.add_argument("--once", action="store_true")
+            modes.add_argument("--watch", action="store_true")
         if name == "supervisor":
             child.add_argument("--watch", action="store_true", help="Refresh status every 15 seconds")
         if name == "api":
@@ -133,7 +137,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "paper":
         from apps.paper.main import main as paper_main
 
-        return paper_main(["--config", str(args.config)] if args.config else [])
+        forwarded = ["--config", str(args.config)] if args.config else []
+        if args.once or args.watch:
+            forwarded.append("--once" if args.once else "--watch")
+        return paper_main(forwarded)
 
     if args.command == "reconcile":
         from apps.reconciliation.main import main as reconciliation_main

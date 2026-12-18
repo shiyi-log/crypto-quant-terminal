@@ -149,8 +149,32 @@ Demo 自动交易仍需独立配置审查和小额验收记录。客户端的提
 行情、账户、对账或保护单状态未知时，周期会禁止增加风险。SQLiteWorkflowStore 会保存执行工作流
 状态和不可变快照，且执行启用时拒绝使用内存存储。订单请求发出前，编排器也会保存客户端订单
 编号。注入持久化执行服务后，进程重启可恢复工作流并通过客户端订单编号向交易所回读状态；
-持仓或订单未核对完成时会阻止后续加仓。当前 Demo runtime 尚未组装，因此重启恢复还没有完成
-端到端验收。检查点不能用来推断缺失的成交或账户余额。
+持仓或订单未核对完成时会阻止后续加仓。主策略 Paper runtime 已接入本地 PaperEngine。它使用真实公开盘口、独立 SQLite 账本和本地成交模拟，不调用交易所下单接口。重启前会校验账本指纹、决策顺序、盘口深度和资金费历史。Demo runtime 仍需账户级对账和保护单验收，不能把本地 Paper 结果当作 Demo 或实盘证据。检查点不能用来推断缺失的成交或账户余额。
+
+## 本地 Paper 运行
+
+Paper 模式默认关闭。开启后只允许使用公开行情和本地账本，不会发送交易所订单。
+
+```bash
+./.venv/bin/python run.py paper --once --config config.toml
+./.venv/bin/python run.py paper --watch --config config.toml
+```
+
+`--once` 在市场、时间戳、盘口深度、账本指纹或资金费历史不完整时返回阻断状态。`--watch` 使用对齐到固定周期的唤醒时间，单次异常会有限重试，进程重启会从账本检查点恢复。Paper 账本中的成交、手续费、资金费和标记价可以重放。Paper 运行的 `orders_sent` 永远为 `false`。
+
+## R11 前向 Paper
+
+新版双轨输出目录为 `artifacts/r11_forward_paper_t032_verified`。旧目录 `artifacts/r11_forward_paper_t032_20261025` 只读用于审计，旧报价存在跨日延迟，不能用于收益判断。
+
+```bash
+./.venv/bin/python tools/run_r11_forward_paper_t032.py \
+  --output artifacts/r11_forward_paper_t032_verified \
+  --daily --record-entry
+./.venv/bin/python tools/audit_r11.py \
+  artifacts/r11_forward_paper_t032_verified
+```
+
+R11 的条件轨和无条件轨共享一次公开 Deribit 行情快照，各自维护账本。入口在 UTC 00:00 后五分钟内执行，同一决策日重跑幂等。到期前最后一个仍可取得可执行卖一价的日度窗口模拟平仓，缺少报价或盘口深度时停止。该结果仍是 forward paper，不能作为自动交易盈利承诺。
 
 ## 运维检查
 
@@ -222,7 +246,4 @@ API 存活检查和交易就绪检查是两个不同状态。
 
 ## 当前交付边界
 
-新版本已经提供领域规则、只读行情采集、组合与风险门、账本协议、交互式大屏、配置校验、Paper
-账本、Demo 私有只读适配器、Demo 执行适配器、持久化订单状态机、15 分钟编排器和运维检查脚本。
-Demo runtime 与 Paper/Demo 并行运行尚未组装，保护单状态还没有真实验证，30 天观察和三年独立
-盈利证据也未产生。公共 API 可达性以当次检查为准。历史行情补全不代表账户或交易验收通过。
+新版本已经提供领域规则、只读行情采集、组合与风险门、可重放 Paper 账本、Paper 自动周期、Demo 私有只读适配器、Demo 执行适配器、持久化订单状态机、重启后的只读订单和持仓对账、15 分钟编排器和运维检查脚本。Demo runtime 的真实账户对账、保护单状态和任何真实订单仍未完成验收，30 天观察和三年独立盈利证据也未产生。公共 API 可达性以当次检查为准。历史行情补全不代表账户或交易验收通过。

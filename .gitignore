@@ -90,3 +90,7 @@ __pycache__/
 
 # 本机构建缓存
 .build/
+
+# R11 verified paper books and local read-only audits
+/artifacts/r11_forward_paper_t032_verified/
+/output/r11/

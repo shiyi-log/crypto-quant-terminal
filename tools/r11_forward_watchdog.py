@@ -1,58 +1,76 @@
 #!/usr/bin/env python3
-"""Run the R11 forward-paper job daily at 08:00 Asia/Shanghai (00:00 UTC)."""
+"""Daily UTC forward-paper scheduler. Never dispatches exchange orders."""
 from __future__ import annotations
-import os, subprocess, time
-from datetime import datetime, timedelta
+
+import argparse
+import os
+import subprocess
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import sys
+
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "artifacts/r11_forward_paper_t032_20261025"
+OUT = ROOT / "artifacts/r11_forward_paper_t032_verified"
 LOG = OUT / "logs" / "watchdog.log"
+RUNNER_LOG = OUT / "logs" / "runner.log"
+UTC = timezone.utc
+WINDOW = timedelta(minutes=5)
+
+
 def next_run(now: datetime) -> datetime:
-    target = now.replace(hour=8, minute=0, second=0, microsecond=0)
-    if target <= now:
-        target += timedelta(days=1)
-    return target
+    return now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+
+
+def log(message: str) -> None:
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("a") as stream:
+        stream.write(f"{datetime.now(UTC).isoformat()} {message}\n")
+
+
+def run_forward_job() -> int:
+    RUNNER_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with RUNNER_LOG.open("a") as stream:
+        print(datetime.now(UTC).isoformat(), "starting paper runner", file=stream, flush=True)
+        # Use normal system DNS. Never route requests to a hard-coded CDN address.
+        return subprocess.run(
+            [str(ROOT / ".venv/bin/python"), str(ROOT / "tools/run_r11_forward_paper_t032.py"),
+             "--output", str(OUT), "--daily", "--record-entry"],
+            cwd=ROOT, env=os.environ.copy(), check=False, timeout=240,
+            stdout=stream, stderr=stream,
+        ).returncode
+
+
 def main() -> int:
-    OUT.mkdir(parents=True, exist_ok=True); (OUT / "logs").mkdir(exist_ok=True)
+    now = datetime.now(UTC)
+    target = next_run(now) - timedelta(days=1)
+    if now >= target + WINDOW:
+        target += timedelta(days=1)
     while True:
-        now = datetime.now().astimezone()
-        target = next_run(now)
-        LOG.parent.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a") as fh:
-            fh.write(f"{now.isoformat()} sleeping until {target.isoformat()}\n")
-        # Sleep in bounded chunks: a single 24h sleep can be lost across
-        # macOS suspend/clock changes and never wake at the boundary.
-        while True:
-            current = datetime.now().astimezone()
-            remaining = (target - current).total_seconds()
-            if remaining <= 0:
-                break
-            time.sleep(min(300.0, remaining))
-        # macOS sleep can return a few hundred ms early.  The runner keys the
-        # DVOL observation to the UTC-day boundary, so a pre-boundary wake
-        # would record the previous day and fail as unknown.
-        while datetime.now().astimezone() < target:
-            time.sleep(0.05)
-        with LOG.open("a") as fh:
-            fh.write(f"{datetime.now().astimezone().isoformat()} running forward job\n")
+        log(f"sleeping until {target.isoformat()}")
+        while (remaining := (target - datetime.now(UTC)).total_seconds()) > 0:
+            time.sleep(min(60.0, remaining))
         for attempt in range(1, 7):
+            if datetime.now(UTC) >= target + WINDOW:
+                log(f"missed boundary {target.isoformat()}")
+                break
             try:
-                env = os.environ.copy()
-                env["NO_PROXY"] = "*"; env["no_proxy"] = "*"
-                env["PYTHONPATH"] = str(ROOT / "tools/deribit_dns_fix") + ":" + env.get("PYTHONPATH", "")
-                rc = subprocess.run([str(ROOT / ".venv/bin/python"), str(ROOT / "tools/run_r11_forward_paper_t032.py"),
-                                     "--output", str(OUT), "--daily", "--record-entry"],
-                                    cwd=ROOT, env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
-            except Exception as exc:  # noqa: BLE001
+                rc = run_forward_job()
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                log(f"attempt {attempt} {type(exc).__name__}: {exc}")
                 rc = -1
-                with LOG.open("a") as fh:
-                    fh.write(f"attempt {attempt} error: {exc}\n")
+            log(f"boundary={target.isoformat()} attempt={attempt} rc={rc}")
             if rc == 0:
                 break
-            with LOG.open("a") as fh:
-                fh.write(f"attempt {attempt} failed rc={rc}; retry in 120s\n")
-            time.sleep(120)
-        time.sleep(120)
+            left = (target + WINDOW - datetime.now(UTC)).total_seconds()
+            if attempt < 6 and left > 1:
+                time.sleep(min(10 * 2 ** (attempt - 1), 90, left - 1))
+        target = next_run(datetime.now(UTC))
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, default=OUT)
+    OUT = parser.parse_args().output.resolve()
+    LOG = OUT / "logs" / "watchdog.log"
+    RUNNER_LOG = OUT / "logs" / "runner.log"
     raise SystemExit(main())

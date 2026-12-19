@@ -89,6 +89,15 @@ def test_watchdog_preserves_child_output_and_exit_code(tmp_path: Path, monkeypat
     assert "child stderr" in log_path.read_text()
 
 
+def test_watchdog_scheduler_lock_allows_only_one_owner(tmp_path: Path) -> None:
+    with watchdog.scheduler_lock(tmp_path) as first:
+        assert first is True
+        with watchdog.scheduler_lock(tmp_path) as second:
+            assert second is False
+    with watchdog.scheduler_lock(tmp_path) as reacquired:
+        assert reacquired is True
+
+
 DAY = paper.DAY_MS
 START = 21000 * DAY
 

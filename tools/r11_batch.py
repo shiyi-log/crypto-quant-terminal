@@ -39,11 +39,15 @@ def _publish(output: Path) -> None:
 
 
 @contextmanager
-def locked(output: Path):
+def locked(output: Path, *, dry_run: bool = False):
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".t032.lock").open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        _publish(output)
+        if dry_run:
+            if (output / ".pending").exists():
+                raise RuntimeError("pending daily batch requires recovery before a dry run")
+        else:
+            _publish(output)
         yield
 
 

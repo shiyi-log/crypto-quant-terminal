@@ -329,3 +329,59 @@ def test_does_not_simulate_fill_above_visible_size(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError,match="depth"):
         dual.run(tmp_path,now_ms=START,daily=True,record_entry=True)
     assert not list(tmp_path.glob("*ledger*"))
+
+
+def test_dry_run_cannot_recover_pending_daily_publish(tmp_path, monkeypatch):
+    fake_market(monkeypatch)
+    original = os.replace
+
+    def interrupt(source, target):
+        if Path(target) == tmp_path / "unconditional_ledger_events.jsonl":
+            raise OSError("interrupted publish")
+        return original(source, target)
+
+    with monkeypatch.context() as block:
+        block.setattr(os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted publish"):
+            dual.run(tmp_path, now_ms=START, daily=True, record_entry=True)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(RuntimeError, match="pending"):
+        dual.run(tmp_path, now_ms=START, dry_run_lifecycle=True)
+    assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    dual.run(tmp_path, now_ms=START+100, daily=True, record_entry=True)
+    assert dual.audit(tmp_path)["passed"]
+
+
+def test_same_endpoint_refresh_preserves_both_responses_and_audit(tmp_path, monkeypatch):
+    fake_market(monkeypatch)
+
+    def refresh(now_ms, output):
+        snapshot, requests = paper.fetch_snapshot(now_ms, output=output, fetcher=quotes(now_ms))
+        cache = output / "raw_cache" / "instruments_btc_option.json"
+        paper._download_json(requests[1]["url"], cache, requests,
+                             lambda _: b'{"result":[]}', cache_ttl_seconds=0)
+        return snapshot, requests
+
+    monkeypatch.setattr(runner, "fetch_snapshot", refresh)
+    dual.run(tmp_path, now_ms=START, daily=True, record_entry=True)
+    rows = dual.read_jsonl(tmp_path / "conditional_api_requests.jsonl")
+    instruments = [row for row in rows if "get_instruments" in row["url"]]
+    assert len({r["sha256"] for r in instruments}) == 2
+    assert dual.audit(tmp_path)["passed"]
+    fake_market(monkeypatch)
+    dual.run(tmp_path, now_ms=START+DAY, daily=True, record_entry=True)
+    assert dual.audit(tmp_path)["passed"]
+
+
+def test_new_quote_evidence_is_verified_before_publish(tmp_path, monkeypatch):
+    fake_market(monkeypatch)
+
+    def corrupt(now_ms, output):
+        snapshot, requests = paper.fetch_snapshot(now_ms, output=output, fetcher=quotes(now_ms))
+        (output / "raw_cache" / "index_price.json").write_text("{}")
+        return snapshot, requests
+
+    monkeypatch.setattr(runner, "fetch_snapshot", corrupt)
+    with pytest.raises(RuntimeError, match="quote evidence"):
+        dual.run(tmp_path, now_ms=START, daily=True, record_entry=True)
+    assert not (tmp_path / "REPORT.json").exists()

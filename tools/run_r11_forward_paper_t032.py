@@ -266,7 +266,7 @@ def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entr
         raise ValueError("use --daily --record-entry or --dry-run-lifecycle")
     if output == OUTPUT_DEFAULT.resolve() and not dry_run_lifecycle and now_ms is not None:
         raise ValueError("manual timestamp forbidden for verified daily book")
-    with r11_batch.locked(output):
+    with r11_batch.locked(output, dry_run=dry_run_lifecycle):
         at = int(time.time()*1000) if now_ms is None else now_ms
         if not dry_run_lifecycle:
             if at % DAY_MS > DAILY_WINDOW_MS:
@@ -336,9 +336,15 @@ def _run_staged(output, destination, spec_hash, *, now_ms, record_entry, daily, 
             path = output / f"{prefix}{file_mode}api_requests.jsonl"
             rows = read_jsonl(path)
             for row in rows:
-                if ".prepare-" in row["cache"]:
-                    target = destination / archive.relative_to(output) / Path(row["cache"]).name
-                    row["cache"] = str(target)
+                original = ROOT / row["cache"]
+                if original.parent != cache:
+                    continue
+                evidence = archive / original.name
+                if sha256_file(evidence) != row["sha256"]:
+                    evidence = archive / f"{original.stem}.{row['sha256']}.json"
+                    if not evidence.is_file() or sha256_file(evidence) != row["sha256"]:
+                        raise RuntimeError("inconsistent quote evidence before publish")
+                row["cache"] = str(destination / evidence.relative_to(output))
             runner.write_jsonl(path, rows)
     for prefix, track in (("conditional_",conditional),("unconditional_",unconditional)):
         track["live_state_path"] = str(destination / f"{prefix}{file_mode}equity_state.json")

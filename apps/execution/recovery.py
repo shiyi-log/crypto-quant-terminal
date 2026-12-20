@@ -63,10 +63,17 @@ class ReconciledExecutionService:
     def _same_fills(expected, observed) -> bool:
         expected_map = {fill.fill_id: fill for fill in expected}
         observed_map = {fill.fill_id: fill for fill in observed}
-        return expected_map == observed_map
+        return (len(expected_map) == len(expected) and len(observed_map) == len(observed)
+                and expected_map == observed_map)
 
     def _reconcile_order(self, workflow: OrderWorkflow, now_ms: int) -> bool:
-        if workflow.status in {OrderStatus.QUARANTINED, OrderStatus.BLOCKED}:
+        # 恢复只认可已确认的终态。主单撤销后才能出现回退单。
+        terminal = {
+            OrderStatus.FILLED: ObservationStatus.FILLED,
+            OrderStatus.CANCELLED: ObservationStatus.CANCELLED,
+            OrderStatus.REJECTED: ObservationStatus.REJECTED,
+        }.get(workflow.status)
+        if terminal is None:
             return False
         primary = self._observe(
             symbol=workflow.intent.symbol,
@@ -75,14 +82,16 @@ class ReconciledExecutionService:
             expected_price=workflow.intent.limit_price,
             now_ms=now_ms,
         )
-        if primary is None:
+        expected_primary = ObservationStatus.CANCELLED if workflow.fallback else terminal
+        if primary is None or primary.status is not expected_primary:
             return False
-        if primary.executed_quantity != workflow.executed_quantity:
+        if workflow.venue_order_id and primary.venue_order_id != workflow.venue_order_id:
             return False
-        if not self._same_fills(workflow.fills[:len(primary.fills)], primary.fills):
+        if (primary.executed_quantity != workflow.executed_quantity
+                or sum(f.quantity for f in primary.fills) != primary.executed_quantity):
             return False
         if workflow.fallback is None:
-            return primary.status is not ObservationStatus.UNKNOWN
+            return not workflow.fallback_fills and self._same_fills(workflow.fills, primary.fills)
         fallback = self._observe(
             symbol=workflow.intent.symbol,
             client_order_id=workflow.fallback.client_order_id,
@@ -90,9 +99,12 @@ class ReconciledExecutionService:
             expected_price=workflow.intent.limit_price,
             now_ms=now_ms,
         )
-        if fallback is None or fallback.executed_quantity != workflow.fallback_executed_quantity:
+        if fallback is None or fallback.status is not terminal:
             return False
-        return self._same_fills(workflow.fallback_fills, fallback.fills)
+        return (fallback.executed_quantity == workflow.fallback_executed_quantity
+                and sum(f.quantity for f in fallback.fills) == fallback.executed_quantity
+                and self._same_fills(workflow.fallback_fills, fallback.fills)
+                and self._same_fills(workflow.fills, primary.fills + fallback.fills))
 
     def _reconcile_positions(self, workflows: tuple[OrderWorkflow, ...], now_ms: int) -> bool:
         if self._account_reader is None:
@@ -108,25 +120,26 @@ class ReconciledExecutionService:
         except Exception:
             return False
         expected: dict[str, tuple[Decimal, Decimal]] = {}
-        for workflow in workflows:
-            signed = workflow.executed_quantity + workflow.fallback_executed_quantity
-            if signed == 0:
+        # fills 已包含回退成交。按成交时间重放，避免按订单号读取时改变成本。
+        fills = [(f, w.intent.symbol, w.intent.side) for w in workflows for f in w.fills]
+        fills.sort(key=lambda item: (item[0].occurred_at_ms, item[0].fill_id))
+        directions = {}
+        for fill, symbol, side in fills:
+            # 同一毫秒的相反方向成交缺少可靠先后次序，禁止猜测开仓成本。
+            if directions.setdefault((symbol, fill.occurred_at_ms), side) != side:
+                return False
+            signed = fill.quantity if side == "BUY" else -fill.quantity
+            previous, average = expected.get(symbol, (Decimal(0), Decimal(0)))
+            quantity = previous + signed
+            if quantity == 0:
+                expected.pop(symbol)
                 continue
-            signed = signed if workflow.intent.side == "BUY" else -signed
-            total = signed
-            weighted = Decimal("0")
-            for fill in (*workflow.fills,):
-                weighted += (fill.actual_price * fill.quantity if workflow.intent.side == "BUY"
-                             else -fill.actual_price * fill.quantity)
-            average = weighted / total if total else Decimal("0")
-            previous = expected.get(workflow.intent.symbol)
-            if previous is None:
-                expected[workflow.intent.symbol] = (total, average)
-            elif previous[0] + total == 0:
-                expected.pop(workflow.intent.symbol)
-            else:
-                qty = previous[0] + total
-                expected[workflow.intent.symbol] = (qty, (previous[1] * previous[0] + average * total) / qty)
+            if previous * signed > 0:
+                average = (previous * average + signed * fill.actual_price) / quantity
+            elif previous * quantity <= 0:
+                average = fill.actual_price
+            # 部分减仓沿用原开仓均价。
+            expected[symbol] = quantity, average
         actual = {}
         for position in account.positions:
             signed = position.quantity if position.side == "long" else -position.quantity
@@ -144,12 +157,13 @@ class ReconciledExecutionService:
     def reconcile_execution(self, *, client_order_ids: tuple[str, ...],
                             workflows: tuple[OrderWorkflow, ...]) -> dict[str, bool]:
         now_ms = int(self._clock_ms())
-        known = {workflow.intent.client_order_id: workflow for workflow in self.workflows}
-        if set(client_order_ids) != set(known):
-            return {"orders_reconciled": False, "positions_reconciled": False}
+        stored = self.workflows
+        known = {w.intent.client_order_id: w for w in stored}
         selected = tuple(workflows)
-        if any(order_id not in known or known[order_id] != workflow
-               for order_id, workflow in ((w.intent.client_order_id, w) for w in selected)):
+        by_id = {w.intent.client_order_id: w for w in selected}
+        if (len(stored) != len(known) or len(client_order_ids) != len(known)
+                or set(client_order_ids) != set(known) or len(selected) != len(known)
+                or by_id != known):
             return {"orders_reconciled": False, "positions_reconciled": False}
         orders_ok = all(self._reconcile_order(workflow, now_ms) for workflow in selected)
         positions_ok = self._reconcile_positions(selected, now_ms) if orders_ok else False

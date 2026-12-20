@@ -144,3 +144,22 @@ def test_cli_runs_explicit_paper_cycle(tmp_path,monkeypatch,capsys):
     monkeypatch.setattr("apps.paper.runtime.paper_cycle",blocked)
     assert cli.main(["paper","--once","--config",str(config)])==2
     assert "market_disabled" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mark", ["9.95", "10.05"])
+def test_restart_checks_previous_marks_before_revaluing_open_positions(tmp_path, mark):
+    class MovingFeed(Feed):
+        async def get(self, path, params=None):
+            rows = await super().get(path, params)
+            if path.endswith("premiumIndex"):
+                rows[0]["markPrice"] = mark
+            return rows
+
+    first = run(tmp_path, Feed())
+    assert first["active_positions"] > 0
+    feed = MovingFeed(1)
+    feed.settled = True
+    result = run(tmp_path, feed)
+    assert result["status"] == "completed", result
+    assert Decimal(result["equity"]) != Decimal(first["equity"])
+    assert result["orders_sent"] is False

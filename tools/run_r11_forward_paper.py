@@ -93,6 +93,13 @@ def _download_json(
     if not isinstance(decoded, dict) or "error" in decoded or decoded.get("result") is None:
         raise RuntimeError("invalid Deribit public API response")
     if not cached:
+        # 刷新同名缓存时保留本批次早先的响应，归档时按摘要逐条核实。
+        if cache_age_seconds is not None and path.parent.name == "raw_cache":
+            previous = path.read_bytes()
+            if previous != payload:
+                evidence = path.with_name(f"{path.stem}.{sha256_bytes(previous)}.json")
+                if not evidence.exists():
+                    evidence.write_bytes(previous)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
             temp.write(payload)
         os.replace(temp.name, path)

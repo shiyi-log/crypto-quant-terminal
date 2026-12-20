@@ -77,8 +77,9 @@ async def _capture(transport, source, symbols, previous, clock_ms):
             for row in rows:
                 if row.mark_price is None or row.funding_time_ms>=ts:
                     raise PaperValidationError("funding_mark_missing")
+                # 资金费按实际结算时刻入账，不能覆盖稍后采集的实时估值。
                 settlements.append(replace(quotes[symbol],mark_price=row.mark_price,
-                    funding_rate=row.rate,funding_time_ms=row.funding_time_ms,as_of_ms=ts))
+                    funding_rate=row.rate,funding_time_ms=row.funding_time_ms,as_of_ms=row.funding_time_ms))
     if abs(clock_ms()-ts)>MAX_AGE:
         raise PaperValidationError("quote_clock_mismatch")
     return ts,quotes,books,marks,sorted(settlements,key=lambda q:q.as_of_ms)
@@ -100,7 +101,8 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
     if prior:
         if set(prior["next_funding"])!={pos.symbol for pos in engine.positions}:
             raise PaperValidationError("ledger_positions_mismatch")
-        if engine.snapshot(quotes).equity!=Decimal(prior["equity"]):
+        # 恢复时使用账本中校验过的上轮标记价。本轮价格只用于后续估值。
+        if engine.account().equity != Decimal(prior["equity"]):
             raise PaperValidationError("ledger_balance_mismatch")
     for settlement in settlements:
         engine.settle_funding(settlement)

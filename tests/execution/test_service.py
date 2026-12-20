@@ -538,3 +538,76 @@ def test_reconcile_partial_cancel_and_fallback_as_distinct_orders(tmp_path):
     assert result=={"orders_reconciled":True,"positions_reconciled":True}
     assert [row["client_order_id"] for row in observer.observe_calls]==["service-1",restored.workflows[0].fallback.client_order_id]
     assert not observer.commands
+
+
+@pytest.mark.parametrize("indices,ids", [
+    ((), ("a", "b")), ((0,), ("a", "b")), ((0, 1, 1), ("a", "b")),
+    ((0, 1), ("a", "b", "b")),
+])
+def test_recovery_rejects_missing_or_repeated_workflows(tmp_path, indices, ids):
+    from dataclasses import replace
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account
+    from packages.execution import OrderWorkflow
+
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    for key in ("a", "b"):
+        store.save(OrderWorkflow(replace(make_intent(), client_order_id=key), OrderStatus.CANCELLED))
+    port = FakePort([make_observation(ObservationStatus.CANCELLED, at=5)] * 3)
+    recovery = ReconciledExecutionService(store=store, port=port, clock_ms=lambda: 5,
+        account_reader=lambda: Account(positions=(), as_of_ms=5))
+    selected = tuple(recovery.workflows[i] for i in indices)
+    result = recovery.reconcile_execution(client_order_ids=ids, workflows=selected)
+    assert result == {"orders_reconciled": False, "positions_reconciled": False}
+    assert not port.observe_calls
+    store.close()
+
+
+@pytest.mark.parametrize("has_fallback,observed", [
+    (False, [ObservationStatus.OPEN]),
+    (True, [ObservationStatus.OPEN, ObservationStatus.CANCELLED]),
+    (True, [ObservationStatus.CANCELLED, ObservationStatus.OPEN]),
+])
+def test_recovery_rejects_still_open_orders_after_cancellation(tmp_path, has_fallback, observed):
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account
+    from packages.execution import FallbackIntent, OrderWorkflow
+
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    fallback = FallbackIntent("fb", "service-1", "BTCUSDT", "BUY", Decimal(".25"), False, 3)
+    store.save(OrderWorkflow(make_intent(), OrderStatus.CANCELLED,
+                             fallback=fallback if has_fallback else None))
+    port = FakePort([make_observation(status, at=5) for status in observed])
+    recovery = ReconciledExecutionService(store=store, port=port, clock_ms=lambda: 5,
+        account_reader=lambda: Account(positions=(), as_of_ms=5))
+    result = recovery.reconcile_execution(client_order_ids=("service-1",), workflows=recovery.workflows)
+    assert result == {"orders_reconciled": False, "positions_reconciled": False}
+    store.close()
+
+
+@pytest.mark.parametrize("sell,remaining,entry", [("1", "long", "100"), ("2", None, None),
+                                                  ("3", "short", "110")])
+def test_recovery_replays_by_fill_time_across_reductions_and_reversals(tmp_path, sell, remaining, entry):
+    from dataclasses import replace
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account, Position
+    from packages.execution import OrderWorkflow
+
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    # SQLite 按订单号排序，特意让第二笔成交先被读到。
+    observations = []
+    for key, side, qty, price, at in [("z", "BUY", "2", "100", 3), ("a", "SELL", sell, "110", 4)]:
+        intent = replace(make_intent(), client_order_id=key, side=side, quantity=Decimal(qty))
+        obs = make_observation(ObservationStatus.FILLED, at=at, quantity=qty, price=price)
+        observations.append(obs)
+        store.save(OrderWorkflow(intent, OrderStatus.FILLED, executed_quantity=Decimal(qty),
+                                 average_price=Decimal(price), fills=obs.fills))
+    positions = () if remaining is None else (
+        Position(symbol="BTCUSDT", side=remaining, quantity="1", entry_price=entry),)
+    port = FakePort([*reversed(observations), *observations])
+    recovery = ReconciledExecutionService(store=store, port=port, clock_ms=lambda: 5,
+        account_reader=lambda: Account(positions=positions, as_of_ms=5))
+    for selected in (recovery.workflows, tuple(reversed(recovery.workflows))):
+        result = recovery.reconcile_execution(client_order_ids=("a", "z"), workflows=selected)
+        assert result == {"orders_reconciled": True, "positions_reconciled": True}
+    store.close()

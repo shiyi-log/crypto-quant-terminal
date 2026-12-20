@@ -30,7 +30,7 @@ def _parser() -> argparse.ArgumentParser:
         ("config-check", "Validate the local TOML configuration"),
         ("status", "Show local service readiness without connecting to external services"),
         ("supervisor", "Show or monitor local runtime readiness"),
-        ("paper", "Inspect paper runtime readiness"),
+        ("paper", "Inspect or run paper-only automatic rebalancing"),
         ("reconcile", "Inspect account reconciliation readiness"),
         ("cycle", "Run one real-market dry-run strategy cycle"),
         ("scheduler", "Run the real-market dry-run scheduler every 15 minutes"),
@@ -39,11 +39,21 @@ def _parser() -> argparse.ArgumentParser:
     ):
         child = subparsers.add_parser(name, help=description, description=description)
         child.add_argument("--config", type=Path, help="TOML config path")
+        if name == "paper":
+            modes = child.add_mutually_exclusive_group()
+            modes.add_argument("--once", action="store_true")
+            modes.add_argument("--watch", action="store_true")
         if name == "supervisor":
             child.add_argument("--watch", action="store_true", help="Refresh status every 15 seconds")
         if name == "api":
             child.add_argument("--host", default="127.0.0.1")
             child.add_argument("--port", type=int, default=8892)
+    backfill = subparsers.add_parser("backfill", help="Preview or fill closed Binance USD-M history")
+    backfill.add_argument("--config", type=Path, help="TOML config path")
+    backfill.add_argument("--directory", type=Path, default=Path("research_data/binance_usdm"))
+    backfill.add_argument("--days", type=int, help="Days per timeframe (default 30)")
+    backfill.add_argument("--resume", action="store_true", help="Reuse saved symbols and cutoff")
+    backfill.add_argument("--apply", action="store_true", help="Write only missing observations")
     research = subparsers.add_parser(
         "research", help="Evaluate a real archived daily return dataset"
     )
@@ -68,6 +78,45 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         parser.error(str(exc))
 
+    if args.command == "backfill":
+        import asyncio
+        import sqlite3
+
+        import aiohttp
+
+        from apps.collector.backfill import BackfillTransport, backfill_market
+        from apps.collector.service import DAY_MS, DEFAULT_MIN_LISTING_AGE_MS
+        from packages.market_data.binance import (
+            BinanceUsdMSource, PublicDataUnavailable,
+        )
+
+        if not config.market_data.enabled:
+            parser.error("market data disabled")
+        if args.days is not None and (args.days <= 0 or args.resume):
+            parser.error("--days must be positive and cannot be combined with --resume")
+
+        async def collect_history():
+            age = config.strategy.minimum_listing_age_days
+            async with BackfillTransport(
+                base_url=config.market_data.http_base_url,
+                timeout_seconds=config.market_data.request_timeout_seconds,
+            ) as transport:
+                return await backfill_market(
+                    BinanceUsdMSource(transport), directory=args.directory,
+                    days=args.days or 30, limit=config.strategy.universe_size,
+                    min_age=age * DAY_MS if age else DEFAULT_MIN_LISTING_AGE_MS,
+                    apply=args.apply, resume=args.resume,
+                )
+
+        try:
+            report = asyncio.run(collect_history())
+        except (ValueError, KeyError, OSError, sqlite3.Error, aiohttp.ClientError,
+                PublicDataUnavailable) as exc:
+            parser.error(str(exc) or type(exc).__name__)
+        summary = {k: v for k, v in report.items() if k not in ("coverage", "funding_verified_symbols")}
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if report["status"] in ("preview", "complete") else 2
+
     if args.command == "config-check":
         result = {"valid": True, "config": asdict(config)}
         print(json.dumps(_json_value(result), ensure_ascii=False, indent=2))
@@ -88,7 +137,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "paper":
         from apps.paper.main import main as paper_main
 
-        return paper_main(["--config", str(args.config)] if args.config else [])
+        forwarded = ["--config", str(args.config)] if args.config else []
+        if args.once or args.watch:
+            forwarded.append("--once" if args.once else "--watch")
+        return paper_main(forwarded)
 
     if args.command == "reconcile":
         from apps.reconciliation.main import main as reconciliation_main

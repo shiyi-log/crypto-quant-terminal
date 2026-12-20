@@ -1,0 +1,203 @@
+"""Automatic local paper rebalancing. There is no authenticated transport or order endpoint."""
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import time
+from contextlib import closing
+from dataclasses import replace
+from decimal import Decimal
+
+import aiohttp
+
+from apps.collector.service import PublicMarketCollector, DEFAULT_MIN_LISTING_AGE_MS
+from apps.config import RuntimeConfig, StrategyConfig, RiskConfig
+from apps.orchestrator.service import CollectorMarketSource, StrategyOrchestrator, OrchestratorMode
+from packages.domain import Account, Position, RiskInputs
+from packages.market_data.binance import AiohttpPublicTransport, BinanceUsdMSource, PublicDataUnavailable
+from packages.paper import MarketQuote, PaperEngine, PaperOrder, SQLitePaperLedger, PaperValidationError
+
+RUN_ID="momentum-paper-v1"
+DAY=86_400_000
+INTERVAL=900_000
+MAX_AGE=60_000
+
+
+def outcome(status, *reasons, **details):
+    return {"mode":"paper", "run_id":RUN_ID, "orders_sent":False, "status":status,
+            "reasons":list(reasons), **details}
+
+
+def _market_rows(data, symbols):
+    result={}
+    for row in data:
+        symbol=row["symbol"]
+        if symbol in symbols:
+            if symbol in result:
+                raise PaperValidationError("duplicate_quote")
+            result[symbol]=row
+    if result.keys()!=symbols:
+        raise PaperValidationError("missing_quote")
+    return result
+
+
+async def _capture(transport, source, symbols, previous, clock_ms):
+    books, marks=await asyncio.gather(
+        transport.get("/fapi/v1/ticker/bookTicker"), transport.get("/fapi/v1/premiumIndex"))
+    books=_market_rows(books,symbols)
+    marks=_market_rows(marks,symbols)
+    ts=await source.server_time()
+    quotes={}
+    for symbol in symbols:
+        book,mark=books[symbol],marks[symbol]
+        if any(not 0<=ts-int(row["time"])<=MAX_AGE for row in (book,mark)):
+            raise PaperValidationError("stale_or_future_quote")
+        if int(mark["nextFundingTime"])<=ts:
+            raise PaperValidationError("pending_funding_update")
+        quotes[symbol]=MarketQuote(symbol,book["bidPrice"],book["askPrice"],mark["markPrice"],
+                                   ts,"binance_usdm_public")
+    settlements=[]
+    if previous:
+        if ts<=previous["observed_ms"]:
+            raise PaperValidationError("clock_regression")
+        for symbol,due in previous["next_funding"].items():
+            if symbol not in quotes:
+                raise PaperValidationError("held_symbol_missing")
+            if due>ts:
+                if due!=int(marks[symbol]["nextFundingTime"]):
+                    raise PaperValidationError("funding_schedule_changed")
+                continue
+            rows=await source.funding_rates(symbol,start_time_ms=previous["observed_ms"]+1,
+                                            end_time_ms=ts,limit=1000)
+            times=[row.funding_time_ms for row in rows]
+            if (not rows or len(rows)==1000 or times!=sorted(set(times)) or
+                abs(times[0]-due)>1000 or ts-times[-1]>=8*3_600_000 or
+                any(b-a>8*3_600_000+1000 for a,b in zip(times,times[1:]))):
+                raise PaperValidationError("funding_history_incomplete")
+            for row in rows:
+                if row.mark_price is None or row.funding_time_ms>=ts:
+                    raise PaperValidationError("funding_mark_missing")
+                # 资金费按实际结算时刻入账，不能覆盖稍后采集的实时估值。
+                settlements.append(replace(quotes[symbol],mark_price=row.mark_price,
+                    funding_rate=row.rate,funding_time_ms=row.funding_time_ms,as_of_ms=row.funding_time_ms))
+    if abs(clock_ms()-ts)>MAX_AGE:
+        raise PaperValidationError("quote_clock_mismatch")
+    return ts,quotes,books,marks,sorted(settlements,key=lambda q:q.as_of_ms)
+
+
+class _FrozenMarket:
+    def __init__(self,cycle):
+        self.cycle=cycle
+
+    async def collect(self):
+        return self.cycle
+
+
+async def _apply(config,ledger,market,prior,capture,clock_ms):
+    ts,quotes,books,marks,settlements=capture
+    initial=config.risk.reference_equity_usdt
+    started=prior["started_at_ms"] if prior else ts
+    engine=PaperEngine(ledger,run_id=RUN_ID,started_at_ms=started,initial_equity=initial)
+    if prior:
+        if set(prior["next_funding"])!={pos.symbol for pos in engine.positions}:
+            raise PaperValidationError("ledger_positions_mismatch")
+        # 恢复时使用账本中校验过的上轮标记价。本轮价格只用于后续估值。
+        if engine.account().equity != Decimal(prior["equity"]):
+            raise PaperValidationError("ledger_balance_mismatch")
+    for settlement in settlements:
+        engine.settle_funding(settlement)
+    current=engine.snapshot(quotes)
+    peak=max(current.equity,Decimal(prior["peak"]) if prior else initial)
+    day_start=initial
+    if prior:
+        day_start=Decimal(prior["day_start"] if ts//DAY==prior["observed_ms"]//DAY else prior["equity"])
+    account=Account(positions=tuple(Position(symbol=p.symbol,side="long" if p.quantity>0 else "short",
+                    quantity=abs(p.quantity),entry_price=p.average_price) for p in current.positions),
+                    equity=current.equity,day_start_equity=day_start,peak_equity=peak,
+                    currency="USDT",margin_mode="isolated",as_of_ms=ts)
+    # Local orders are immediate and atomic. No venue order or resting protection exists.
+    checks=RiskInputs(data_fresh=True,data_complete=True,ledger_reconciled=True,orders_reconciled=True,
+        balances_reconciled=True,positions_reconciled=True,protection_known=True,market_connected=True,
+        exchange_connected=True)
+    strategy=StrategyOrchestrator(_FrozenMarket(market),account_source=lambda:account,checks_source=lambda:checks)
+    plan=await strategy.run_once()
+    if plan.portfolio is None:
+        raise PaperValidationError("strategy_plan_missing")
+    # Share the strategy's step-size and reversal handling while keeping all fills local.
+    strategy.mode=OrchestratorMode.PAPER
+    intents=strategy._order_deltas(portfolio=plan.portfolio,positions=account.positions,market=market,created_at_ms=ts)
+    intents=[i for i in intents if i.reduce_only or (plan.status=="completed" and plan.risk_mode=="normal")]
+    for intent in intents:
+        qty=Decimal(books[intent.symbol]["askQty" if intent.side=="BUY" else "bidQty"])
+        if not qty.is_finite() or qty<intent.quantity:
+            raise PaperValidationError("insufficient_order_book_depth")
+    for intent in sorted(intents,key=lambda i:not i.reduce_only):
+        order=PaperOrder(order_id=intent.client_order_id,symbol=intent.symbol,side=intent.side,
+            quantity=intent.quantity,order_type="MARKET",created_at_ms=ts,reduce_only=intent.reduce_only,
+            strategy_id=intent.strategy_id)
+        if engine.submit(order,quotes[intent.symbol]) is None:
+            raise PaperValidationError("paper_fill_rejected")
+    after=engine.snapshot(quotes)
+    if abs(clock_ms()-ts)>MAX_AGE:
+        raise PaperValidationError("quote_expired_before_commit")
+    summary=outcome("completed" if not plan.reasons else "reduce_only", *plan.reasons,
+        decision_ms=market.as_of_ms,observed_ms=ts,started_at_ms=started,day_start=str(day_start),
+        peak=str(max(peak,after.equity)),equity=str(after.equity),fees=str(after.fees),funding=str(after.funding),
+        fills=len(intents),active_positions=len(after.positions),risk_mode=plan.risk_mode)
+    ledger.save_cycle(RUN_ID,{**summary,
+        "next_funding":{p.symbol:int(marks[p.symbol]["nextFundingTime"]) for p in after.positions},
+        "quotes":{s:{"book":books[s],"mark":marks[s]} for s in quotes},
+        "observations":[o.model_dump(mode="json") for o in market.observations],
+        "fee_rate":str(engine.fee_rate),"slippage_bps":str(engine.slippage_bps)})
+    return summary
+
+
+async def _step(config,market,transport,clock_ms):
+    source=BinanceUsdMSource(transport)
+    if market is None:
+        age=config.strategy.minimum_listing_age_days
+        market=CollectorMarketSource(PublicMarketCollector(source,max_symbols=config.strategy.universe_size,
+                    min_listing_age_ms=age*DAY if age else DEFAULT_MIN_LISTING_AGE_MS))
+    data=await market.collect()
+    if not (data.connected and data.complete and data.fresh and data.observations):
+        return outcome("blocked",data.reason or "market_unavailable")
+    symbols={o.symbol for o in data.observations}
+    if len(symbols)!=len(data.observations) or any(not o.complete or o.as_of_ms!=data.as_of_ms for o in data.observations):
+        return outcome("blocked","invalid_market_observations")
+    with closing(SQLitePaperLedger(config.paper.ledger_path)) as ledger:
+        with ledger.transaction():
+            previous=ledger.checkpoint(RUN_ID)
+        if previous and data.as_of_ms<=previous["decision_ms"]:
+            if data.as_of_ms==previous["decision_ms"]:
+                return outcome("duplicate",decision_ms=data.as_of_ms)
+            return outcome("blocked","out_of_order_decision")
+        capture=await _capture(transport,source,symbols,previous,clock_ms)
+        if not INTERVAL<=capture[0]-data.as_of_ms<2*INTERVAL:
+            return outcome("blocked","not_latest_closed_candle")
+        with ledger.transaction():
+            if ledger.checkpoint(RUN_ID)!=previous:
+                return outcome("blocked","concurrent_cycle")
+            return await _apply(config,ledger,data,previous,capture,clock_ms)
+
+
+async def paper_cycle(config:RuntimeConfig,*,market=None,transport=None,clock_ms=lambda:time.time_ns()//1_000_000):
+    if not config.paper.enabled:
+        return outcome("disabled")
+    if not config.market_data.enabled:
+        return outcome("blocked","market_data_disabled")
+    # The shared strategy has frozen risk and signal parameters. Do not silently ignore overrides.
+    if (replace(config.risk,reference_equity_usdt=RiskConfig().reference_equity_usdt)!=RiskConfig() or
+        replace(config.strategy,universe_size=50,minimum_listing_age_days=None)!=StrategyConfig()):
+        return outcome("blocked","unsupported_paper_policy")
+    try:
+        if transport is not None:
+            return await _step(config,market,transport,clock_ms)
+        async with AiohttpPublicTransport(config.market_data.http_base_url,
+                config.market_data.request_timeout_seconds) as client:
+            return await _step(config,market,client,clock_ms)
+    except PublicDataUnavailable as exc:
+        return outcome("blocked",exc.code)
+    except PaperValidationError as exc:
+        return outcome("blocked",str(exc))
+    except (ValueError, KeyError, TypeError, ArithmeticError, OSError, sqlite3.Error, aiohttp.ClientError) as exc:
+        return outcome("blocked",type(exc).__name__)

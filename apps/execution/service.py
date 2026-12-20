@@ -212,6 +212,13 @@ class SQLiteWorkflowStore:
                     END;"""
             )
 
+    def contains(self, client_order_id: str) -> bool:
+        with self._lock:
+            return self._connection.execute(
+                "SELECT 1 FROM execution_workflows WHERE client_order_id=?",
+                (client_order_id,),
+            ).fetchone() is not None
+
     def close(self) -> None:
         with self._lock:
             self._connection.close()
@@ -394,7 +401,11 @@ class ExecutionService:
             self._store.save(workflow)
 
     def start(self, intent: OrderIntent) -> ServiceResult:
-        if intent.client_order_id in self._workflows:
+        if intent.client_order_id in self._workflows or (
+            self._store is not None
+            and hasattr(self._store, "contains")
+            and self._store.contains(intent.client_order_id)
+        ):
             raise ValueError(f"duplicate client_order_id: {intent.client_order_id}")
         transition = begin_limit(
             OrderWorkflow(intent),

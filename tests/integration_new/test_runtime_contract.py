@@ -113,11 +113,10 @@ enabled = true
     status = build_status(load_config(config_file))
     assert status["status"] == "blocked"
     assert status["can_trade"] is False
-    assert status["services"]["paper"]["state"] == "blocked"
+    assert status["services"]["paper"]["state"] == "composed_not_running"
     assert status["services"]["demo"]["state"] == "read_only_account_reader"
     assert status["services"]["reconciliation"]["state"] == "blocked"
     assert set(status["blockers"]) == {
-        "paper_engine_not_composed",
         "demo_execution_not_composed",
         "account_reconciliation_not_composed",
     }

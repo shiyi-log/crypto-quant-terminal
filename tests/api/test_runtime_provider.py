@@ -34,7 +34,8 @@ def test_runtime_provider_preserves_market_unavailability_and_runtime_blockers()
     assert health["status"] == "unavailable"
     assert health["market_data"]["code"] == "region_unavailable"
     assert health["runtime"]["can_trade"] is False
-    assert "paper_engine_not_composed" in health["runtime"]["blockers"]
+    assert "paper_engine_not_composed" not in health["runtime"]["blockers"]
+    assert health["runtime"]["services"]["paper"]["state"] == "composed_not_running"
 
 
 def test_runtime_provider_exposes_configured_strategy_without_fake_runs():

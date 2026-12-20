@@ -129,17 +129,19 @@ def _parse_candle(
     now_ms: int,
     kind: str,
 ) -> Candle:
-    minimum = 12 if kind == "trade" else 6
-    if not isinstance(row, Sequence) or isinstance(row, str | bytes) or len(row) < minimum:
+    if not isinstance(row, Sequence) or isinstance(row, str | bytes):
+        raise ValueError(f"{kind} kline row has an invalid shape")
+    # Both full REST formats put close time after volume. Legacy marks omit volume.
+    compact_mark = kind == "mark" and len(row) == 6
+    if not compact_mark and len(row) < 12:
         raise ValueError(f"{kind} kline row has an invalid shape")
     open_time = _timestamp(row[0], "open_time")
-    # Full Binance mark klines include an ignored volume field before close time.
-    close_time = _timestamp(row[5 if len(row) == 6 else 6], "close_time")
+    close_time = _timestamp(row[5 if compact_mark else 6], "close_time")
     open_price = decimal_value(row[1], "open", positive=True)
     high = decimal_value(row[2], "high", positive=True)
     low = decimal_value(row[3], "low", positive=True)
     close = decimal_value(row[4], "close", positive=True)
-    base_volume = decimal_value(row[5 if kind == "trade" else 0], "volume") if kind == "trade" else Decimal("0")
+    base_volume = decimal_value(row[5], "volume") if kind == "trade" else Decimal("0")
     if base_volume < 0:
         raise ValueError("base_volume cannot be negative")
     quote_volume = decimal_value(row[7], "quote_volume") if kind == "trade" else None
@@ -241,11 +243,23 @@ class BinanceUsdMSource:
             fetched_at_ms=fetched_at,
         )
 
-    async def funding_rates(self, symbol: str, *, limit: int = 1) -> tuple[FundingRate, ...]:
+    async def funding_rates(
+        self, symbol: str, *, limit: int = 1, start_time_ms: int | None = None,
+        end_time_ms: int | None = None,
+    ) -> tuple[FundingRate, ...]:
+        """Read one history page with optional inclusive millisecond bounds."""
         symbol = _symbol(symbol)
         if not 1 <= limit <= 1000:
             raise ValueError("funding history limit must be between 1 and 1000")
-        payload = await self.transport.get("/fapi/v1/fundingRate", {"symbol": symbol, "limit": limit})
+        params: dict[str, str | int] = {"symbol": symbol, "limit": limit}
+        for field, bound in (("startTime", start_time_ms), ("endTime", end_time_ms)):
+            if bound is not None:
+                if type(bound) is not int or bound < 0:
+                    raise ValueError(f"{field} must be a nonnegative integer timestamp")
+                params[field] = bound
+        if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
+            raise ValueError("funding startTime must not exceed endTime")
+        payload = await self.transport.get("/fapi/v1/fundingRate", params)
         fetched_at = self._now_ms()
         if not isinstance(payload, list):
             raise ValueError("funding response must be a list")
@@ -253,9 +267,15 @@ class BinanceUsdMSource:
         for row in payload:
             if _symbol(row["symbol"]) != symbol:
                 raise ValueError("funding response symbol mismatch")
+            funding_time_ms = _timestamp(row["fundingTime"], "fundingTime")
+            if (
+                (start_time_ms is not None and funding_time_ms < start_time_ms)
+                or (end_time_ms is not None and funding_time_ms > end_time_ms)
+            ):
+                raise ValueError("funding response outside requested time range")
             result.append(FundingRate(
                 symbol=symbol,
-                funding_time_ms=_timestamp(row["fundingTime"], "fundingTime"),
+                funding_time_ms=funding_time_ms,
                 rate=decimal_value(row["fundingRate"], "fundingRate"),
                 mark_price=decimal_value(row["markPrice"], "markPrice", positive=True)
                 if row.get("markPrice") not in (None, "") else None,

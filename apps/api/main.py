@@ -11,7 +11,9 @@ import inspect
 import hmac
 import ipaddress
 import os
+import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
@@ -117,12 +119,23 @@ def create_app(
     demo_settings_handler: DemoSettingsHandler | None = None,
 ) -> FastAPI:
     """Build an API app around an explicit read-only provider."""
-    app = FastAPI(title="Quant Terminal API", version="0.2.0")
 
-    for name in _ENDPOINTS:
-        path = f"/api/v1/{name}"
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            market = provider.market if isinstance(provider, RuntimeReadinessProvider) else provider
+            if isinstance(market, PublicMarketProvider):
+                await market.aclose()
 
-        async def handler(request: Request, name: str = name):
+    app = FastAPI(title="Quant Terminal API", version="0.2.1", lifespan=lifespan)
+
+    def register_endpoint(name: str) -> None:
+        # Bind the resource to the route. FastAPI interprets a defaulted
+        # handler argument as an overridable query parameter.
+        async def handler(request: Request):
+            started = time.perf_counter() if name == "health" else None
             needs_auth = private_read_required() if callable(private_read_required) else private_read_required
             if needs_auth and name in _PRIVATE_ENDPOINTS:
                 if not private_read_token:
@@ -155,10 +168,17 @@ def create_app(
                         status_code=500,
                         detail={"code": "provider_contract_invalid", "endpoint": name},
                     )
-            return JSONResponse(content=_encode(payload))
+            response = JSONResponse(content=_encode(payload))
+            if started is not None:
+                duration_ms = (time.perf_counter() - started) * 1000
+                response.headers["Server-Timing"] = f"health;dur={duration_ms:.3f}"
+            return response
 
-        app.add_api_route(path, handler, methods=["GET"], name=f"get_{name}_v1")
+        app.add_api_route(f"/api/v1/{name}", handler, methods=["GET"], name=f"get_{name}_v1")
         app.add_api_route(f"/{name}", handler, methods=["GET"], name=f"get_{name}")
+
+    for name in _ENDPOINTS:
+        register_endpoint(name)
 
     async def demo_settings(request: Request):
         if demo_settings_handler is None:

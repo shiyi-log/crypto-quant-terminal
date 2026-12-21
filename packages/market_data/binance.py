@@ -26,11 +26,28 @@ BASE_URL = "https://fapi.binance.com"
 class PublicDataUnavailable(RuntimeError):
     """The configured mainnet public endpoint cannot provide this observation."""
 
-    def __init__(self, status: int, code: str, path: str):
-        super().__init__(f"Binance USD-M public data unavailable ({status}, {code}) for {path}")
+    def __init__(self, status: int | None, code: str, path: str, *, attempts: int = 1):
+        # 仅公开固定路径，不能把查询串、网络地址或上游响应写进状态文件。
+        endpoint = path.partition("?")[0].partition("#")[0]
+        if endpoint not in {
+            "/fapi/v1/time", "/fapi/v1/exchangeInfo", "/fapi/v1/ticker/24hr",
+            "/fapi/v1/ticker/bookTicker", "/fapi/v1/klines", "/fapi/v1/markPriceKlines",
+            "/fapi/v1/premiumIndex", "/fapi/v1/fundingRate",
+        }:
+            endpoint = "unknown"
+        super().__init__(f"Binance USD-M public data unavailable ({status}, {code}) for {endpoint}")
         self.status = status
         self.code = code
-        self.path = path
+        self.path = endpoint
+        self.attempts = attempts
+
+    @property
+    def stops_batch(self) -> bool:
+        return self.status in (418, 429, 451) or self.code == "tls_error"
+
+    def diagnostic(self) -> dict[str, str | int | None]:
+        return {"code": self.code, "http_status": self.status,
+                "endpoint": self.path, "attempts": self.attempts}
 
 
 class PublicTransport(Protocol):
@@ -73,32 +90,50 @@ class AiohttpPublicTransport:
             raise ValueError("public endpoint path is outside the USD-M API")
         await self._ensure_session()
         assert self._session is not None
+        import aiohttp
+
         for attempt in range(self._retries + 1):
-            async with self._session.get(path, params=params) as response:
-                if response.status == 451:
-                    await response.read()
-                    raise PublicDataUnavailable(451, "region_unavailable", path)
-                if response.status in (418, 429, 500, 502, 503, 504) and attempt < self._retries:
-                    retry_after = response.headers.get("Retry-After")
-                    try:
-                        delay = min(max(float(retry_after), 0.0), 3.0) if retry_after else 0.25 * (2**attempt)
-                    except ValueError:
-                        delay = 0.25 * (2**attempt)
-                    await response.read()
-                    await asyncio.sleep(delay)
-                    continue
-                if response.status >= 400:
-                    await response.read()
-                    code = {
-                        418: "ip_banned",
-                        429: "rate_limited",
-                    }.get(response.status, "http_error")
-                    raise PublicDataUnavailable(
-                        response.status, code, path,
+            attempts = attempt + 1
+            delay = 0.25 * (2 ** attempt)
+            try:
+                async with self._session.get(path, params=params, allow_redirects=False) as response:
+                    status = response.status
+                    if status == 200:
+                        return await response.json()
+                    # 限流、封禁和区域拒绝都停止本轮，不能当作短暂断线重试。
+                    code = {418: "ip_banned", 429: "rate_limited", 451: "region_unavailable"}.get(
+                        status, "http_error"
                     )
-                response.raise_for_status()
-                return await response.json()
-        raise PublicDataUnavailable(503, "request_retries_exhausted", path)
+                    if status not in (500, 502, 503, 504) or attempt == self._retries:
+                        raise PublicDataUnavailable(status, code, path, attempts=attempts)
+                    retry_after = response.headers.get("Retry-After")
+                    if retry_after:
+                        try:
+                            retry_delay = float(retry_after)
+                        except ValueError:
+                            retry_delay = -1
+                        if not 0 <= retry_delay <= 3:
+                            raise PublicDataUnavailable(status, code, path, attempts=attempts)
+                        delay = max(delay, retry_delay)
+            except (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch) as exc:
+                raise PublicDataUnavailable(None, "tls_error", path, attempts=attempts) from exc
+            except (TimeoutError, ConnectionError, aiohttp.ClientConnectionError,
+                    aiohttp.ClientPayloadError) as exc:
+                if attempt == self._retries:
+                    reason = "connection_failed"
+                    if isinstance(exc, TimeoutError):
+                        reason = "request_timeout"
+                    elif isinstance(exc, aiohttp.ClientConnectorDNSError):
+                        reason = "dns_error"
+                    elif isinstance(exc, ConnectionResetError) or isinstance(
+                        getattr(exc, "os_error", None), ConnectionResetError
+                    ):
+                        reason = "connection_reset"
+                    elif isinstance(exc, aiohttp.ClientPayloadError):
+                        reason = "incomplete_response"
+                    raise PublicDataUnavailable(None, reason, path, attempts=attempts) from exc
+            await asyncio.sleep(delay)
+        raise AssertionError("invalid retry count")
 
 
 def _timestamp(value: object, field: str) -> int:
@@ -150,7 +185,7 @@ def _parse_candle(
     trade_count = _timestamp(row[8], "trade_count") if kind == "trade" else None
     if high < max(open_price, close, low) or low > min(open_price, close, high):
         raise ValueError("kline row has invalid OHLC values")
-    if close_time < open_time or close_time - open_time >= INTERVAL_MS[interval]:
+    if close_time != open_time + INTERVAL_MS[interval] - 1:
         raise ValueError("kline timestamps are inconsistent with the interval")
     return Candle(
         _symbol(symbol), interval, open_time, close_time, open_price, high, low, close,

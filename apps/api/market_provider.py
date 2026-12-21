@@ -11,14 +11,25 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Mapping
+from contextlib import suppress
+from dataclasses import dataclass
 from decimal import Decimal
+from math import isfinite
 from typing import Any
 
 from apps.collector.service import PublicMarketCollector
+from packages.market_data.binance import PublicDataUnavailable
 from packages.market_data.models import CollectionBatch
 from packages.signals import calculate_cross_sectional_momentum
 from packages.signals.features import rolling_features
 from packages.domain import SymbolObservation
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedBatch:
+    batch: CollectionBatch
+    completed_at: float
+    initial_age_ms: int
 
 
 class PublicMarketProvider:
@@ -30,32 +41,93 @@ class PublicMarketProvider:
     """
 
     def __init__(self, collector: PublicMarketCollector | None = None, *, ttl_seconds: float = 45.0):
-        if ttl_seconds <= 0:
+        if not isfinite(ttl_seconds) or ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive")
         self.collector = collector or PublicMarketCollector()
         self.ttl_seconds = ttl_seconds
-        self._batch: CollectionBatch | None = None
-        self._last_attempt_monotonic = 0.0
-        self._error: dict[str, str] | None = None
-        self._lock = asyncio.Lock()
+        self._cache: _CachedBatch | None = None
+        self._refresh_task: asyncio.Task[None] | None = None
+        self._retry_at = 0.0
+        self._error: dict[str, Any] | None = None
+
+    def _market_status(self) -> dict[str, Any]:
+        """Read one coherent view without yielding, starting I/O or waiting for a refresh."""
+        cache = self._cache
+        data: dict[str, Any] = {
+            "venue": "binance_usdm",
+            "refreshing": self._refresh_task is not None and not self._refresh_task.done(),
+            "age_ms": None,
+            "cache_age_ms": None,
+        }
+        if cache is None:
+            return {**data, "quality": "missing", **(self._error or {"code": "no_snapshot"})}
+
+        # The exchange cutoff predates collection. Also enforce a monotonic
+        # expiry so a wall-clock adjustment cannot keep a batch alive forever.
+        batch = cache.batch
+        wall_age_ms = time.time_ns() // 1_000_000 - batch.exchange_time_ms
+        cache_age_ms = int((time.monotonic() - cache.completed_at) * 1000)
+        age_ms = max(wall_age_ms, cache.initial_age_ms + cache_age_ms)
+        data.update(
+            age_ms=age_ms,
+            cache_age_ms=cache_age_ms,
+            selected_symbols=len(batch.selected_symbols),
+            quality=batch.universe_quality,
+        )
+        if cache.initial_age_ms < 0 or wall_age_ms < 0 or batch.exchange_time_ms < 0:
+            data.update(quality="invalid", code="invalid_snapshot_time")
+        elif age_ms >= self.ttl_seconds * 1000 or self._error:
+            data.update(quality="stale", code="stale_snapshot")
+        if self._error:
+            data.update(self._error)
+        return data
+
+    async def _refresh(self) -> None:
+        details = {}
+        try:
+            # A hung collector must not keep all future readers waiting forever.
+            async with asyncio.timeout(self.ttl_seconds):
+                batch = await self.collector.collect_once()
+            initial_age_ms = time.time_ns() // 1_000_000 - batch.exchange_time_ms
+        except PublicDataUnavailable as exc:
+            details = exc.diagnostic()
+            code = exc.code
+        except TimeoutError:
+            code = "collection_timeout"
+        except Exception:
+            # Keep the last observation for diagnostics only. Do not extend its TTL.
+            code = "collection_failed"
+        else:
+            self._cache = _CachedBatch(batch, time.monotonic(), initial_age_ms)
+            self._error = None
+            code = self._market_status().get("code")
+            if code is None:
+                return
+        self._error = {**details, "code": code, "message": "Public market snapshot unavailable"}
+        self._retry_at = time.monotonic() + self.ttl_seconds
 
     async def _snapshot(self) -> CollectionBatch | None:
-        now = time.monotonic()
-        if self._batch is not None and now - self._last_attempt_monotonic < self.ttl_seconds:
-            return self._batch
-        async with self._lock:
-            now = time.monotonic()
-            if self._batch is not None and now - self._last_attempt_monotonic < self.ttl_seconds:
-                return self._batch
-            self._last_attempt_monotonic = now
-            try:
-                self._batch = await self.collector.collect_once()
-                self._error = None
-            except Exception as exc:  # the transport converts expected HTTP failures to a typed error
-                code = getattr(exc, "code", "collection_failed")
-                self._error = {"code": str(code), "message": str(exc)}
-                self._batch = None
-            return self._batch
+        if self._cache and "code" not in self._market_status():
+            return self._cache.batch
+        if self._error and time.monotonic() < self._retry_at:
+            return None
+        # No await between checking and publishing the shared task. A disconnected
+        # dashboard client must not cancel collection for other readers.
+        task = self._refresh_task
+        if task is None or task.done():
+            task = self._refresh_task = asyncio.create_task(self._refresh())
+        await asyncio.shield(task)
+        if self._cache and "code" not in self._market_status():
+            return self._cache.batch
+        return None
+
+    async def aclose(self) -> None:
+        """Drain any orphaned refresh, including the collector's source cleanup."""
+        task = self._refresh_task
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     @staticmethod
     def _manifest_by_symbol(batch: CollectionBatch) -> dict[str, Any]:
@@ -183,34 +255,29 @@ class PublicMarketProvider:
         }
 
     async def __call__(self, name: str) -> Mapping[str, Any]:
-        batch = await self._snapshot()
         if name == "health":
+            data = self._market_status()
+            connected = "code" not in data
+            return {
+                **self._common(as_of_ms=self._cache.batch.exchange_time_ms if self._cache else None),
+                "status": "ok" if connected else "unavailable",
+                "connected": connected,
+                "provider_configured": True,
+                "market_data": data,
+            }
+        if name in {"universe", "signals"}:
+            batch = await self._snapshot()
             if batch is None:
                 return {
-                    **self._common(),
-                    "status": "unavailable",
-                    "connected": False,
-                    "provider_configured": True,
-                    "market_data": self._error or {"code": "no_snapshot"},
+                    **self._common(), "items": [], "status": "unavailable",
+                    "error": self._error or {"code": "stale_snapshot"},
                 }
-            return {
-                **self._common(as_of_ms=batch.exchange_time_ms),
-                "status": "ok",
-                "connected": True,
-                "provider_configured": True,
-                "market_data": {
-                    "venue": "binance_usdm",
+            if name == "universe":
+                return {
+                    **self._common(as_of_ms=batch.exchange_time_ms),
+                    "items": self._universe_payload(batch),
                     "quality": batch.universe_quality,
-                    "selected_symbols": len(batch.selected_symbols),
-                },
-            }
-        if name == "universe":
-            if batch is None:
-                return {**self._common(), "items": [], "status": "unavailable", "error": self._error}
-            return {**self._common(as_of_ms=batch.exchange_time_ms), "items": self._universe_payload(batch), "quality": batch.universe_quality}
-        if name == "signals":
-            if batch is None:
-                return {**self._common(), "items": [], "status": "unavailable", "error": self._error}
+                }
             items, decision_ms, error = self._signals_result(batch)
             if error is not None:
                 return {

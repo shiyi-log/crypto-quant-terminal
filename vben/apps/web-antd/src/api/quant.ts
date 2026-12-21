@@ -1,6 +1,8 @@
 import { RequestClient } from '@vben/request';
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+// 首次行情采集最多等待 45 秒，额外留出 5 秒传输响应。
+const marketTimeout = 50_000;
 
 /**
  * 量化终端读取客户端。
@@ -58,7 +60,9 @@ export interface QuantUniverseItem {
 }
 
 export interface QuantUniverse extends QuantEnvelope {
+  error?: QuantRecord;
   items?: QuantUniverseItem[];
+  status?: string;
 }
 
 export interface QuantSignal {
@@ -104,6 +108,8 @@ export interface QuantRisk extends QuantEnvelope {
 }
 
 export interface QuantHealth extends QuantEnvelope {
+  connected?: boolean;
+  market_data?: QuantRecord;
   status?: string;
 }
 
@@ -149,11 +155,11 @@ export async function getQuantAccount() {
 }
 
 export async function getQuantUniverse() {
-  return quantRequest.get<QuantUniverse>('/universe');
+  return quantRequest.get<QuantUniverse>('/universe', { timeout: marketTimeout });
 }
 
 export async function getQuantSignals() {
-  return quantRequest.get<QuantSignals>('/signals');
+  return quantRequest.get<QuantSignals>('/signals', { timeout: marketTimeout });
 }
 
 export async function getQuantPortfolio() {
@@ -204,19 +210,26 @@ export type QuantResourceKey =
 
 export async function getQuantResource(key: QuantResourceKey) {
   switch (key) {
-    case 'account':
+    case 'account': {
       return getQuantAccount();
-    case 'health':
+    }
+    case 'health': {
       return getQuantHealth();
-    case 'portfolio':
+    }
+    case 'portfolio': {
       return getQuantPortfolio();
-    case 'risk':
+    }
+    case 'risk': {
       return getQuantRisk();
-    case 'signals':
+    }
+    case 'signals': {
       return getQuantSignals();
-    case 'universe':
+    }
+    case 'universe': {
       return getQuantUniverse();
-    default:
+    }
+    default: {
       return getQuantCollection(key);
+    }
   }
 }

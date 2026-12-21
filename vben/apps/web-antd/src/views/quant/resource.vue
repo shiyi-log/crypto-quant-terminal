@@ -4,15 +4,17 @@ import { useRoute } from 'vue-router';
 
 import { IconifyIcon } from '@vben/icons';
 
-import {
-  getQuantResource,
-  type QuantAccount,
-  type QuantCollection,
-  type QuantHealth,
-  type QuantPortfolio,
-  type QuantResourceKey,
-  type QuantRisk,
+import { getQuantResource } from '#/api/quant';
+import type {
+  QuantAccount,
+  QuantCollection,
+  QuantHealth,
+  QuantPortfolio,
+  QuantResourceKey,
+  QuantRisk,
 } from '#/api/quant';
+
+import { marketAccessMessage } from './market-status';
 
 type ResourceData = QuantAccount | QuantCollection | QuantHealth | QuantPortfolio | QuantRisk;
 
@@ -55,6 +57,11 @@ const items = computed(() => {
 });
 const hasItemsField = computed(() => data.value !== null && 'items' in data.value);
 const resourceStatus = computed(() => data.value && 'status' in data.value ? String(data.value.status ?? '') : '');
+const marketMessage = computed(() => {
+  if (!['health', 'universe', 'signals'].includes(key.value)) return '';
+  const snapshot = data.value as QuantCollection | null;
+  return marketAccessMessage(snapshot?.market_data ?? snapshot?.error);
+});
 const recordsKnownEmpty = computed(() => hasItemsField.value && resourceStatus.value !== 'not_configured' && resourceStatus.value !== 'unknown' && resourceStatus.value !== 'unavailable');
 const topLevelRows = computed(() => {
   if (!data.value) return [];
@@ -140,6 +147,9 @@ onMounted(() => void refresh());
     <div v-else-if="error" class="state-card state-card--error"><IconifyIcon icon="lucide:wifi-off" /><strong>未连接到量化服务</strong><span>{{ error }}</span><button @click="refresh">重试</button></div>
     <div v-else-if="!data" class="state-card"><IconifyIcon icon="lucide:circle-help" /><strong>状态未知</strong><span>接口未返回可审计的快照</span></div>
     <template v-else>
+      <section v-if="marketMessage" class="reason-card" role="status">
+        <div><IconifyIcon icon="lucide:triangle-alert" /><strong>{{ marketMessage }}</strong></div>
+      </section>
       <section v-if="topLevelRows.length" class="summary-grid">
         <article v-for="[field, value] in topLevelRows" :key="field" class="summary-card"><span>{{ titleize(field) }}</span><strong :class="{ mono: typeof value !== 'boolean' }">{{ formatValue(value) }}</strong></article>
       </section>

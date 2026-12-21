@@ -25,6 +25,12 @@ const emit = defineEmits<{
   select: [symbol: string];
 }>();
 
+const signalColors = {
+  flat: 'var(--qt-neutral)',
+  long: 'var(--qt-long)',
+  short: 'var(--qt-short)',
+};
+
 const signalNodes = computed(() => {
   const count = props.signals.length;
   if (!count) return [];
@@ -44,19 +50,14 @@ const signalNodes = computed(() => {
       x: 62 + column * colGap,
       y: startY + row * rowGap,
       strength,
-      color:
-        signal.side === 'long'
-          ? 'var(--qt-long)'
-          : signal.side === 'short'
-            ? 'var(--qt-short)'
-            : 'var(--qt-neutral)',
+      color: signalColors[signal.side],
     };
   });
 });
 
 const targetNodes = computed(() => {
   const targets = props.targets ?? [];
-  if (!targets.length) return [];
+  if (targets.length === 0) return [];
   const rows = Math.ceil(targets.length / 2);
   const gap = Math.min(54, Math.max(30, 250 / rows));
   const startY = 240 - ((rows - 1) * gap) / 2;
@@ -190,8 +191,8 @@ function handleKeydown(event: KeyboardEvent, symbol: string) {
         </g>
         <g v-if="!targetNodes.length" class="signal-field__empty signal-field__empty--target">
           <rect x="760" y="208" width="176" height="64" rx="8" />
-          <text x="848" y="234">暂无目标组合</text>
-          <text x="848" y="252">候选需先通过风险检查</text>
+          <text x="848" y="234">{{ targets === null ? '目标组合未知' : '暂无目标组合' }}</text>
+          <text x="848" y="252">{{ targets === null ? '尚未取得组合快照' : '候选需先通过风险检查' }}</text>
         </g>
       </g>
     </svg>

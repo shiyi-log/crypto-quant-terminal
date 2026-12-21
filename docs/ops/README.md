@@ -16,7 +16,7 @@
 
 ## macOS 公开行情完整性巡检
 
-用户级 LaunchAgent `com.quant.candle-integrity` 登录后运行。它独立于 supervisor、API 和 R11 watchdog。工作目录为项目根目录，执行下面的命令。已加载服务时请直接查看状态，第二个公开行情 watcher 会因单实例锁退出。
+运行包包含巡检工具，安装后需手动启动或自行配置定时任务。已配置的用户级 LaunchAgent `com.quant.candle-integrity` 登录后运行。它独立于 supervisor、API 和 R11 watchdog。工作目录为项目根目录，执行下面的命令。已加载服务时请直接查看状态，第二个公开行情 watcher 会因单实例锁退出。
 
 ```bash
 ./.venv/bin/python -u tools/check_candle_integrity.py \
@@ -31,6 +31,8 @@
 
 ```bash
 launchctl print "gui/$(id -u)/com.quant.candle-integrity"
+cat logs/candle-integrity-public/status.json
+# 若已将标准输出重定向至 cycles.jsonl，可查看连续两轮
 tail -n 2 logs/candle-integrity-public/cycles.jsonl
 ```
 

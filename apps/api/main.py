@@ -129,7 +129,7 @@ def create_app(
             if isinstance(market, PublicMarketProvider):
                 await market.aclose()
 
-    app = FastAPI(title="Quant Terminal API", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Quant Terminal API", version="0.2.1", lifespan=lifespan)
 
     def register_endpoint(name: str) -> None:
         # Bind the resource to the route. FastAPI interprets a defaulted

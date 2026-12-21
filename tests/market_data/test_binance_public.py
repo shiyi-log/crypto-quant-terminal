@@ -242,3 +242,86 @@ def test_live_observation_fetch_time_records_receipt_after_transport():
     assert mark.fetched_at_ms == start + 1_000
     assert funding.fetched_at_ms == start + 1_500
     assert mark.event_time_ms == start + 900
+
+
+class PublicSession:
+    """Provide only the HTTP boundary. Run real transport parsing and retry logic."""
+
+    def __init__(self, *results):
+        self.results = iter(results)
+        self.paths = []
+
+    def get(self, path, **kwargs):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+
+        self.paths.append(path)
+
+        @asynccontextmanager
+        async def response():
+            result = next(self.results)
+            if isinstance(result, BaseException):
+                raise result
+
+            async def read():
+                return b"upstream detail"
+
+            async def payload():
+                return {"serverTime": 1800000000000}
+
+            yield SimpleNamespace(status=result, headers={}, read=read, json=payload,
+                                  raise_for_status=lambda: None)
+
+        return response()
+
+
+@pytest.mark.parametrize("status,code", [
+    (418, "ip_banned"), (429, "rate_limited"), (451, "region_unavailable"),
+])
+def test_public_access_denial_stops_immediately_without_retry(status, code):
+    from packages.market_data.binance import PublicDataUnavailable
+
+    transport = AiohttpPublicTransport(retries=2)
+    session = transport._session = PublicSession(status, 200)
+    with pytest.raises(PublicDataUnavailable) as caught:
+        asyncio.run(BinanceUsdMSource(transport).server_time())
+    assert session.paths == ["/fapi/v1/time"]
+    assert caught.value.code == code and caught.value.status == status
+    assert caught.value.attempts == 1
+
+
+@pytest.mark.parametrize("failure", [ConnectionResetError("private"), TimeoutError("private"), 503])
+def test_public_get_recovers_transient_failure_on_same_endpoint(failure):
+    transport = AiohttpPublicTransport(retries=1)
+    session = transport._session = PublicSession(failure, 200)
+    assert asyncio.run(BinanceUsdMSource(transport).server_time()) == 1800000000000
+    assert session.paths == ["/fapi/v1/time", "/fapi/v1/time"]
+
+
+def test_exhausted_connector_resets_report_only_safe_details():
+    import aiohttp
+    from packages.market_data.binance import PublicDataUnavailable
+
+    transport = AiohttpPublicTransport(retries=1)
+    reset = aiohttp.ClientConnectorError(None, ConnectionResetError(54, "private"))
+    session = transport._session = PublicSession(reset, reset, 200)
+    with pytest.raises(PublicDataUnavailable) as caught:
+        asyncio.run(BinanceUsdMSource(transport).server_time())
+    assert caught.value.status is None
+    assert caught.value.code == "connection_reset"
+    assert caught.value.attempts == len(session.paths) == 2
+    assert "private" not in str(caught.value)
+
+
+def test_certificate_error_is_not_retried_as_a_reset():
+    import ssl
+    import aiohttp
+    from packages.market_data.binance import PublicDataUnavailable
+
+    transport = AiohttpPublicTransport(retries=1)
+    cert = aiohttp.ClientConnectorCertificateError(None, ssl.CertificateError("private"))
+    session = transport._session = PublicSession(cert, 200)
+    with pytest.raises(PublicDataUnavailable) as caught:
+        asyncio.run(BinanceUsdMSource(transport).server_time())
+    assert caught.value.code == "tls_error"
+    assert caught.value.attempts == len(session.paths) == 1

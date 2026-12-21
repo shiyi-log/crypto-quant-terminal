@@ -234,3 +234,19 @@ def test_watcher_recovers_full_default_window_after_451_without_restart(
     assert all(d["row_count"] == 48 and d["tail_passes"] for d in published["datasets"])
     full = json.loads(report.read_text())
     assert full["ok"] and full["generated_at_utc"] == recovered["last_success_at_utc"]
+
+
+def test_short_public_window_counts_as_a_failed_series_and_keeps_observed_rows(config):
+    from tools.check_candle_integrity import inspect_snapshot
+
+    report = inspect_snapshot(
+        collect(PublicTransport("missing")), required_fields=("quote_volume", "num_trades"),
+        max_age_bars=1, as_of_ms=NOW, formula_check=False,
+    )
+    assert not report["ok"] and report["dataset_count"] == 8
+    failed, = [item for item in report["datasets"] if not item["ok"]]
+    assert "window_coverage_missing" in failed["errors"]
+    assert failed["row_count"] == 1
+    assert failed["window_coverage"]["missing_closed_rows"] == 1
+    assert report["failed_dataset_count"] == 1
+    assert report["successful_dataset_count"] == 7

@@ -282,3 +282,35 @@ def test_region_failure_retains_success_and_publishes_safe_diagnostics_then_reco
     recovered = json.loads(status.read_text())
     assert recovered["ok"] and recovered["last_success_at_utc"] != previous
     assert not recovered.get("source_error") and recovered["last_error"] is None
+
+
+def test_status_write_failure_preserves_successful_report_time_on_next_failed_cycle(
+    check, tmp_path, monkeypatch, capsys
+):
+    src = tmp_path / "source.json"
+    src.write_text(json.dumps(snapshot(0, 60_000)))
+    status = tmp_path / "status.json"
+    report = tmp_path / "report.json"
+    write = check._write_json
+    successes = []
+
+    def fail_first_status(path, payload):
+        if path == status and not successes:
+            published = json.loads(report.read_text())
+            assert published["ok"]
+            successes.append(published["generated_at_utc"])
+            src.write_text(json.dumps(snapshot(0, 120_000)))
+            raise OSError("status file is not writable")
+        write(path, payload)
+
+    monkeypatch.setattr(check, "_write_json", fail_first_status)
+    assert check.main([
+        "--watch", "--input", str(src), "--interval", "0.01", "--max-cycles", "2",
+        "--output", str(report), "--status-document", str(status),
+    ]) == 1
+    first, second = map(json.loads, capsys.readouterr().out.splitlines())
+    assert first["last_error"] == "status_publication_failed"
+    assert not first["ok"] and not second["ok"]
+    assert first["last_success_at_utc"] == second["last_success_at_utc"] == successes[0]
+    for path in (status, report):
+        assert json.loads(path.read_text())["last_success_at_utc"] == successes[0]

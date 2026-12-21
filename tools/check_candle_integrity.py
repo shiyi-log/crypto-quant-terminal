@@ -592,8 +592,8 @@ def inspect_snapshot(
                    "max_age_bars": max_age_bars, "as_of_ms": as_of_ms,
                    "formula_check": formula_check},
         "dataset_count": len(reports),
-        "failed_dataset_count": sum(bool(item.get("read_error")) for item in reports),
-        "successful_dataset_count": sum(not item.get("read_error") for item in reports),
+        "failed_dataset_count": sum(not item["ok"] for item in reports),
+        "successful_dataset_count": sum(item["ok"] for item in reports),
         "snapshot_scope": payload.get("snapshot_scope", "offline_snapshot") if isinstance(payload, dict) else "offline_snapshot",
         "ok": errors == 0,
         "error_count": errors,
@@ -783,6 +783,9 @@ def run_watch(args: argparse.Namespace, *, dsn: str | None = None, cycles: int |
                 report["last_error"] = last_error
                 report["error_count"] = int(report.get("error_count") or 0) + 1
                 report.setdefault("errors", []).append(last_error)
+        # 巡检结果与状态文件写入分开记录。已成功发布的报告不能因心跳写入失败而丢失。
+        if report.get("ok"):
+            last_success = candidate_success
         completed += 1
         status = compact_status(report, cycles=completed, interval=args.interval,
                                 last_error=last_error)
@@ -795,8 +798,6 @@ def run_watch(args: argparse.Namespace, *, dsn: str | None = None, cycles: int |
                 status.update(ok=False, last_error="status_publication_failed",
                               last_success_at_utc=last_success)
                 status["error_count"] += 1
-        if status["ok"]:
-            last_success = candidate_success
         # Keep the per-series detail in the atomic status file, not the service log.
         if source == PUBLIC_SOURCE and args.status_document:
             status.pop("datasets")

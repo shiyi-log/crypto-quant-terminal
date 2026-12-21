@@ -11,6 +11,7 @@ import {
 
 import Overview from '../overview.vue';
 import Resource from '../resource.vue';
+import SignalField from '../signal-field.vue';
 
 vi.mock('@vben/icons', () => ({ IconifyIcon: () => null }));
 vi.mock('vue-router', () => ({
@@ -137,4 +138,28 @@ it('distinguishes an upstream 451 from a disconnected local API', async ({
   await vi.waitFor(() => expect(el.textContent).toContain('HTTP 451'));
   expect(el.textContent).not.toContain('未连接到量化服务');
   expect(el.textContent).not.toContain(denied.message);
+});
+
+it('keeps a visible signal color when its direction is missing', ({
+  onTestFinished,
+}) => {
+  const el = document.createElement('div');
+  const app = createApp(SignalField, {
+    signals: [
+      {
+        rank: 1,
+        score: '0',
+        side: undefined,
+        symbol: 'UNKNOWNUSDT',
+      },
+    ],
+    targets: null,
+    focused: '',
+    paused: false,
+  });
+  app.mount(el);
+  onTestFinished(() => app.unmount());
+  expect(
+    el.querySelector('.signal-field__signal')?.getAttribute('style'),
+  ).toContain('var(--qt-neutral)');
 });

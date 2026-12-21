@@ -50,7 +50,7 @@ const signalNodes = computed(() => {
       x: 62 + column * colGap,
       y: startY + row * rowGap,
       strength,
-      color: signalColors[signal.side],
+      color: signalColors[signal.side] ?? signalColors.flat,
     };
   });
 });

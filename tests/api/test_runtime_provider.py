@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
 
 from apps.config import DemoConfig
 from apps.api.runtime_provider import RuntimeReadinessProvider
@@ -119,3 +122,56 @@ def test_demo_account_exposes_truncated_history_and_fill_query_scope(monkeypatch
     assert account["history_reconciliation_safe"] is False
     assert account["account_reconciliation_complete"] is False
     assert account["reason"] == "account_history_truncated"
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_concurrent_account_reads_share_slow_snapshot_or_failure(tmp_path, monkeypatch, failed):
+    from apps.api import runtime_provider
+    from apps.api.demo_credentials import DemoCredentials
+    from packages.exchange.binance_account import BinanceAccountSnapshot
+
+    store = Mock()
+    store.load.return_value = DemoCredentials("test-key", "test-secret")
+    store.load_account_read_enabled.return_value = True
+    store.submission_enabled.return_value = False
+    provider = RuntimeReadinessProvider(
+        market=StubMarket(), config=RuntimeConfig(), credential_store=store,
+        demo_workflow_dir=tmp_path / "demo",
+    )
+    clock_ms = 90_000
+    monkeypatch.setattr(runtime_provider, "time", SimpleNamespace(time_ns=lambda: clock_ms * 1_000_000))
+
+    async def read():
+        nonlocal clock_ms
+        observed = clock_ms
+        await asyncio.sleep(0)
+        clock_ms += 12_000
+        if failed:
+            raise TimeoutError
+        return BinanceAccountSnapshot(
+            observed, Decimal(15), Decimal(14), Decimal(1), (), (), (), (), (), False, False,
+            algo_orders=(), risk_positions=(), usdt_balance=(Decimal(15), Decimal(14)),
+        )
+
+    client = Mock(snapshot=AsyncMock(side_effect=read), close=AsyncMock())
+    monkeypatch.setattr(runtime_provider, "BinanceAccountClient", Mock(return_value=client))
+
+    async def check():
+        account, risk, orders = await asyncio.gather(
+            provider("account"), provider("risk"), provider("orders")
+        )
+        client.snapshot.assert_awaited_once()
+        client.close.assert_awaited_once()
+        assert account["status"] == orders["status"] == ("unavailable" if failed else "partial")
+        assert account["as_of_ms"] == risk["as_of_ms"] == orders["as_of_ms"] == (
+            None if failed else 90_000
+        )
+        # 已过短缓存窗口的快照及失败结果都不能影响下一批独立请求。
+        await provider("account")
+        assert client.snapshot.await_count == 2
+
+    provider.start()
+    try:
+        asyncio.run(check())
+    finally:
+        provider.close()

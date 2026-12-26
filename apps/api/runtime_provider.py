@@ -52,7 +52,7 @@ class RuntimeReadinessProvider:
     credential_store: DemoCredentialStore | None = None
     demo_workflow_dir: Path = Path("data/demo-execution")
     demo_execution: DemoExecutionRuntime | None = field(default=None, init=False, repr=False)
-    _account_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
+    _account_task: asyncio.Task[dict[str, Any]] | None = field(default=None, init=False, repr=False)
     _account_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _started: bool = field(default=False, init=False)
     _persisted_demo_read: bool = field(default=False, init=False)
@@ -113,7 +113,9 @@ class RuntimeReadinessProvider:
         self._detach_demo_execution()
 
     def _detach_demo_execution(self) -> None:
+        self._account_task = None
         self._account_cache = None
+        self._settings_revision = uuid4().hex
         self.demo_execution_port.enabled = False
         if self.demo_execution is not None:
             self.demo_execution.close()
@@ -191,7 +193,6 @@ class RuntimeReadinessProvider:
             )
         if read:
             self._demo_credentials_unavailable = False
-        self._settings_revision = uuid4().hex
         self._demo_account_read_enabled = read
         self.config = replace(
             self.config,
@@ -429,51 +430,68 @@ class RuntimeReadinessProvider:
 
     async def _demo_account(self) -> dict[str, Any]:
         """合并同一页面的并发读取。每次命中短缓存前也要确认账户和读取许可。"""
-        async with self._account_lock:
-            self._check_demo_permission()
-            credentials = self._demo_credentials
-            if not self._demo_account_read_enabled or credentials is None:
-                return self._account_failure("disabled", "demo_account_read_disabled")
-            if not credentials.api_key.strip() or not credentials.api_secret.strip():
-                return self._account_failure("blocked", "demo_credentials_missing")
-            if self._account_cache is not None:
-                age = time.time_ns() // 1_000_000 - self._account_cache["as_of_ms"]
-                if 0 <= age < 5_000:
-                    return self._account_cache
-                self._account_cache = None
-            revision = self._settings_revision
-            client = BinanceAccountClient(
-                BinanceAccountCredentials(credentials.api_key, credentials.api_secret),
-                enabled=True, include_checks=True,
+        self._check_demo_permission()
+        credentials = self._demo_credentials
+        if not self._demo_account_read_enabled or credentials is None:
+            return self._account_failure("disabled", "demo_account_read_disabled")
+        if not credentials.api_key.strip() or not credentials.api_secret.strip():
+            return self._account_failure("blocked", "demo_credentials_missing")
+        if self._account_cache is not None:
+            age = time.time_ns() // 1_000_000 - self._account_cache["as_of_ms"]
+            if 0 <= age < 5_000:
+                return self._account_cache
+            self._account_cache = None
+        revision = self._settings_revision
+        # 创建和登记任务之间不让出事件循环。设置变化时会清除共享任务及其缓存。
+        task = self._account_task
+        if task is None or task.done():
+            task = self._account_task = asyncio.create_task(
+                self._read_demo_account(credentials, revision)
             )
+        # 个别页面关闭不能取消同批其他请求；每个等待者返回前再检查账户。
+        result = await asyncio.shield(task)
+        self._check_demo_permission()
+        if revision != self._settings_revision or not self._demo_account_read_enabled:
+            return self._account_failure("disabled", "demo_account_changed")
+        return result
+
+    async def _read_demo_account(
+        self, credentials: DemoCredentials, revision: str,
+    ) -> dict[str, Any]:
+        if revision != self._settings_revision or not self._demo_account_read_enabled:
+            return self._account_failure("disabled", "demo_account_changed")
+        client = BinanceAccountClient(
+            BinanceAccountCredentials(credentials.api_key, credentials.api_secret),
+            enabled=True, include_checks=True,
+        )
+        try:
+            async with asyncio.timeout(30):
+                snapshot = await client.snapshot()
+        except Exception as exc:
+            return self._account_failure(
+                "unavailable", "demo_account_read_failed",
+                exc.status if isinstance(exc, BinanceRequestError) else None,
+            )
+        finally:
+            await client.close()
+        # 网络等待时可能更换了账户、撤销了读取许可或关闭了执行服务。
+        self._check_demo_permission()
+        if revision != self._settings_revision or not self._demo_account_read_enabled:
+            return self._account_failure("disabled", "demo_account_changed")
+        workflows = None
+        if self.demo_execution and self.demo_execution.store:
             try:
-                async with asyncio.timeout(30):
-                    snapshot = await client.snapshot()
-            except Exception as exc:
-                return self._account_failure(
-                    "unavailable", "demo_account_read_failed",
-                    exc.status if isinstance(exc, BinanceRequestError) else None,
-                )
-            finally:
-                await client.close()
-            # 网络等待时可能更换了账户、撤销了读取许可或关闭了执行服务。
-            self._check_demo_permission()
-            if revision != self._settings_revision or not self._demo_account_read_enabled:
-                return self._account_failure("disabled", "demo_account_changed")
-            workflows = None
-            if self.demo_execution and self.demo_execution.store:
-                try:
-                    workflows = self.demo_execution.store.load_all()
-                except (sqlite3.Error, ValueError, TypeError, KeyError, ArithmeticError):
-                    pass
-            result = self._account_payload(snapshot)
-            if self._started:
-                audit = reconcile_demo(snapshot, workflows, now_ms=time.time_ns() // 1_000_000)
-                if not audit["fresh"]:
-                    return self._account_failure("unknown", "account_snapshot_stale")
-                result["reconciliation"] = audit
-                self._account_cache = result
-            return result
+                workflows = self.demo_execution.store.load_all()
+            except (sqlite3.Error, ValueError, TypeError, KeyError, ArithmeticError):
+                pass
+        result = self._account_payload(snapshot)
+        if self._started:
+            audit = reconcile_demo(snapshot, workflows, now_ms=time.time_ns() // 1_000_000)
+            if not audit["fresh"]:
+                return self._account_failure("unknown", "account_snapshot_stale")
+            result["reconciliation"] = audit
+            self._account_cache = result
+        return result
 
     @staticmethod
     def _account_payload(snapshot) -> dict[str, Any]:

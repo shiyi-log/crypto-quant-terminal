@@ -168,21 +168,26 @@ afterEach(() => {
   for (const wrapper of wrappers.splice(0)) {
     wrapper.unmount();
   }
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe('useCustomFieldValue', () => {
   it('writes the custom value into the form and validates on change', async () => {
+    vi.useFakeTimers();
     const { formApi, wrapper } = mountTagForm();
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     await wrapper.get('.tag-picker').trigger('click');
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     expect(await formApi.getValues()).toEqual({ tags: ['tag-0'] });
     expect(formApi.form.getFieldError('tags')).toBeUndefined();
 
     await wrapper.get('.tag-picker').trigger('click');
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     expect(await formApi.getValues()).toEqual({ tags: ['tag-0', 'tag-1'] });
@@ -190,16 +195,20 @@ describe('useCustomFieldValue', () => {
   });
 
   it('validates every in-place mutation when deep is enabled', async () => {
+    vi.useFakeTimers();
     const { formApi, wrapper } = mountDeepTagForm();
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     await wrapper.get('.tag-picker').trigger('click');
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     expect(await formApi.getValues()).toEqual({ tags: ['tag-0'] });
     expect(formApi.form.getFieldError('tags')).toBeUndefined();
 
     await wrapper.get('.tag-picker').trigger('click');
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     expect(await formApi.getValues()).toEqual({ tags: ['tag-0', 'tag-1'] });
@@ -221,10 +230,13 @@ describe('useCustomFieldValue', () => {
   });
 
   it('lets reset flow back into a form-driven component without validating', async () => {
+    vi.useFakeTimers();
     const { formApi, wrapper } = mountBoundTagForm();
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     await wrapper.get('.tag-picker').trigger('click');
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     expect(await formApi.getValues()).toEqual({ tags: ['tag-0'] });
@@ -233,6 +245,7 @@ describe('useCustomFieldValue', () => {
     );
 
     await formApi.reset();
+    await vi.runAllTimersAsync();
     await flushPromises();
 
     expect(await formApi.getValues()).toEqual({ tags: [] });

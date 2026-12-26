@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Read-only candle completeness and exchange reconciliation audit.
 
-The normal invocation reads PostgreSQL in a repeatable-read, read-only
-transaction.  An offline JSON snapshot can be supplied for CI and for audits
-that must not touch the production database.  REST reconciliation is opt-in;
-the default run never sends an exchange request.  Reports are written locally
+The default reads PostgreSQL in a repeatable-read, read-only transaction.
+Use --input for offline JSON or --binance-public for direct closed candles
+from the project's public USD-M adapter. No source falls back to another.
+REST reconciliation is opt-in. Reports are written locally
 with ``--output``.  ``--persist`` is also opt-in and writes the finished report
 to the ``documents`` table without changing candle data.
 """
@@ -12,8 +12,9 @@ to the ``documents`` table without changing candle data.
 from __future__ import annotations
 
 import argparse
+import asyncio
 from collections import Counter
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import json
 import math
@@ -28,7 +29,6 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from gate_registry import GateRegistry
 from tools.candle_integrity_runtime import (
     atomic_write_json, inspect_window, load_policies, normalize_policy, read_database_windows,
 )
@@ -65,11 +65,55 @@ DERIVED_DENOMINATORS = {
     "flow_imbal_base": "volume",
 }
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PUBLIC_SOURCE = "binance_usdm_public"
+
+
+class IntegrityGateError(RuntimeError):
+    """The local monitor is explicitly disabled or cannot be safely configured."""
 
 
 def require_integrity_monitor_gate() -> None:
-    if not GateRegistry(PROJECT_ROOT).is_enabled("integrity.monitor_enabled"):
-        raise RuntimeError("integrity.monitor_enabled is disabled")
+    """Read only the original monitor switch. Absent overrides default to enabled."""
+    key = "integrity.monitor_enabled"
+    path = PROJECT_ROOT / "auth/gates.json"
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as exc:
+        raise IntegrityGateError(f"cannot read {key}") from exc
+    if isinstance(state, dict) and key not in state:
+        return
+    entry = state.get(key) if isinstance(state, dict) else None
+    if not isinstance(entry, dict) or entry.get("current_value") is not True:
+        raise IntegrityGateError(f"{key} is disabled or invalid")
+
+
+def database_url() -> str:
+    """The legacy project's .env is relevant only to PostgreSQL operations."""
+    if "QUANT_DATABASE_URL" in os.environ:
+        return os.environ["QUANT_DATABASE_URL"]
+    from dotenv import dotenv_values
+
+    return dotenv_values(PROJECT_ROOT / ".env").get("QUANT_DATABASE_URL") or ""
+
+
+def source_name(args: argparse.Namespace) -> str:
+    if getattr(args, "binance_public", False):
+        return PUBLIC_SOURCE
+    return "offline_snapshot" if getattr(args, "input", None) else "postgresql"
+
+
+@contextmanager
+def public_watch_lock():
+    """Do not double the public request rate if a second scheduler starts."""
+    import fcntl
+
+    path = PROJECT_ROOT / "logs/candle-integrity-public.lock"
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 def _denominator_value(row: dict[str, Any], name: str) -> Any:
@@ -548,8 +592,8 @@ def inspect_snapshot(
                    "max_age_bars": max_age_bars, "as_of_ms": as_of_ms,
                    "formula_check": formula_check},
         "dataset_count": len(reports),
-        "failed_dataset_count": sum(bool(item.get("read_error")) for item in reports),
-        "successful_dataset_count": sum(not item.get("read_error") for item in reports),
+        "failed_dataset_count": sum(not item["ok"] for item in reports),
+        "successful_dataset_count": sum(item["ok"] for item in reports),
         "snapshot_scope": payload.get("snapshot_scope", "offline_snapshot") if isinstance(payload, dict) else "offline_snapshot",
         "ok": errors == 0,
         "error_count": errors,
@@ -594,6 +638,8 @@ def compact_status(report: dict[str, Any], *, cycles: int, interval: float,
             "identity": [dataset.get(name) for name in IDENTITY_FIELDS],
             "row_count": dataset.get("row_count"),
             "gap_count": dataset.get("gap_count"),
+            "missing_closed_rows": (dataset.get("window_coverage") or {}).get("missing_closed_rows"),
+            "read_error": dataset.get("read_error"),
             "duplicate_timestamp_count": dataset.get("duplicate_timestamp_count"),
             "tail_passes": tail.get("passes"),
             "errors": list(dataset.get("errors") or []),
@@ -605,12 +651,20 @@ def compact_status(report: dict[str, Any], *, cycles: int, interval: float,
     return {
         "method": METHOD,
         "pid": os.getpid(),
+        "source": report.get("source"),
+        "snapshot_scope": report.get("snapshot_scope"),
+        "exchange_time_ms": report.get("exchange_time_ms"),
         "cycles": cycles,
         "interval_seconds": interval,
         "ok": bool(report.get("ok")),
         "error_count": int(report.get("error_count") or 0),
         "dataset_count": int(report.get("dataset_count") or 0),
-        "last_error": last_error,
+        "row_count": sum(d["row_count"] or 0 for d in datasets),
+        "gap_count": sum(d["gap_count"] or 0 for d in datasets),
+        "missing_closed_rows": sum(d["missing_closed_rows"] or 0 for d in datasets),
+        "duplicate_timestamp_count": sum(d["duplicate_timestamp_count"] or 0 for d in datasets),
+        "last_error": last_error or report.get("last_error"),
+        **({"source_error": report["source_error"]} if report.get("source_error") else {}),
         "started_at_utc": report.get("started_at_utc"),
         "finished_at_utc": report.get("finished_at_utc"),
         "last_success_at_utc": report.get("last_success_at_utc"),
@@ -621,12 +675,32 @@ def compact_status(report: dict[str, Any], *, cycles: int, interval: float,
     }
 
 
-def audit_once(args: argparse.Namespace, *, dsn: str) -> dict[str, Any]:
+def audit_once(args: argparse.Namespace, *, dsn: str | None = None) -> dict[str, Any]:
     """Run one audit using already-parsed arguments."""
     require_integrity_monitor_gate()
+    public = source_name(args) == PUBLIC_SOURCE
+    if dsn is None and not public and (not args.input or args.persist):
+        dsn = database_url()
     required = tuple(args.required_fields or DEFAULT_REQUIRED_FIELDS)
     policies = load_policies(getattr(args, "dataset_policy", None))
-    if args.input:
+    as_of_ms = args.as_of_ms
+    max_age_bars = args.max_age_bars
+    if public:
+        from packages.market_data.binance import PublicDataUnavailable
+        from tools.candle_integrity_public import read_public_snapshot
+
+        try:
+            payload = asyncio.run(read_public_snapshot(window_bars=args.window_bars))
+        except PublicDataUnavailable as exc:
+            # 时间、合约表或 24 小时行情失败时，没有可供检查的窗口。
+            payload = {"snapshot_scope": PUBLIC_SOURCE, "exchange_time_ms": None,
+                       "datasets": [], "source_error": exc.diagnostic()}
+        as_of_ms = payload["exchange_time_ms"]
+        # The public adapter exposes trade totals but no local order-flow columns.
+        required = ("quote_volume", "num_trades")
+        if max_age_bars is None:
+            max_age_bars = 1
+    elif args.input:
         payload = json.loads(args.input.read_text(encoding="utf-8"))
     else:
         if not dsn:
@@ -648,10 +722,19 @@ def audit_once(args: argparse.Namespace, *, dsn: str) -> dict[str, Any]:
         required_fields=required,
         min_coverage=args.min_coverage,
         rest_fetcher=rest_fetcher,
-        max_age_bars=args.max_age_bars,
-        as_of_ms=args.as_of_ms,
-        formula_check=not args.no_formula_check,
+        max_age_bars=max_age_bars,
+        as_of_ms=as_of_ms,
+        formula_check=not (args.no_formula_check or public),
     )
+    report["source"] = source_name(args)
+    if public:
+        report["exchange_time_ms"] = as_of_ms
+        if payload.get("source_error"):
+            report["source_error"] = payload["source_error"]
+            report["last_error"] = payload["source_error"]["code"]
+            if not report["dataset_count"]:
+                report["errors"] = ["public_source_unavailable"]
+            report["ok"] = False
     if args.output and not getattr(args, "watch", False):
         _write_json(args.output, report)
     if args.persist:
@@ -661,44 +744,48 @@ def audit_once(args: argparse.Namespace, *, dsn: str) -> dict[str, Any]:
     return report
 
 
-def run_watch(args: argparse.Namespace, *, dsn: str, cycles: int | None = None,
+def run_watch(args: argparse.Namespace, *, dsn: str | None = None, cycles: int | None = None,
               audit: Callable[[], dict[str, Any]] | None = None,
               sleep: Callable[[float], None] = time.sleep) -> int:
     """Re-audit on an interval and publish a status document each cycle."""
-    require_integrity_monitor_gate()
-    if args.interval <= 0:
+    if not math.isfinite(args.interval) or args.interval <= 0:
         raise ValueError("--interval must be positive")
+    source = source_name(args)
     audit = audit or (lambda: audit_once(args, dsn=dsn))
     completed = 0
     last_success = None
     if args.status_document and args.status_document.exists():
         with suppress(OSError, ValueError):
             previous = json.loads(args.status_document.read_text(encoding="utf-8"))
-            last_success = previous.get("last_success_at_utc")
+            if isinstance(previous, dict) and previous.get("source") == source:
+                last_success = previous.get("last_success_at_utc")
     while cycles is None or completed < cycles:
+        start_clock = time.monotonic()
         last_error = None
         started = datetime.now(timezone.utc).isoformat()
         try:
             report = audit()
         except Exception as exc:  # a failed cycle must stay visible, not silent
             last_error = f"{type(exc).__name__}"
-            report = {"ok": False, "error_count": 1, "dataset_count": 0, "datasets": [],
+            report = {"method": METHOD, "ok": False, "error_count": 1, "dataset_count": 0, "datasets": [],
                       "errors": ["audit_failed"], "last_error": last_error}
         candidate_success = report.get("generated_at_utc") or datetime.now(timezone.utc).isoformat()
-        report.update(started_at_utc=started, finished_at_utc=datetime.now(timezone.utc).isoformat(),
-                      last_success_at_utc=last_success)
+        report.update(source=source, started_at_utc=started,
+                      finished_at_utc=datetime.now(timezone.utc).isoformat(),
+                      last_success_at_utc=candidate_success if report.get("ok") else last_success)
         if getattr(args, "output", None):
             try:
                 _write_json(args.output, report)
             except (OSError, ValueError, TypeError):
                 last_error = "report_publication_failed"
                 report["ok"] = False
+                report["last_success_at_utc"] = last_success
                 report["last_error"] = last_error
                 report["error_count"] = int(report.get("error_count") or 0) + 1
                 report.setdefault("errors", []).append(last_error)
+        # 巡检结果与状态文件写入分开记录。已成功发布的报告不能因心跳写入失败而丢失。
         if report.get("ok"):
             last_success = candidate_success
-            report["last_success_at_utc"] = last_success
         completed += 1
         status = compact_status(report, cycles=completed, interval=args.interval,
                                 last_error=last_error)
@@ -708,28 +795,30 @@ def run_watch(args: argparse.Namespace, *, dsn: str, cycles: int | None = None,
             except (OSError, ValueError, TypeError):
                 # stdout remains the independent structured heartbeat if the
                 # status disk is unavailable. Do not abandon future cycles.
-                status.update(ok=False, last_error="status_publication_failed")
+                status.update(ok=False, last_error="status_publication_failed",
+                              last_success_at_utc=last_success)
                 status["error_count"] += 1
+        # Keep the per-series detail in the atomic status file, not the service log.
+        if source == PUBLIC_SOURCE and args.status_document:
+            status.pop("datasets")
         print(json.dumps(status, ensure_ascii=False), flush=True)
         if cycles is not None and completed >= cycles:
-            break
-        sleep(args.interval)
+            return 0 if status["ok"] else 1
+        delay = args.interval - (time.monotonic() - start_clock)
+        sleep(delay if delay > 0 else args.interval)
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    # A managed service inherits the project environment, but a direct CLI run
-    # should not fail only because ``.env`` was not exported by hand.
-    with suppress(Exception):
-        from runtime_config import load_environment
-        load_environment(Path(__file__).resolve().parents[1])
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, help="offline JSON snapshot; otherwise read PostgreSQL")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--input", type=Path, help="offline JSON snapshot")
+    inputs.add_argument("--binance-public", action="store_true",
+                        help="read only live public USD-M trade and mark candles")
     parser.add_argument("--schema", default="quant")
     parser.add_argument("--pair", action="append", dest="pairs")
     parser.add_argument("--timeframe", action="append", dest="timeframes")
-    parser.add_argument("--window-bars", type=int, default=750, help="recent database audit window per dataset")
+    parser.add_argument("--window-bars", type=int, help="bars per series (public 48, PostgreSQL 750)")
     parser.add_argument("--full-history", action="store_true", help="explicit exhaustive historical audit")
     parser.add_argument("--query-timeout", type=float, default=10, help="per-dataset PostgreSQL timeout seconds")
     parser.add_argument("--dataset-policy", type=Path, help="explicit dataset roles, sources and requirements")
@@ -758,6 +847,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="stop after this many cycles (testing and one-shot batches)")
     args = parser.parse_args(argv)
     try:
+        if args.window_bars is None:
+            args.window_bars = 48 if args.binance_public else 750
+        if args.binance_public and (
+            args.persist or args.rest or args.full_history or args.as_of_ms is not None
+            or args.dataset_policy or args.required_fields or args.pairs or args.timeframes
+            or args.window_bars > 200
+        ):
+            raise ValueError("unsupported public audit options")
         if args.window_bars < 1 or args.query_timeout <= 0:
             raise ValueError("window bars and query timeout must be positive")
         if not 0 <= args.min_coverage <= 1:
@@ -770,14 +867,23 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--rest-limit must be between 1 and 1500")
         if args.max_cycles is not None and args.max_cycles < 1:
             raise ValueError("--max-cycles must be positive")
-        dsn = os.getenv("QUANT_DATABASE_URL", "")
         if args.watch:
-            return run_watch(args, dsn=dsn, cycles=args.max_cycles)
-        report = audit_once(args, dsn=dsn)
-        print(json.dumps({"method": METHOD, "ok": report["ok"],
+            if args.binance_public:
+                with public_watch_lock():
+                    return run_watch(args, cycles=args.max_cycles)
+            return run_watch(args, cycles=args.max_cycles)
+        report = audit_once(args)
+        print(json.dumps({"method": METHOD, "source": report["source"], "ok": report["ok"],
                           "dataset_count": report["dataset_count"], "error_count": report["error_count"],
+                          **({"source_error": report["source_error"]} if report.get("source_error") else {}),
                           "output": str(args.output) if args.output else None}, ensure_ascii=False))
         return 0 if report["ok"] else 1
+    except BlockingIOError:
+        print("Public candle watcher already running.", file=sys.stderr)
+        return 1
+    except IntegrityGateError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"Candle integrity audit failed ({type(exc).__name__}); verify local input/configuration.", file=sys.stderr)
         return 1

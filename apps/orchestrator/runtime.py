@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from decimal import Decimal
 from typing import Any
 
@@ -118,17 +119,35 @@ async def run_dry_cycle(config: RuntimeConfig) -> tuple[dict[str, Any], int]:
         store.close()
 
 
-async def run_dry_scheduler(config: RuntimeConfig) -> int:
-    orchestrator, store = build_dry_run_orchestrator(config)
+async def schedule(action, interval: int, *, clock=time.time, sleep=asyncio.sleep) -> int:
+    """One in-flight cycle, bounded retry delays, aligned wall-clock wakeups."""
+    failures = 0
     try:
         while True:
-            result = await orchestrator.run_once()
-            print(json.dumps(_json_value(_result_payload(result)), ensure_ascii=False), flush=True)
-            await asyncio.sleep(orchestrator.interval_seconds)
+            started = clock()
+            try:
+                async with asyncio.timeout(min(interval, 300)):
+                    payload = await action()
+            except Exception as exc:
+                payload = {"status": "blocked", "reasons": [type(exc).__name__]}
+            now = clock()
+            retry = payload["status"] == "blocked" and "region_unavailable" not in payload.get("reasons", ())
+            failures = min(failures+1, 6) if retry else 0
+            delay = interval - (now - 5) % interval
+            if failures:
+                delay = min(delay, 5 * 2 ** (failures-1))
+            print(json.dumps({**payload, "elapsed_seconds": round(now-started, 2),
+                              "retry_in_seconds": round(delay, 2)},ensure_ascii=False),flush=True)
+            await sleep(delay)
     except asyncio.CancelledError:
         return 0
-    finally:
-        store.close()
+
+
+async def run_dry_scheduler(config: RuntimeConfig) -> int:
+    async def action():
+        payload, _ = await run_dry_cycle(config)
+        return payload
+    return await schedule(action, config.strategy.rebalance_interval_minutes*60)
 
 
 __all__ = ["build_dry_run_orchestrator", "run_dry_cycle", "run_dry_scheduler"]

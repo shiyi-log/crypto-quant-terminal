@@ -14,6 +14,42 @@
 
 `health` 表示 HTTP 进程可响应。`readiness` 还要求上游行情已连接且运行状态允许交易。默认配置和当前未组装的 Paper、Demo 执行与对账服务都会令 readiness 失败。Binance 公共接口被地区限制、超时或数据质量门失败时，也不能进入交易决策状态。
 
+## macOS 公开行情完整性巡检
+
+运行包包含巡检工具，安装后需手动启动或自行配置定时任务。已配置的用户级 LaunchAgent `com.quant.candle-integrity` 登录后运行。它独立于 supervisor、API 和 R11 watchdog。工作目录为项目根目录，执行下面的命令。已加载服务时请直接查看状态，第二个公开行情 watcher 会因单实例锁退出。
+
+```bash
+./.venv/bin/python -u tools/check_candle_integrity.py \
+  --watch --binance-public --interval 300 --window-bars 48 \
+  --output logs/candle-integrity-public/report.json \
+  --status-document logs/candle-integrity-public/status.json
+```
+
+每轮以同一个 Binance USD-M 交易所时间为准，按项目规则重新选取候选合约。默认取上市满 90 天、24 小时成交额排名前 50 的 USDT 永续合约。逐一检查 15 分钟、1 小时、4 小时、日线的成交价和标记价，各取最近 48 根已收盘 K 线。正常覆盖 400 组、19,200 根。检查项包括时间对齐、窗口首尾及内部缺失、重复、收盘新鲜度，以及成交价序列的成交额和成交笔数。该模式不验证本地入库、资金费率和旧库的订单流衍生字段，也不访问账户或自动补数据。
+
+每轮重新读取 `auth/gates.json` 中 `integrity.monitor_enabled` 的 `current_value`。文件或该键缺省时沿用原默认值 true。显式关闭或无法解析时本轮失败，下一轮重查。公开行情还遵守 `QUANT_CONFIG_FILE` 或项目根目录 `config.toml` 的 `market_data.enabled`。公开源失败时记录故障并等待下一轮，不切换来源。省略 `--binance-public` 和 `--input` 会选择旧 PostgreSQL 模式，连接配置优先取环境变量，其次读取项目 `.env`。
+
+```bash
+launchctl print "gui/$(id -u)/com.quant.candle-integrity"
+cat logs/candle-integrity-public/status.json
+# 若已将标准输出重定向至 cycles.jsonl，可查看连续两轮
+tail -n 2 logs/candle-integrity-public/cycles.jsonl
+```
+
+检查同一 PID 的 `cycles` 是否递增，进程重启后轮次从 1 开始。验证连续采集时，查看相邻两轮的 `source=binance_usdm_public`、`ok=true` 和递增的 `exchange_time_ms`。默认配置下每轮应有 400 组、19,200 根，且 `failed_dataset_count`、`missing_closed_rows`、`gap_count` 和 `duplicate_timestamp_count` 均为 0。连续两轮可能落在同一根 15 分钟 K 线内。
+
+上游请求失败时，查看 `status.json` 的 `last_error` 和 `source_error`。后者记录错误码、HTTP 状态、接口路径和本次请求的尝试次数。若请求交易所时间时收到 HTTP 451，巡检会记录 `region_unavailable`、`exchange_time_ms=null` 和 `ok=false`。此时没有可供检查的数据，0 组、0 根和 0 个缺口不能证明行情完整。`last_success_at_utc` 保留同一来源上次成功的时间。若采集中途失败，可在 `report.json` 查看各组的 `read_error`、`errors` 和窗口范围。
+
+巡检遇到连接重置、超时、不完整响应或部分 5xx 时，单次请求最多重试一次。遇到 HTTP 451（地区受限）、418（IP 封禁）、429（限流）或 TLS 证书错误时，停止发送本轮排队的请求。常驻进程会在下一轮重新检查同一来源，不需要另启进程。
+
+要回滚常驻配置，只卸载该服务并将配置移出自动加载目录，保留报告和日志。恢复时将同一份 plist 移回并通过 `launchctl bootstrap` 加载。
+
+```bash
+agent="$HOME/Library/LaunchAgents/com.quant.candle-integrity.plist"
+backup="$(mktemp -d "$HOME/quant-candle-rollback.XXXXXXXX")"
+launchctl bootout "gui/$(id -u)/com.quant.candle-integrity" && mv "$agent" "$backup/"
+```
+
 ## systemd
 
 将 `ops/quant-api.service` 和 `ops/quant-supervisor.service` 复制到 `/etc/systemd/system/`，将配置复制到 `/etc/quant-terminal/config.toml`，并为运行用户创建 `/var/lib/quant-terminal` 和 `/var/log/quant-terminal`。服务文件使用 `127.0.0.1`，不会直接暴露公网。

@@ -26,9 +26,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tools.run_r11_vol_risk_premium import DAY_MS, END_MS, HEDGE_FEE_GRID_BPS, OPTION_SPREAD_GRID, sha256_file
-from tools.run_r11_vol_risk_premium import VAR_NOTIONAL, finite_positive
-from tools.run_r11_portfolio import SOURCE_POSITIONS
+from tools.run_r11_vol_risk_premium import DAY_MS, sha256_file  # noqa: E402
+from tools.run_r11_vol_risk_premium import VAR_NOTIONAL, finite_positive  # noqa: E402
+from tools.run_r11_portfolio import SOURCE_POSITIONS  # noqa: E402
 
 SPEC_PATH = ROOT / "research_multi_strategy/R11_CONDITIONAL_T031_20261025.md"
 T023_SPEC_PATH = ROOT / "research_multi_strategy/R11_VOL_RISK_PREMIUM_T023_20261024.md"
@@ -158,7 +158,6 @@ def run(output: Path = OUTPUT_DEFAULT, *, asset: str = PRIMARY_ASSET) -> dict[st
     output.mkdir(parents=True, exist_ok=True)
     candidates = load_candidates(asset=asset)
     decisions = decision_log(candidates)
-    selected = [row for row, decision in zip(candidates, decisions) if decision["decision"] == "enter"]
     selected_rows = []
     for row, decision in zip(candidates, decisions):
         if decision["decision"] == "enter":
@@ -250,7 +249,7 @@ def _fetch_dvol_hourly(start_ms: int, end_ms: int, *, fetcher: Any = None) -> tu
         urls.append(url)
         if fetcher is None:
             req = urllib.request.Request(url, headers={"User-Agent": "r11-conditional/1.1"})
-            with urllib.request.urlopen(req, timeout=60) as response:
+            with urllib.request.urlopen(req, timeout=12) as response:
                 payload = response.read()
         else:
             payload = fetcher(url)
@@ -288,32 +287,28 @@ def live_entry_gate(now_ms: int, output: Path, *, fetcher: Any = None) -> dict[s
         if ts_i % DAY_MS == 0 and math.isfinite(iv_f) and iv_f > 0:
             existing_hourly[ts_i] = iv_f
 
+    # Cached observations may supply the trailing window, never the current decision.
+    daily = {ts: iv for ts, iv in existing_hourly.items() if ts < now_ms}
     start = now_ms - (TRAILING_DAYS + 2) * DAY_MS
-    # Deribit's public endpoint occasionally resets a single hourly page.
-    # Retry the whole paged fetch before failing the daily gate.
-    last_exc: Exception | None = None
+    # Older observations can mask holes in the latest 252 UTC daily closes.
+    last_day = ((now_ms - 1) // DAY_MS) * DAY_MS
+    if all(last_day - i * DAY_MS in daily for i in range(TRAILING_DAYS)):
+        start = last_day
+    urls = []
+    failure = None
     for attempt in range(3):
         try:
-            hourly, urls = _fetch_dvol_hourly(start, now_ms, fetcher=fetcher)
-            break
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            if attempt == 2:
-                raise
-            time.sleep(2 * (attempt + 1))
-    else:  # pragma: no cover
-        raise RuntimeError("DVOL fetch failed") from last_exc
-    # Deribit publishes the 00:00 close with a short delay.  At an exact
-    # boundary run the page can succeed while the current day's 00:00 row is
-    # still absent; poll briefly before declaring the decision unknown.
-    for poll in range(9):
-        existing_hourly.update(hourly)
-        daily = {ts: iv for ts, iv in existing_hourly.items() if ts <= now_ms and ts % DAY_MS == 0}
-        current = daily.get(now_ms)
-        if current is not None or now_ms % DAY_MS != 0 or poll == 8:
-            break
-        time.sleep(15)
-        hourly, urls = _fetch_dvol_hourly(start, now_ms, fetcher=fetcher)
+            hourly, fetched = _fetch_dvol_hourly(start, now_ms, fetcher=fetcher)
+            urls.extend(fetched)
+            daily.update({ts: iv for ts, iv in hourly.items() if ts <= now_ms and ts % DAY_MS == 0})
+            failure = None
+            if now_ms in daily or now_ms % DAY_MS:
+                break
+            start = now_ms - DVOL_HOUR_MS
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            failure = type(exc).__name__
+        if attempt < 2:
+            time.sleep(2 ** (attempt + 1))
     # Only the 00:00 UTC 1h close is an entry-day observation.  This produces
     # spacing exactly DAY_MS and makes the 252-day requirement auditable.
     rows = [{"timestamp": ts, "iv": daily[ts]} for ts in sorted(daily)]
@@ -324,7 +319,7 @@ def live_entry_gate(now_ms: int, output: Path, *, fetcher: Any = None) -> dict[s
     median = statistics.median(prior) if len(prior) == TRAILING_DAYS else None
     decision = "enter" if current is not None and median is not None and current >= median else ("skipped_low_iv" if current is not None and median is not None else "unknown")
     span_days = ((rows[-1]["timestamp"] - rows[0]["timestamp"]) // DAY_MS) if len(rows) >= 2 else 0
-    return {"entry_dvol_1h": current, "trailing_252d_median": median, "decision": decision,
+    return {"fetch_error": failure, "entry_dvol_1h": current, "trailing_252d_median": median, "decision": decision,
             "history_rows": len(rows), "history_spacing_ms": DAY_MS, "history_span_days": span_days,
             "daily_observation_policy": "one exact 00:00 UTC 1h close per day", "urls": urls,
             "url": urls[-1] if urls else _dvol_url(start, now_ms)}

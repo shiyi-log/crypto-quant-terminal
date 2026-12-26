@@ -54,6 +54,29 @@ def test_parses_trade_and_mark_klines_without_floating_point_conversion():
     ]
 
 
+def test_mark_kline_uses_close_time_after_ignored_volume_in_full_response():
+    transport = FakeTransport({"/fapi/v1/markPriceKlines": [[
+        1_800_000_000_000, "1", "1.3", "0.9", "1.2", "0",
+        1_800_000_899_999, "0", 0, "0", "0", "0",
+    ]]})
+    source = BinanceUsdMSource(transport)
+    mark, = asyncio.run(source.candles(
+        "BTCUSDT", "15m", mark_price=True, now_ms=1_800_000_899_999,
+    ))
+    assert mark.close_time_ms == 1_800_000_899_999
+    assert not mark.is_closed
+    assert mark.kind == "mark" and mark.base_volume == Decimal("0")
+    assert mark.quote_volume is None and mark.trade_count is None
+
+
+def test_rejects_truncated_mark_kline_instead_of_guessing_the_close_time():
+    transport = FakeTransport({"/fapi/v1/markPriceKlines": [[
+        1_800_000_000_000, "1", "1.3", "0.9", "1.2", 1_800_000_899_999, "0",
+    ]]})
+    with pytest.raises(ValueError, match="invalid shape"):
+        asyncio.run(BinanceUsdMSource(transport).candles("BTCUSDT", "15m", mark_price=True))
+
+
 def test_public_adapter_reads_mark_funding_and_current_lifecycle_filters():
     now = 1_800_000_000_000
     transport = FakeTransport({
@@ -90,11 +113,53 @@ def test_public_adapter_reads_mark_funding_and_current_lifecycle_filters():
     assert mark.index_price == Decimal("2500.00")
     assert mark.last_funding_rate == Decimal("-0.0001")
     assert funding[0].rate == Decimal("0.000125")
+    assert ("/fapi/v1/fundingRate", {"symbol": "ETHUSDT", "limit": 1}) in transport.calls
     assert manifest.contracts[0].onboard_time_ms == now - 100 * 86_400_000
     assert manifest.contracts[0].tick_size == Decimal("0.01")
     assert manifest.contracts[0].quantity_step == Decimal("0.001")
     assert manifest.contracts[0].min_notional == Decimal("5")
     assert all(path.startswith("/fapi/v1/") for path, _ in transport.calls)
+
+
+@pytest.mark.parametrize(("bounds", "expected"), [
+    ({"start_time_ms": 0}, {"startTime": 0}),
+    ({"end_time_ms": 1_800_000_000_000}, {"endTime": 1_800_000_000_000}),
+    ({"start_time_ms": 1_800_000_000_000, "end_time_ms": 1_800_000_000_000},
+     {"startTime": 1_800_000_000_000, "endTime": 1_800_000_000_000}),
+])
+def test_funding_history_forwards_only_supplied_inclusive_bounds(bounds, expected):
+    transport = FakeTransport({"/fapi/v1/fundingRate": [{
+        "symbol": "ETHUSDT", "fundingTime": 1_800_000_000_000,
+        "fundingRate": "-0.000125", "markPrice": "2499.99",
+    }]})
+    rows = asyncio.run(BinanceUsdMSource(transport).funding_rates("ETHUSDT", limit=1000, **bounds))
+    assert rows[0].rate == Decimal("-0.000125")
+    assert transport.calls == [
+        ("/fapi/v1/fundingRate", {"symbol": "ETHUSDT", "limit": 1000, **expected}),
+    ]
+
+
+@pytest.mark.parametrize(("start", "end"), [
+    (-1, None), (None, -1), (True, None), (None, 1.5), (2, 1),
+])
+def test_funding_history_rejects_invalid_bounds_before_request(start, end):
+    transport = FakeTransport({"/fapi/v1/fundingRate": []})
+    with pytest.raises(ValueError):
+        asyncio.run(BinanceUsdMSource(transport).funding_rates(
+            "ETHUSDT", start_time_ms=start, end_time_ms=end,
+        ))
+    assert transport.calls == []
+
+
+@pytest.mark.parametrize("funding_time", [99, 201])
+def test_funding_history_rejects_observations_outside_requested_range(funding_time):
+    transport = FakeTransport({"/fapi/v1/fundingRate": [{
+        "symbol": "ETHUSDT", "fundingTime": funding_time, "fundingRate": "-0.000125",
+    }]})
+    with pytest.raises(ValueError, match="outside"):
+        asyncio.run(BinanceUsdMSource(transport).funding_rates(
+            "ETHUSDT", start_time_ms=100, end_time_ms=200,
+        ))
 
 
 @pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity", None, True])
@@ -177,3 +242,86 @@ def test_live_observation_fetch_time_records_receipt_after_transport():
     assert mark.fetched_at_ms == start + 1_000
     assert funding.fetched_at_ms == start + 1_500
     assert mark.event_time_ms == start + 900
+
+
+class PublicSession:
+    """Provide only the HTTP boundary. Run real transport parsing and retry logic."""
+
+    def __init__(self, *results):
+        self.results = iter(results)
+        self.paths = []
+
+    def get(self, path, **kwargs):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+
+        self.paths.append(path)
+
+        @asynccontextmanager
+        async def response():
+            result = next(self.results)
+            if isinstance(result, BaseException):
+                raise result
+
+            async def read():
+                return b"upstream detail"
+
+            async def payload():
+                return {"serverTime": 1800000000000}
+
+            yield SimpleNamespace(status=result, headers={}, read=read, json=payload,
+                                  raise_for_status=lambda: None)
+
+        return response()
+
+
+@pytest.mark.parametrize("status,code", [
+    (418, "ip_banned"), (429, "rate_limited"), (451, "region_unavailable"),
+])
+def test_public_access_denial_stops_immediately_without_retry(status, code):
+    from packages.market_data.binance import PublicDataUnavailable
+
+    transport = AiohttpPublicTransport(retries=2)
+    session = transport._session = PublicSession(status, 200)
+    with pytest.raises(PublicDataUnavailable) as caught:
+        asyncio.run(BinanceUsdMSource(transport).server_time())
+    assert session.paths == ["/fapi/v1/time"]
+    assert caught.value.code == code and caught.value.status == status
+    assert caught.value.attempts == 1
+
+
+@pytest.mark.parametrize("failure", [ConnectionResetError("private"), TimeoutError("private"), 503])
+def test_public_get_recovers_transient_failure_on_same_endpoint(failure):
+    transport = AiohttpPublicTransport(retries=1)
+    session = transport._session = PublicSession(failure, 200)
+    assert asyncio.run(BinanceUsdMSource(transport).server_time()) == 1800000000000
+    assert session.paths == ["/fapi/v1/time", "/fapi/v1/time"]
+
+
+def test_exhausted_connector_resets_report_only_safe_details():
+    import aiohttp
+    from packages.market_data.binance import PublicDataUnavailable
+
+    transport = AiohttpPublicTransport(retries=1)
+    reset = aiohttp.ClientConnectorError(None, ConnectionResetError(54, "private"))
+    session = transport._session = PublicSession(reset, reset, 200)
+    with pytest.raises(PublicDataUnavailable) as caught:
+        asyncio.run(BinanceUsdMSource(transport).server_time())
+    assert caught.value.status is None
+    assert caught.value.code == "connection_reset"
+    assert caught.value.attempts == len(session.paths) == 2
+    assert "private" not in str(caught.value)
+
+
+def test_certificate_error_is_not_retried_as_a_reset():
+    import ssl
+    import aiohttp
+    from packages.market_data.binance import PublicDataUnavailable
+
+    transport = AiohttpPublicTransport(retries=1)
+    cert = aiohttp.ClientConnectorCertificateError(None, ssl.CertificateError("private"))
+    session = transport._session = PublicSession(cert, 200)
+    with pytest.raises(PublicDataUnavailable) as caught:
+        asyncio.run(BinanceUsdMSource(transport).server_time())
+    assert caught.value.code == "tls_error"
+    assert caught.value.attempts == len(session.paths) == 1

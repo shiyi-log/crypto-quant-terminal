@@ -12,18 +12,22 @@ import {
   getQuantRisk,
   getQuantSignals,
   getQuantUniverse,
-  type QuantAccount,
-  type QuantHealth,
-  type QuantPortfolio,
-  type QuantRisk,
-  type QuantSignal,
-  type QuantSignals,
-  type QuantUniverseItem,
+} from '#/api/quant';
+import type {
+  QuantAccount,
+  QuantHealth,
+  QuantPortfolio,
+  QuantRisk,
+  QuantSignal,
+  QuantSignals,
+  QuantUniverse,
 } from '#/api/quant';
 
+import { marketAccessMessage } from './market-status';
 import SignalField from './signal-field.vue';
 
 const router = useRouter();
+const quantMark = `${import.meta.env.BASE_URL}quant-mark.svg`;
 const timeframes = [
   { key: '15m', label: '15 分钟' },
   { key: '1h', label: '1 小时' },
@@ -37,7 +41,7 @@ function makeState<T>(): LoadState<T> {
 }
 
 const account = ref(makeState<QuantAccount>());
-const universe = ref(makeState<{ items?: QuantUniverseItem[]; source?: string; as_of_ms?: number }>());
+const universe = ref(makeState<QuantUniverse>());
 const signals = ref(makeState<QuantSignals>());
 const portfolio = ref(makeState<QuantPortfolio>());
 const risk = ref(makeState<QuantRisk>());
@@ -70,13 +74,17 @@ async function loadInto<T>(state: LoadState<T>, request: () => Promise<T>) {
 async function refreshSnapshot() {
   if (refreshing.value) return;
   refreshing.value = true;
-  await Promise.all([
-    loadInto(account.value, getQuantAccount),
+  health.value = makeState<QuantHealth>();
+  // 健康接口只读取缓存，在交易池与信号共用的采集任务结束后再取本轮状态。
+  const market = Promise.all([
     loadInto(universe.value, getQuantUniverse),
     loadInto(signals.value, getQuantSignals),
+  ]);
+  await Promise.all([
+    loadInto(account.value, getQuantAccount),
     loadInto(portfolio.value, getQuantPortfolio),
     loadInto(risk.value, getQuantRisk),
-    loadInto(health.value, getQuantHealth),
+    market.then(() => loadInto(health.value, getQuantHealth)),
     loadInto(activity.value, () => getQuantCollection('orders')),
   ]);
   lastRefresh.value = Date.now();
@@ -93,19 +101,35 @@ const signalRows = computed(() => signals.value.data?.items ?? []);
 const universeRows = computed(() => universe.value.data?.items ?? []);
 const targetRows = computed(() => portfolio.value.data?.targets ?? []);
 const signalsUnavailable = computed(() => signals.value.data?.status === 'unavailable');
-const portfolioUnavailable = computed(() => portfolio.value.data?.status === 'unavailable');
+const marketMessage = computed(() =>
+  marketAccessMessage(signals.value.data?.error) ||
+  marketAccessMessage(universe.value.data?.error) ||
+  marketAccessMessage(health.value.data?.market_data),
+);
+const portfolioKnown = computed(() =>
+  !portfolio.value.loading &&
+  Array.isArray(portfolio.value.data?.targets) &&
+  !['unavailable', 'unknown', 'not_configured'].includes(portfolio.value.data?.status ?? ''),
+);
+const marketConnection = computed(() => {
+  if (health.value.loading) return '检查中';
+  if (health.value.data?.connected === true) return '已连接';
+  if (health.value.data?.connected === false) return '不可用';
+  return '状态未知';
+});
 const visualSignals = computed(() =>
   signalRows.value.filter(
     (item): item is QuantSignal & { symbol: string; score: string; side: 'long' | 'short' | 'flat'; rank: number } =>
       Boolean(item.symbol) && item.score !== undefined && typeof item.rank === 'number' && ['long', 'short', 'flat'].includes(item.side ?? ''),
   ),
 );
-const visualTargets = computed(() =>
-  targetRows.value.filter(
+const visualTargets = computed(() => {
+  if (!portfolioKnown.value) return null;
+  return targetRows.value.filter(
     (item): item is NonNullable<typeof item> & { symbol: string; notional: string; side: 'long' | 'short' } =>
       Boolean(item.symbol) && item.notional !== undefined && ['long', 'short'].includes(item.side ?? ''),
-  ),
-);
+  );
+});
 const source = computed(() => {
   const sources = [...new Set(
     [account.value.data?.source, signals.value.data?.source, universe.value.data?.source, portfolio.value.data?.source]
@@ -138,6 +162,11 @@ const dayChangePercent = computed(() => {
 });
 const selectedMarket = computed(() => universeRows.value.find((item) => item.symbol === focused.value));
 const selectedSignal = computed(() => signalRows.value.find((item) => item.symbol === focused.value));
+const selectedNotional = computed(() => {
+  if (!portfolioKnown.value) return '未知';
+  const notional = targetRows.value.find((item) => item.symbol === focused.value)?.notional;
+  return notional ? `${formatMoney(notional)} USDT` : '暂无目标';
+});
 const currentTimeframeReturn = computed(() => selectedMarket.value?.returns_by_timeframe?.[timeframe.value]);
 const currentTimeframeVol = computed(() => selectedMarket.value?.vol_by_timeframe?.[timeframe.value]);
 const freshness = computed(() => {
@@ -148,7 +177,7 @@ const freshness = computed(() => {
     portfolio.value.data?.as_of_ms,
     risk.value.data?.as_of_ms,
   ].filter((timestamp): timestamp is number => typeof timestamp === 'number');
-  return timestamps.length ? Math.max(0, Date.now() - Math.min(...timestamps)) : null;
+  return timestamps.length > 0 ? Math.max(0, Date.now() - Math.min(...timestamps)) : null;
 });
 const sourceLabel = computed(() => {
   if (source.value === 'synthetic') return '合成数据 · 联调中';
@@ -206,8 +235,12 @@ function openFocusedDetail() {
   }
 }
 
-const sideLabel = (side?: string) =>
-  side === 'long' ? '做多' : side === 'short' ? '做空' : side === 'flat' ? '观望' : '未知';
+function sideLabel(side?: string) {
+  if (side === 'long') return '做多';
+  if (side === 'short') return '做空';
+  if (side === 'flat') return '观望';
+  return '未知';
+}
 
 onMounted(() => void refreshSnapshot());
 </script>
@@ -216,7 +249,7 @@ onMounted(() => void refreshSnapshot());
   <div class="quant-shell">
     <header class="topbar">
       <div class="brand">
-        <img src="/quant-mark.svg" alt="" />
+        <img :src="quantMark" alt="" />
         <div><strong>QUANT / TERMINAL</strong><span>横截面强弱 · 组合监控</span></div>
       </div>
       <div class="topbar-right">
@@ -280,11 +313,11 @@ onMounted(() => void refreshSnapshot());
               <button class="motion-toggle" :aria-pressed="paused" @click="paused = !paused">{{ paused ? '恢复动效' : '暂停动效' }}</button>
             </div>
           </header>
-          <div v-if="signals.loading || portfolio.loading" class="field-state">正在读取信号与目标组合…</div>
-          <div v-else-if="signals.error || portfolio.error || signalsUnavailable || portfolioUnavailable" class="field-state field-state--error">
+          <div v-if="signals.loading || universe.loading" class="field-state">正在读取行情与信号…</div>
+          <div v-else-if="signals.error || universe.error || signalsUnavailable || universe.data?.status === 'unavailable'" class="field-state field-state--error">
             <IconifyIcon icon="lucide:wifi-off" />
             <strong>市场数据暂不可用</strong>
-            <span>{{ signals.error || portfolio.error || '公共行情接口未返回可用快照' }}</span>
+            <span>{{ marketMessage || signals.error || universe.error || '公共行情接口未返回可用快照' }}</span>
             <button @click="refreshSnapshot">重新连接</button>
           </div>
           <SignalField
@@ -315,15 +348,17 @@ onMounted(() => void refreshSnapshot());
               <div class="detail-row"><span>{{ timeframe }} 收益</span><strong :class="Number(currentTimeframeReturn) > 0 ? 'positive' : Number(currentTimeframeReturn) < 0 ? 'negative' : ''">{{ formatDecimalPercent(currentTimeframeReturn) }}</strong></div>
               <div class="detail-row"><span>{{ timeframe }} 波动率</span><strong>{{ formatDecimalPercent(currentTimeframeVol) }}</strong></div>
               <div class="detail-row"><span>信号分数 / 排名</span><strong>{{ selectedSignal?.score ?? '未知' }} <small>· #{{ selectedSignal?.rank ?? '—' }}</small></strong></div>
-              <div class="detail-row"><span>候选名义价值</span><strong>{{ targetRows.find((item) => item.symbol === focused)?.notional ? `${formatMoney(targetRows.find((item) => item.symbol === focused)?.notional)} USDT` : '暂无目标' }}</strong></div>
+              <div class="detail-row"><span>候选名义价值</span><strong>{{ selectedNotional }}</strong></div>
               <button class="detail-action" @click="openFocusedDetail">查看信号记录 <span>→</span></button>
             </div>
             <p v-if="universe.error" class="inline-error">行情快照不可用：{{ universe.error }}</p>
           </article>
 
           <article class="panel health-panel">
-            <header class="panel-heading"><div><h2>连接与数据新鲜度</h2><p>只读服务状态 · 最近快照</p></div><IconifyIcon :icon="health.data?.status === 'ok' ? 'lucide:wifi' : 'lucide:wifi-off'" :class="health.data?.status === 'ok' ? 'health-ok' : 'health-down'" /></header>
-            <div class="health-row"><span>量化 API</span><strong :class="health.data?.status === 'ok' ? 'positive' : ''">{{ health.loading ? '检查中' : health.error ? '未连接' : health.data?.status === 'ok' ? '已连接' : health.data?.status ?? '状态未知' }}</strong></div>
+            <header class="panel-heading"><div><h2>连接与数据新鲜度</h2><p>只读服务状态 · 最近快照</p></div><IconifyIcon :icon="health.data?.connected ? 'lucide:wifi' : 'lucide:wifi-off'" :class="health.data?.connected ? 'health-ok' : 'health-down'" /></header>
+            <div class="health-row"><span>量化 API</span><strong>{{ health.loading ? '检查中' : health.error ? '未连接' : health.data ? '已连接' : '状态未知' }}</strong></div>
+            <div class="health-row"><span>公共行情</span><strong :class="health.data?.connected ? 'positive' : 'warning'">{{ marketConnection }}</strong></div>
+            <div v-if="health.data?.status === 'degraded'" class="health-row"><span>服务状态</span><strong class="warning">部分功能受限</strong></div>
             <div class="health-row"><span>市场与账户数据</span><strong :class="freshness !== null && freshness < 90_000 ? 'positive' : 'warning'">{{ formatAge(freshness) }}</strong></div>
             <div class="health-row"><span>账户仓位</span><strong>{{ account.data?.positions === null || account.data?.positions === undefined ? '未知' : `${positionsCount} 个` }}</strong></div>
             <div class="health-row"><span>开仓单状态</span><strong>{{ activity.loading ? '读取中' : activity.error || activity.data?.status === 'not_configured' ? '未知' : activity.data?.items ? `${(activity.data.items as unknown[]).length} 笔订单` : '未知' }}</strong></div>
@@ -338,6 +373,7 @@ onMounted(() => void refreshSnapshot());
           <header class="panel-heading"><div><h2>多空目标</h2><p>来自组合目标快照，不代表已成交持仓</p></div><button class="text-button" @click="go('/quant/portfolio')">全部目标 <span>↗</span></button></header>
           <div v-if="portfolio.loading" class="inline-state">正在读取组合目标…</div>
           <div v-else-if="portfolio.error" class="inline-state inline-state--error">读取失败：{{ portfolio.error }}</div>
+          <div v-else-if="!portfolioKnown" class="inline-state">目标组合未知</div>
           <div v-else-if="!targetRows.length" class="inline-state">暂无合格目标仓位</div>
           <div v-else class="target-list">
             <button v-for="row in targetRows.slice(0, 8)" :key="row.symbol" class="target-row" @click="focused = row.symbol ?? ''">

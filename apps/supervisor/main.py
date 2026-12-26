@@ -24,8 +24,6 @@ def _json_value(value: Any) -> Any:
 def build_status(config: RuntimeConfig) -> dict[str, Any]:
     """Describe configured services without implying a connection or fake data."""
     blocked = []
-    if config.paper.enabled:
-        blocked.append("paper_engine_not_composed")
     if config.demo.enabled:
         blocked.append("demo_execution_not_composed")
     if config.reconciliation.enabled:
@@ -49,9 +47,9 @@ def build_status(config: RuntimeConfig) -> dict[str, Any]:
                 "rebalance_interval_minutes": config.strategy.rebalance_interval_minutes,
             },
             "paper": {
-                "state": "blocked" if config.paper.enabled else "disabled",
+                "state": "composed_not_running" if config.paper.enabled else "disabled",
                 "enabled": config.paper.enabled,
-                "reason": "paper_engine_not_composed" if config.paper.enabled else None,
+                "reason": "paper_cycle_not_running" if config.paper.enabled else None,
             },
             "demo": {
                 "state": (

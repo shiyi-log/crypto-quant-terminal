@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import tempfile
 import math
 import subprocess
 import time
@@ -59,32 +61,71 @@ def iso(ts_ms: int) -> str:
     return datetime.fromtimestamp(ts_ms / 1000, tz=UTC).isoformat().replace("+00:00", "Z")
 
 
-def _download_json(url: str, path: Path, requests: list[dict[str, Any]], fetcher: Callable[[str], bytes] | None = None) -> dict[str, Any]:
+RAW_CACHE_TTL_SECONDS = 30
+MAX_QUOTE_AGE_MS = 60_000
+
+
+def _download_json(
+    url: str,
+    path: Path,
+    requests: list[dict[str, Any]],
+    fetcher: Callable[[str], bytes] | None = None,
+    *,
+    cache_ttl_seconds: float | None = RAW_CACHE_TTL_SECONDS,
+) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
+    try:
+        cache_age_seconds = time.time() - path.stat().st_mtime
+    except FileNotFoundError:
+        cache_age_seconds = None
+    cached = cache_age_seconds is not None and 0 <= cache_age_seconds and (
+        cache_ttl_seconds is None or cache_age_seconds < cache_ttl_seconds
+    )
+    if cached:
         payload = path.read_bytes()
-        cached = True
+    elif fetcher is not None:
+        payload = fetcher(url)
     else:
-        if fetcher is None:
-            try:
-                req = urllib.request.Request(url, headers={"User-Agent": "r11-forward-paper/2.0"})
-                with urllib.request.urlopen(req, timeout=30) as response:
-                    payload = response.read()
-            except Exception:
-                payload = subprocess.run(["curl", "-fsSL", "--max-time", "30", url], check=True, stdout=subprocess.PIPE).stdout
-        else:
-            payload = fetcher(url)
-        path.write_bytes(payload)
-        cached = False
+        req = urllib.request.Request(url, headers={"User-Agent": "r11-forward-paper/2.0"})
+        with urllib.request.urlopen(req, timeout=15) as response:
+            payload = response.read()
+    decoded = json.loads(payload)
+    if not isinstance(decoded, dict) or "error" in decoded or decoded.get("result") is None:
+        raise RuntimeError("invalid Deribit public API response")
+    if not cached:
+        # 刷新同名缓存时保留本批次早先的响应，归档时按摘要逐条核实。
+        if cache_age_seconds is not None and path.parent.name == "raw_cache":
+            previous = path.read_bytes()
+            if previous != payload:
+                evidence = path.with_name(f"{path.stem}.{sha256_bytes(previous)}.json")
+                if not evidence.exists():
+                    evidence.write_bytes(previous)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp.write(payload)
+        os.replace(temp.name, path)
     try:
         cache_name = str(path.resolve().relative_to(ROOT.resolve()))
     except ValueError:
         cache_name = str(path)
-    requests.append({"url": url, "cache": cache_name, "sha256": sha256_bytes(payload), "bytes": len(payload), "cached": cached})
-    decoded = json.loads(payload)
-    if "error" in decoded:
-        raise RuntimeError(f"Deribit public API error: {decoded['error']}")
+    requests.append({"url": url, "cache": cache_name, "sha256": sha256_bytes(payload), "bytes": len(payload), "cached": cached, "cache_age_seconds": cache_age_seconds})
     return decoded
+
+
+def require_fresh_quote_timestamp(
+    timestamp_ms: object,
+    *,
+    now_ms: int,
+    max_age_ms: int = MAX_QUOTE_AGE_MS,
+    label: str,
+) -> None:
+    """Fail closed when an exchange quote is absent, future-dated, or stale."""
+    if timestamp_ms is None:
+        raise RuntimeError(f"missing quote timestamp for {label}")
+    if type(timestamp_ms) is not int or timestamp_ms <= 0:
+        raise RuntimeError(f"invalid quote timestamp for {label}")
+    age_ms = now_ms - timestamp_ms
+    if age_ms < 0 or age_ms > int(max_age_ms):
+        raise RuntimeError(f"stale quote for {label}: age_ms={age_ms} max_age_ms={max_age_ms}")
 
 
 def public_url(method: str, params: dict[str, Any]) -> str:
@@ -123,7 +164,7 @@ def quote_usd(price_native: float | None, contract_size: float, underlying_price
 
 
 def paper_quantity(spot: float, contract_size: float) -> dict[str, float]:
-    if spot <= 0 or contract_size <= 0:
+    if not math.isfinite(spot) or not math.isfinite(contract_size) or spot <= 0 or contract_size <= 0:
         raise RuntimeError("invalid spot or contract_size")
     target = OPTION_NOTIONAL / spot
     executable = math.floor(target / contract_size) * contract_size
@@ -140,9 +181,33 @@ def _ticker_payload(decoded: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def validate_ticker(ticker: dict[str, Any], name: str, now_ms: int, *, held: bool = False) -> None:
+    require_fresh_quote_timestamp(ticker.get("timestamp"), now_ms=now_ms, label=name)
+    if ticker.get("instrument_name") != name:
+        raise RuntimeError(f"wrong quote instrument for {name}")
+    fields = ("mark_price",) if name == "BTC-PERPETUAL" else (
+        "best_bid_price", "best_ask_price", "mark_price", "mark_iv"
+    )
+    if held:
+        fields = ("mark_price", "best_ask_price")
+    if "underlying_price" in ticker:
+        fields += ("underlying_price",)
+    for field in fields:
+        value = ticker.get(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise RuntimeError(f"invalid quote {field} for {name}")
+    if name != "BTC-PERPETUAL":
+        if ticker.get("best_bid_price") is not None and ticker["best_ask_price"] < ticker["best_bid_price"]:
+            raise RuntimeError(f"crossed quote for {name}")
+        delta = (ticker.get("greeks") or {}).get("delta")
+        if not isinstance(delta, (int, float)) or not -1 <= delta <= 1:
+            raise RuntimeError(f"invalid quote delta for {name}")
+
+
 def fetch_snapshot(now_ms: int | None = None, *, output: Path = OUTPUT_DEFAULT,
                    fetcher: Callable[[str], bytes] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    live_clock = now_ms is None
+    now_ms = int(time.time() * 1000) if live_clock else int(now_ms)
     raw_cache = output / "raw_cache"
     requests: list[dict[str, Any]] = []
     index = _download_json(public_url("get_index_price", {"index_name": "btc_usd"}), raw_cache / "index_price.json", requests, fetcher)
@@ -156,6 +221,11 @@ def fetch_snapshot(now_ms: int | None = None, *, output: Path = OUTPUT_DEFAULT,
         tickers[label] = {"instrument": instrument, "ticker": _ticker_payload(_download_json(public_url("ticker", {"instrument_name": name}), raw_cache / f"ticker_{name}.json", requests, fetcher))}
     perp_name = "BTC-PERPETUAL"
     perp = _ticker_payload(_download_json(public_url("ticker", {"instrument_name": perp_name}), raw_cache / "ticker_BTC-PERPETUAL.json", requests, fetcher))
+    # Exchange timestamps can follow the start of the HTTP request by several seconds.
+    received_ms = int(time.time() * 1000) if live_clock else now_ms
+    for item in tickers.values():
+        validate_ticker(item["ticker"], item["instrument"]["instrument_name"], received_ms)
+    validate_ticker(perp, perp_name, received_ms)
     legs: dict[str, Any] = {}
     premium_bid = premium_ask = premium_mark = 0.0
     deltas = 0.0
@@ -189,6 +259,7 @@ def fetch_snapshot(now_ms: int | None = None, *, output: Path = OUTPUT_DEFAULT,
     schedule_status = "on_boundary" if now_ms % DAY_MS <= DAILY_WINDOW_MS else "outside_boundary"
     snapshot = {"event": "snapshot", "timestamp": now_ms, "timestamp_iso": iso(now_ms), "scheduled_decision_ts": (now_ms // DAY_MS) * DAY_MS, "schedule_status": schedule_status, "asset": "BTC", "spot_index": spot, "selected_expiry_ts": selected["expiry_ts"], "selected_expiry_iso": iso(selected["expiry_ts"]), "strike": selected["strike"], "target_expiry_ts": selected["target_expiry_ts"], "legs": legs,
                 "straddle_premium_bid_usd": premium_bid, "straddle_premium_ask_usd": premium_ask, "straddle_premium_mark_usd": premium_mark, "straddle_bid_ask_width_usd": premium_ask - premium_bid, "straddle_bid_ask_width_pct_of_bid": (premium_ask - premium_bid) / premium_bid * 100.0 if premium_bid else None, "straddle_mark_iv": mean([float(legs["call"]["mark_iv"]), float(legs["put"]["mark_iv"])]), "short_straddle_delta_btc_per_contract": -deltas, "target_hedge_btc_per_contract": deltas, "target_hedge_btc": target_hedge, "paper_premium_bid_usd": sum(leg["paper_bid_usd"] for leg in legs.values()), "paper_premium_ask_usd": sum(leg["paper_ask_usd"] for leg in legs.values()), "paper_premium_mark_usd": sum(leg["paper_mark_usd"] for leg in legs.values()), "paper_unit": quantity_meta, "perp": {"instrument_name": perp_name, "mark_price": perp_price, "timestamp": perp.get("timestamp"), "underlying_price": perp.get("underlying_price"), "best_bid_price": perp.get("best_bid_price"), "best_ask_price": perp.get("best_ask_price")}, "execution_evidence": EVIDENCE}
+    snapshot["received_ms"] = received_ms
     return snapshot, requests
 
 

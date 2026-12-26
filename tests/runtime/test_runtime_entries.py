@@ -14,13 +14,14 @@ def test_supervisor_does_not_report_connections_or_trading() -> None:
     assert status["services"]["paper"]["state"] == "disabled"
 
 
-def test_enabled_paper_is_reported_blocked_until_engine_exists() -> None:
+def test_enabled_paper_is_reported_composed_but_not_running() -> None:
     config = RuntimeConfig(paper=PaperConfig(enabled=True))
 
     status = build_status(config)
 
-    assert status["status"] == "blocked"
-    assert status["services"]["paper"]["reason"] == "paper_engine_not_composed"
+    assert status["status"] == "idle"
+    assert status["services"]["paper"]["state"] == "composed_not_running"
+    assert status["services"]["paper"]["reason"] == "paper_cycle_not_running"
     assert status["can_trade"] is False
 
 

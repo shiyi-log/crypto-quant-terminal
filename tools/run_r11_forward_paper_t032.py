@@ -13,7 +13,10 @@ import json
 import math
 import statistics
 import subprocess
+import shlex
+import plistlib
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -21,7 +24,11 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tools.run_r11_forward_paper_t027 import (
+from tools.audit_r11 import audit, RUN_ID  # noqa: E402
+from tools import r11_batch  # noqa: E402
+from tools import run_r11_forward_paper_t027 as runner  # noqa: E402
+from tools.run_r11_forward_paper import DAILY_WINDOW_MS, require_fresh_quote_timestamp  # noqa: E402
+from tools.run_r11_forward_paper_t027 import (  # noqa: E402
     DAY_MS,
     INITIAL_EQUITY,
     MARGIN_PER_BTC_STRADDLE_USD,
@@ -31,11 +38,11 @@ from tools.run_r11_forward_paper_t027 import (
     POSITION_SIZE_BTC,
     process,
 )
-from tools.run_r11_vol_risk_premium import sha256_file
+from tools.run_r11_vol_risk_premium import sha256_file  # noqa: E402
 
 SPEC_PATH = ROOT / "research_multi_strategy/R11_FORWARD_PAPER_CONDITIONAL_T032_20261025.md"
-OUTPUT_DEFAULT = ROOT / "artifacts/r11_forward_paper_t032_20261025"
-RUN_ID = "r11-forward-paper-t032-20261025-v1"
+OUTPUT_DEFAULT = ROOT / "artifacts/r11_forward_paper_t032_verified"
+LEGACY = ROOT / "artifacts/r11_forward_paper_t032_20261025"
 LABEL = "com.quant.r11forward.t032"
 UTC = timezone.utc
 
@@ -79,7 +86,7 @@ def _append_forward_gap(output: Path, previous_ts: int | None, current_ts: int) 
         "current_observation_iso": datetime.fromtimestamp(current_ts / 1000, UTC).isoformat(),
         "missed_dates": missed_dates,
         "gap_days": len(missed_dates),
-        "reason": "watchdog_down",
+        "reason": "missing_observation",
     }
     with path.open("a") as stream:
         stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
@@ -207,33 +214,29 @@ def _track_summary(output: Path, prefix: str, report: dict[str, Any]) -> dict[st
     }
 
 
-def _write_plist(output: Path) -> None:
-    script = ROOT / "tools/run_r11_forward_paper_t032.py"
-    plist = output / f"{LABEL}.plist"
-    plist.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>{LABEL}</string>
-<key>ProgramArguments</key><array>
-<string>/usr/bin/python3</string><string>{script}</string>
-<string>--output</string><string>{output}</string><string>--daily</string><string>--record-entry</string>
-</array>
-<key>WorkingDirectory</key><string>{ROOT}</string>
-<key>StartCalendarInterval</key><dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
-<key>StandardOutPath</key><string>{output / 'launchd.log'}</string>
-<key>StandardErrorPath</key><string>{output / 'launchd.error.log'}</string>
-</dict></plist>
-''')
+def _write_plist(output: Path, destination: Path) -> None:
+    # A launchd calendar event follows the host time zone. Use the UTC-aware loop.
+    plist = {
+        "Label": LABEL, "WorkingDirectory": str(ROOT),
+        "ProgramArguments": [str(ROOT / ".venv/bin/python"), str(ROOT / "tools/r11_forward_watchdog.py"),
+                             "--output", str(destination)],
+        "RunAtLoad": True, "KeepAlive": True,
+    }
+    (output / f"{LABEL}.plist").write_bytes(plistlib.dumps(plist))
 
 
-def _write_manifest(output: Path, report: dict[str, Any]) -> None:
-    files: dict[str, dict[str, Any]] = {}
+def _write_manifest(output: Path, report: dict[str, Any], destination: Path, *,
+                    timestamps, now_ms, received_ns) -> None:
+    previous = destination / "manifest.json"
+    history = json.loads(previous.read_text()) if previous.exists() else {}
+    files = history.get("files", {})
     for path in sorted(output.rglob("*")):
         if path.is_file() and path.name != "manifest.json":
+            actual = (destination / path.relative_to(output)).resolve()
             try:
-                name = str(path.resolve().relative_to(ROOT.resolve()))
+                name = str(actual.relative_to(ROOT.resolve()))
             except ValueError:
-                name = str(path.resolve())
+                name = str(actual)
             files[name] = {"sha256": sha256_file(path), "bytes": path.stat().st_size}
     manifest = {
         "task": "T032",
@@ -250,36 +253,133 @@ def _write_manifest(output: Path, report: dict[str, Any]) -> None:
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "files": files,
     }
+    # 两轨的持仓查询、缓存归档和文件摘要均可能耗时，发布前按同一时刻重新核验。
+    snapshot = report["conditional_report"]["snapshot"]
+    checked_ms = now_ms
+    if checked_ms is None:
+        elapsed_ms = (time.monotonic_ns() - received_ns) // 1_000_000
+        checked_ms = max(int(time.time() * 1000), snapshot["received_ms"] + elapsed_ms)
+    if not 0 <= checked_ms - snapshot["scheduled_decision_ts"] <= DAILY_WINDOW_MS:
+        raise RuntimeError("UTC decision window closed before commit")
+    if len(timestamps) < 3:
+        raise RuntimeError("missing quote evidence before publish")
+    for name, timestamp in timestamps.items():
+        require_fresh_quote_timestamp(timestamp, now_ms=checked_ms, label=name)
+    manifest["quote_checks"] = history.get("quote_checks", {})
+    manifest["quote_checks"][str(snapshot["timestamp"])] = {
+        "checked_ms": checked_ms, "timestamps": timestamps,
+    }
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 
 
 def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entry: bool = False,
         daily: bool = False, dry_run_lifecycle: bool = False) -> dict[str, Any]:
-    output.mkdir(parents=True, exist_ok=True)
+    spec_hash = sha256_file(SPEC_PATH)
+    sha256_file(runner.SPEC_PATH)
+    sha256_file(runner.T026_SPEC_PATH)
+    output = output.resolve()
+    if output == LEGACY.resolve():
+        raise RuntimeError("unverified historical directory is read-only")
+    if not dry_run_lifecycle and not (daily and record_entry):
+        raise ValueError("use --daily --record-entry or --dry-run-lifecycle")
+    if output == OUTPUT_DEFAULT.resolve() and not dry_run_lifecycle and now_ms is not None:
+        raise ValueError("manual timestamp forbidden for verified daily book")
+    with r11_batch.locked(output, dry_run=dry_run_lifecycle):
+        at = int(time.time()*1000) if now_ms is None else now_ms
+        if not dry_run_lifecycle:
+            if at % DAY_MS > DAILY_WINDOW_MS:
+                return {"run_mode": "skipped_outside_boundary", "no_real_orders": True}
+            if any(p for p in output.glob("*.json*") if "dryrun_" not in p.name):
+                result = audit(output)
+                if not result["passed"]:
+                    raise RuntimeError(f"unverified paper history: {result['errors']}")
+        previous = output / ("dryrun_REPORT.json" if dry_run_lifecycle else "REPORT.json")
+        if previous.exists():
+            report = json.loads(previous.read_text())
+            previous_day = report["conditional_report"]["snapshot"]["scheduled_decision_ts"]
+            if previous_day > at:
+                raise RuntimeError("refusing out-of-order forward-paper run")
+            if previous_day == at - at % DAY_MS:
+                return report
+        with r11_batch.batch(output, dry_run_lifecycle) as stage:
+            return _run_staged(stage, output, spec_hash, now_ms=now_ms, record_entry=record_entry,
+                               daily=daily, dry_run_lifecycle=dry_run_lifecycle)
+
+
+def _run_staged(output, destination, spec_hash, *, now_ms, record_entry, daily, dry_run_lifecycle):
+    from tools.run_r11_conditional import live_entry_gate
+    at = int(time.time()*1000) if now_ms is None else now_ms
+    gate_ts = at - at % DAY_MS
+    gate = live_entry_gate(gate_ts, output)
+    if dry_run_lifecycle and (output / "conditional_dvol_history.jsonl").exists():
+        (output / "conditional_dvol_history.jsonl").rename(output / "conditional_dryrun_dvol_history.jsonl")
+    snapshot_data = runner.fetch_snapshot(now_ms, output=output)
+    received_ns = time.monotonic_ns()
+    if snapshot_data[0]["scheduled_decision_ts"] != gate_ts:
+        raise RuntimeError("UTC day changed during capture")
+    snapshot, _ = snapshot_data
+    if daily and not dry_run_lifecycle and snapshot["schedule_status"] != "on_boundary":
+        raise RuntimeError("missed UTC decision window during capture")
+    if not dry_run_lifecycle:
+        snapshot["quote_check_required"] = True
+    shared_marks = {}
     previous_boundary_ts = None if dry_run_lifecycle else _latest_real_boundary_ts(output, "conditional_")
     conditional = process(output, now_ms=now_ms, record_entry=record_entry, daily=daily,
                           dry_run_lifecycle=dry_run_lifecycle, conditional_entry=True,
-                          file_prefix="conditional_")
+                          file_prefix="conditional_", entry_gate=gate, snapshot_data=snapshot_data, shared_marks=shared_marks)
     unconditional = process(output, now_ms=now_ms, record_entry=record_entry, daily=daily,
                             dry_run_lifecycle=dry_run_lifecycle, conditional_entry=False,
-                            file_prefix="unconditional_")
+                            file_prefix="unconditional_", snapshot_data=snapshot_data, shared_marks=shared_marks)
+    if conditional["snapshot"]["timestamp"] != unconditional["snapshot"]["timestamp"]:
+        raise RuntimeError("mismatched dual-track observations")
     if not dry_run_lifecycle and daily and conditional.get("run_mode") == "real_boundary":
         current_snapshot = conditional.get("snapshot", {})
         current_boundary_ts = int(current_snapshot.get("scheduled_decision_ts", current_snapshot["timestamp"]))
         _append_forward_gap(output, previous_boundary_ts, current_boundary_ts)
     forward_gaps = read_jsonl(output / "forward_gaps.jsonl")
-    conditional_summary = _track_summary(output, "conditional_", conditional)
-    unconditional_summary = _track_summary(output, "unconditional_", unconditional)
+    file_mode = "dryrun_" if dry_run_lifecycle else ""
+    conditional_summary = _track_summary(output, "conditional_"+file_mode, conditional)
+    unconditional_summary = _track_summary(output, "unconditional_"+file_mode, unconditional)
     conditional_summary["performance"] = _performance_metrics(read_jsonl(output / "conditional_equity_daily.jsonl"))
     unconditional_summary["performance"] = _performance_metrics(read_jsonl(output / "unconditional_equity_daily.jsonl"))
     file_mode = "dryrun_" if dry_run_lifecycle else ""
+    # Keep original response bytes for each run so all historical request hashes remain verifiable.
+    timestamps = {}
+    cache = output / "raw_cache"
+    if cache.exists():
+        archive = output / (file_mode + "quotes") / str(snapshot["timestamp"])
+        archive.parent.mkdir(exist_ok=True)
+        cache.rename(archive)
+        for prefix in ("conditional_", "unconditional_"):
+            path = output / f"{prefix}{file_mode}api_requests.jsonl"
+            rows = read_jsonl(path)
+            for row in rows:
+                original = ROOT / row["cache"]
+                if original.parent != cache:
+                    continue
+                evidence = archive / original.name
+                if sha256_file(evidence) != row["sha256"]:
+                    evidence = archive / f"{original.stem}.{row['sha256']}.json"
+                    if not evidence.is_file() or sha256_file(evidence) != row["sha256"]:
+                        raise RuntimeError("inconsistent quote evidence before publish")
+                if original.name.startswith("ticker_") and evidence.name not in timestamps:
+                    timestamps[evidence.name] = json.loads(evidence.read_bytes())["result"].get("timestamp")
+                row["cache"] = str(destination / evidence.relative_to(output))
+            runner.write_jsonl(path, rows)
+    for prefix, track in (("conditional_",conditional),("unconditional_",unconditional)):
+        track["live_state_path"] = str(destination / f"{prefix}{file_mode}equity_state.json")
+        (output / f"{prefix}{file_mode}REPORT.json").write_text(
+            json.dumps(track, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     report = {
         "task": "T032",
         "run_id": RUN_ID,
-        "strategy_id": "r11_forward_paper_conditional_dual_track_v1",
+        "strategy_id": "r11_forward_paper_conditional_dual_track_v2",
+        "exit_policy": "observed ask on the last daily UTC boundary before expiry or after 30 days",
+        "pnl_limitations": ["perp_funding_not_included", "option_fees_not_included", "linear_hedge_approximation"],
+        "deployment_ready": False,
         "execution_evidence": "forward_paper",
         "run_mode": "dry_run" if dry_run_lifecycle else ("real_boundary" if daily and conditional.get("run_mode") == "real_boundary" else "capture"),
-        "spec_sha256": sha256_file(SPEC_PATH),
+        "spec_sha256": spec_hash,
         "conditional_rule": {
             "entry_iv_source": "Deribit DVOL 1h close at exact UTC entry",
             "trailing_window": 252,
@@ -304,8 +404,8 @@ def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entr
         "conditional_report": conditional,
         "unconditional_report": unconditional,
         "state_paths": {
-            "conditional": str(output / f"conditional_{file_mode}equity_state.json"),
-            "unconditional": str(output / f"unconditional_{file_mode}equity_state.json"),
+            "conditional": str(destination / f"conditional_{file_mode}equity_state.json"),
+            "unconditional": str(destination / f"unconditional_{file_mode}equity_state.json"),
         },
         "no_real_orders": True,
         "conclusion": "Collect at least 20-30 UTC-boundary paper observations before comparing conditional and unconditional execution; historical synthetic MDE warnings remain applicable.",
@@ -341,7 +441,7 @@ def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entr
         "",
         f"- Conditional: `conditional_{file_mode}ledger_events.jsonl`, `conditional_{file_mode}equity_state.json`, `conditional_{file_mode}equity_daily.jsonl`.",
         f"- Baseline: `unconditional_{file_mode}ledger_events.jsonl`, `unconditional_{file_mode}equity_state.json`, `unconditional_{file_mode}equity_daily.jsonl`.",
-        "- Shared DVOL history: `conditional_dvol_history.jsonl`.",
+        f"- DVOL history in `conditional_{file_mode}dvol_history.jsonl`.",
         f"- DVOL gate history: `{report['conditional']['history_rows']}` daily rows, spacing `{report['conditional']['history_spacing_ms']}` ms, span `{report['conditional']['history_span_days']}` days.",
         "- Dry-run lifecycle files are isolated and do not advance live state." if dry_run_lifecycle else "- Live files are appended only at a UTC boundary and are idempotent by timestamp.",
         "",
@@ -349,17 +449,21 @@ def run(output: Path = OUTPUT_DEFAULT, *, now_ms: int | None = None, record_entr
         "",
         "## Schedule",
         "",
-        f"Cron (UTC): `CRON_TZ=UTC` then `0 0 * * * cd {ROOT} && /usr/bin/python3 tools/run_r11_forward_paper_t032.py --output artifacts/r11_forward_paper_t032_20261025 --daily --record-entry >> artifacts/r11_forward_paper_t032_20261025/cron.log 2>&1`.",
-        "Launchd on an Asia/Shanghai machine: use the generated `com.quant.r11forward.t032.plist` at local 08:00 (00:00 UTC).",
+        "Use the UTC watchdog with the project virtual environment. Install only one scheduler.",
+        "V2 exits at the last observable UTC boundary before expiry or after 30 days.",
+        "Research estimate only. Linear hedge approximation excludes funding and option fees.",
         "",
     ]
     report_md_path.write_text("\n".join(md))
     if not dry_run_lifecycle:
         reproduce = output / "reproduce.sh"
-        reproduce.write_text("#!/usr/bin/env bash\nset -euo pipefail\ncd \"$(dirname \"$0\")/../..\"\npython3 tools/run_r11_forward_paper_t032.py --output artifacts/r11_forward_paper_t032_20261025 --once --record-entry --dry-run-lifecycle\n# Live daily: --daily --record-entry at 00:00 UTC.\n")
+        cmd = shlex.join([str(ROOT / ".venv/bin/python"),str(Path(__file__).resolve()),"--output",
+                          str(destination),"--once","--record-entry","--dry-run-lifecycle"])
+        reproduce.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + cmd + "\n")
         reproduce.chmod(0o755)
-        _write_plist(output)
-        _write_manifest(output, report)
+        _write_plist(output, destination)
+        _write_manifest(output, report, destination, timestamps=timestamps, now_ms=now_ms,
+                        received_ns=received_ns)
     return report
 
 
@@ -372,7 +476,14 @@ def main() -> None:
     parser.add_argument("--dry-run-lifecycle", action="store_true")
     parser.add_argument("--timestamp-ms", type=int, default=None)
     args = parser.parse_args()
+    if args.timestamp_ms is not None and not args.dry_run_lifecycle:
+        parser.error("--timestamp-ms requires --dry-run-lifecycle")
+    if not args.dry_run_lifecycle and (args.once or not args.daily or not args.record_entry):
+        parser.error("use --daily --record-entry or --dry-run-lifecycle")
     report = run(args.output, now_ms=args.timestamp_ms, record_entry=args.record_entry, daily=args.daily, dry_run_lifecycle=args.dry_run_lifecycle)
+    if report["run_mode"] == "skipped_outside_boundary":
+        print(report["run_mode"])
+        raise SystemExit(2)
     print(report["run_mode"], report["conditional"]["decision"], report["conditional"]["equity"], report["unconditional"]["equity"])
 
 

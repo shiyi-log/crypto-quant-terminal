@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from decimal import Decimal
 
 import pytest
@@ -96,6 +97,25 @@ def test_collector_returns_explicit_empty_series_and_quality_without_fallback_da
     assert source.request_count == 1
 
 
+def test_event_loop_remains_responsive_during_volatility_assessment(monkeypatch):
+    async def check():
+        collector = PublicMarketCollector(FakeSource(1_800_000_000_000))
+        assess = collector._assess_universe
+        loop = asyncio.get_running_loop()
+        responded = threading.Event()
+
+        def slow_assessment(symbols, histories):
+            loop.call_soon_threadsafe(responded.set)
+            assert responded.wait(1), "volatility calculation blocked the API event loop"
+            return assess(symbols, histories)
+
+        monkeypatch.setattr(collector, "_assess_universe", slow_assessment)
+        batch = await collector.collect_once()
+        assert batch.universe_quality == "incomplete"
+
+    asyncio.run(check())
+
+
 class DelayedSource(FakeSource):
     """Exchange clock advances while collecting, independent of the host wall clock."""
 
@@ -171,3 +191,66 @@ def test_observation_clock_advances_without_changing_candle_cutoff(offset_ms, st
     assert report.reasons == reasons
     assert report.as_of_ms == snapshot.mark_price.event_time_ms
     assert report.age_ms == -offset_ms
+
+
+@pytest.mark.parametrize("status, code", [
+    (418, "ip_banned"), (429, "rate_limited"), (451, "region_unavailable"), (None, "tls_error"),
+])
+def test_exchange_restriction_during_history_blocks_entire_batch_and_stops_queue(status, code):
+    from packages.market_data.binance import PublicDataUnavailable
+
+    class Restricted(FakeSource):
+        async def candles(self, *args, **kwargs):
+            self.request_count += 1
+            raise PublicDataUnavailable(status, code, "/fapi/v1/klines")
+
+    source = Restricted(1_800_000_000_000)
+    collector = PublicMarketCollector(source, max_symbols=2, concurrency=1)
+    with pytest.raises(PublicDataUnavailable) as failed:
+        asyncio.run(collector.collect_once())
+    assert failed.value.stops_batch and (failed.value.status, failed.value.code) == (status, code)
+    assert source.request_count == 1
+
+
+def test_recoverable_history_failure_keeps_other_contracts_in_the_queue():
+    from packages.market_data.binance import PublicDataUnavailable
+
+    class Degraded(FakeSource):
+        async def candles(self, symbol, *args, **kwargs):
+            self.request_count += 1
+            if symbol == "C00USDT":
+                raise PublicDataUnavailable(503, "http_error", "/fapi/v1/klines")
+            return ()
+
+    source = Degraded(1_800_000_000_000)
+    batch = asyncio.run(PublicMarketCollector(source, max_symbols=2, concurrency=1).collect_once())
+    assert source.request_count == 2
+    assert [row.data_quality for row in batch.volatility_assessments] == ["unknown", "missing"]
+
+
+@pytest.mark.parametrize("status, code", [
+    (418, "ip_banned"), (429, "rate_limited"), (451, "region_unavailable"), (None, "tls_error"),
+])
+def test_exchange_denial_stops_other_symbols_before_their_next_page(status, code):
+    from packages.market_data.binance import PublicDataUnavailable
+
+    class ConcurrentSource(FakeSource):
+        async def candles(self, symbol, interval, **kwargs):
+            self.request_count += 1
+            if symbol == "C01USDT":
+                raise PublicDataUnavailable(status, code, "/fapi/v1/klines")
+            if "end_time_ms" in kwargs:
+                return ()
+            # 第一个合约的请求已发出，等第二个合约收到拒绝后才返回一页不足的历史。
+            await asyncio.sleep(0)
+            return (Candle(
+                symbol, interval, self.now - INTERVAL_MS[interval], self.now - 1,
+                Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1"),
+                Decimal("1"), Decimal("1"), 1, True,
+            ),)
+
+    source = ConcurrentSource(1_800_000_000_000)
+    collector = PublicMarketCollector(source, max_symbols=2, concurrency=2)
+    with pytest.raises(PublicDataUnavailable, match=code):
+        asyncio.run(collector.collect_once())
+    assert source.request_count == 2

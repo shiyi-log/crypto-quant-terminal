@@ -107,6 +107,8 @@ class PublicMarketCollector:
     @staticmethod
     def _failure_report(exc: Exception, interval_ms: int | None = None) -> QualityReport:
         if isinstance(exc, PublicDataUnavailable):
+            if exc.stops_batch:
+                raise exc
             reason = exc.code
         else:
             reason = "collection_failed"
@@ -136,31 +138,60 @@ class PublicMarketCollector:
             )
             semaphore = asyncio.Semaphore(self.concurrency)
 
+            async def collect_batch(names, fetch):
+                stopped = None
+                tasks = []
+
+                async def bounded(symbol):
+                    nonlocal stopped
+                    async with semaphore:
+                        if stopped is not None:
+                            return None
+                        try:
+                            return await fetch(symbol)
+                        except PublicDataUnavailable as exc:
+                            # 立即取消同批任务，避免在途合约继续翻页。退出任务组后再关闭连接。
+                            if stopped is None:
+                                stopped = exc
+                                for task in tasks:
+                                    if task is not asyncio.current_task():
+                                        task.cancel()
+
+                async with asyncio.TaskGroup() as group:
+                    for symbol in names:
+                        tasks.append(group.create_task(bounded(symbol)))
+                if stopped is not None:
+                    raise stopped
+                return [task.result() for task in tasks]
+
             async def collect_history(symbol: str):
-                async with semaphore:
-                    try:
-                        return await self._collect_volatility_history(symbol, exchange_time_ms)
-                    except Exception as exc:
-                        return (), self._failure_report(exc, INTERVAL_MS["15m"])
+                try:
+                    return await self._collect_volatility_history(symbol, exchange_time_ms)
+                except PublicDataUnavailable as exc:
+                    # 立即交给 collect_batch 取消在途和排队请求。可恢复错误仅影响当前合约。
+                    if exc.stops_batch:
+                        raise
+                    return (), self._failure_report(exc, INTERVAL_MS["15m"])
+                except Exception as exc:
+                    return (), self._failure_report(exc, INTERVAL_MS["15m"])
 
             histories = dict(zip(
-                symbols,
-                await asyncio.gather(*(collect_history(symbol) for symbol in symbols)),
-                strict=True,
+                symbols, await collect_batch(symbols, collect_history), strict=True,
             ))
-            assessments = self._assess_universe(symbols, histories)
+            # Decimal volatility calculations can occupy the API loop for seconds.
+            # Only the pure calculation moves off-loop, never the HTTP session.
+            assessments = await asyncio.to_thread(self._assess_universe, symbols, histories)
             selected = tuple(
                 item.symbol for item in assessments if item.state == "included"
             )
 
-            async def collect_limited(symbol: str) -> SymbolMarketSnapshot:
-                async with semaphore:
-                    return await self._collect_symbol(
-                        symbol, ticker_by_symbol[symbol], exchange_time_ms,
-                        histories[symbol][0], ticker_received_ms, exchange_now_ms,
-                    )
+            async def collect_selected(symbol: str) -> SymbolMarketSnapshot:
+                return await self._collect_symbol(
+                    symbol, ticker_by_symbol[symbol], exchange_time_ms,
+                    histories[symbol][0], ticker_received_ms, exchange_now_ms,
+                )
 
-            snapshots = await asyncio.gather(*(collect_limited(symbol) for symbol in selected))
+            snapshots = await collect_batch(selected, collect_selected)
             universe_quality = (
                 "fresh" if assessments and all(item.state != "unknown" for item in assessments)
                 else "incomplete" if assessments else "missing"

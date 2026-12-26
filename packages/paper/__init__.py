@@ -9,6 +9,8 @@ that a process restart can rebuild positions and the observation window.
 from __future__ import annotations
 
 import json
+import hashlib
+from contextlib import contextmanager
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -212,8 +214,54 @@ class SQLitePaperLedger:
         with self._lock:
             self._connection.close()
 
+    @contextmanager
+    def transaction(self):
+        """Keep nested writes in the same SQLite transaction for a whole paper decision."""
+        with self._lock:
+            if self._connection.in_transaction:
+                yield
+                return
+            with self._connection:
+                self._connection.execute("BEGIN IMMEDIATE")
+                yield
+
+    def _fingerprint(self, run_id: str) -> str:
+        digest = hashlib.sha256()
+        for table in ("paper_runs", "paper_orders", "paper_fills", "paper_funding", "paper_observations"):
+            digest.update(table.encode())
+            rows = self._connection.execute(f"SELECT * FROM {table} WHERE run_id=? ORDER BY 2", (run_id,))
+            for row in rows:
+                digest.update(self._json(tuple(row)).encode())
+        latest = self._connection.execute(
+            "SELECT * FROM paper_snapshot_series WHERE run_id=? ORDER BY as_of_ms DESC, revision DESC LIMIT 1",
+            (run_id,)).fetchone()
+        if latest:
+            digest.update(self._json(tuple(latest)).encode())
+        return digest.hexdigest()
+
+    def checkpoint(self, run_id: str) -> dict | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT payload, digest FROM paper_cycles WHERE run_id=? ORDER BY decision_ms DESC LIMIT 1",
+                (run_id,)).fetchone()
+            if row is None:
+                if self.run(run_id) is not None:
+                    raise PaperValidationError("paper ledger checkpoint missing")
+                return None
+            if hashlib.sha256((self._fingerprint(run_id)+row[0]).encode()).hexdigest() != row[1]:
+                raise PaperValidationError("paper ledger checkpoint mismatch")
+            return json.loads(row[0])
+
+    def save_cycle(self, run_id: str, payload: dict) -> None:
+        with self.transaction():
+            encoded = self._json(payload)
+            digest = hashlib.sha256((self._fingerprint(run_id)+encoded).encode()).hexdigest()
+            self._connection.execute(
+                "INSERT INTO paper_cycles(run_id,decision_ms,payload,digest) VALUES(?,?,?,?)",
+                (run_id, payload["decision_ms"], encoded, digest))
+
     def _create_schema(self) -> None:
-        with self._lock, self._connection:
+        with self.transaction():
             self._connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS paper_runs (
@@ -222,6 +270,13 @@ class SQLitePaperLedger:
                     started_at_ms INTEGER NOT NULL,
                     initial_equity TEXT NOT NULL,
                     created_at_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS paper_cycles (
+                    run_id TEXT NOT NULL REFERENCES paper_runs(run_id),
+                    decision_ms INTEGER NOT NULL,
+                    payload TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    PRIMARY KEY(run_id,decision_ms)
                 );
                 CREATE TABLE IF NOT EXISTS paper_orders (
                     run_id TEXT NOT NULL REFERENCES paper_runs(run_id),
@@ -284,7 +339,7 @@ class SQLitePaperLedger:
             raise PaperValidationError("mode must be paper or demo")
         _timestamp(started_at_ms, "started_at_ms")
         initial = _decimal(initial_equity, "initial_equity", positive=True)
-        with self._lock, self._connection:
+        with self.transaction():
             self._connection.execute(
                 "INSERT OR IGNORE INTO paper_runs(run_id,mode,started_at_ms,initial_equity,created_at_ms) VALUES(?,?,?,?,?)",
                 (run_id, mode, started_at_ms, str(initial), started_at_ms),
@@ -305,7 +360,7 @@ class SQLitePaperLedger:
             "created_at_ms": order.created_at_ms,
             "strategy_id": order.strategy_id,
         }
-        with self._lock, self._connection:
+        with self.transaction():
             existing = self._connection.execute("SELECT payload FROM paper_orders WHERE run_id=? AND order_id=?", (run_id, order.order_id)).fetchone()
             encoded = self._json(payload)
             if existing is not None and existing[0] != encoded:
@@ -331,7 +386,7 @@ class SQLitePaperLedger:
             "source": fill.source,
         }.items()}
         encoded = self._json(payload)
-        with self._lock, self._connection:
+        with self.transaction():
             existing = self._connection.execute("SELECT payload FROM paper_fills WHERE run_id=? AND fill_id=?", (run_id, fill.fill_id)).fetchone()
             if existing is not None and existing[0] != encoded:
                 raise PaperValidationError("fill_id already exists with different content")
@@ -348,7 +403,7 @@ class SQLitePaperLedger:
         rate = _decimal(rate, "funding rate")
         as_of_ms = _timestamp(as_of_ms, "funding as_of_ms")
         funding_id = f"{symbol}:{as_of_ms}"
-        with self._lock, self._connection:
+        with self.transaction():
             existing = self._connection.execute(
                 "SELECT symbol,amount,mark_price,rate,as_of_ms FROM paper_funding WHERE run_id=? AND funding_id=?",
                 (run_id, funding_id),
@@ -384,7 +439,7 @@ class SQLitePaperLedger:
             },
         }
         encoded = self._json(payload)
-        with self._lock, self._connection:
+        with self.transaction():
             existing = self._connection.execute(
                 "SELECT payload, revision FROM paper_snapshot_series WHERE run_id=? AND as_of_ms=? "
                 "ORDER BY revision DESC LIMIT 1",
@@ -431,7 +486,7 @@ class SQLitePaperLedger:
 
     def record_observation(self, run_id: str, as_of_ms: int) -> None:
         _timestamp(as_of_ms, "as_of_ms")
-        with self._lock, self._connection:
+        with self.transaction():
             self._connection.execute("INSERT OR IGNORE INTO paper_observations(run_id,as_of_ms) VALUES(?,?)", (run_id, as_of_ms))
 
     def run(self, run_id: str) -> sqlite3.Row | None:

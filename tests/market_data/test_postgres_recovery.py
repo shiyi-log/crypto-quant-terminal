@@ -215,3 +215,64 @@ def test_recovery_rejects_open_or_misaligned_candles():
     )
     with pytest.raises(ValueError, match="identity"):
         candle_row(("binance", "futures", "BTC/USDT:USDT", "1m", "futures"), wrong_symbol)
+
+
+@pytest.fixture
+def isolated_recovery(tmp_path, monkeypatch):
+    for key in ("BASELINE_PATH", "BASELINE_DUMP", "LOCK_PATH", "MANIFEST_PATH",
+                "REPORT_PATH", "STATUS_PATH", "CHECKSUM_PATH", "JOURNAL_PATH"):
+        monkeypatch.setattr(recovery, key, tmp_path / getattr(recovery, key).name)
+    monkeypatch.setattr(recovery, "EVIDENCE", tmp_path)
+    monkeypatch.setattr(recovery, "SYSTEM_ID", "123")
+    monkeypatch.setattr(recovery, "_ensure_evidence_volume_mounted", lambda: None)
+    monkeypatch.setattr(recovery, "load_or_create_manifest", lambda: {"series": []})
+    conn = Mock()
+    monkeypatch.setattr(recovery, "connect_recovery", lambda: conn)
+    recovery.BASELINE_PATH.write_text("{}")
+    recovery.BASELINE_DUMP.write_bytes(b"sample dump")
+    return conn
+
+
+def test_verify_cannot_bless_changed_journal(tmp_path, monkeypatch, isolated_recovery):
+    _write_rollback_journal(tmp_path, monkeypatch, {"type": "metadata"})
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    recovery.JOURNAL_PATH.write_bytes(b"")
+    verify = Mock(return_value={"ok": True})
+    monkeypatch.setattr(recovery, "verify_recovery", verify)
+
+    assert recovery.main(["--verify", "--cutoff-ms", "60000"]) == 2
+    verify.assert_not_called()
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+    assert recovery.main(["--rollback"]) == 2
+    isolated_recovery.transaction.assert_not_called()
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+
+
+@pytest.mark.parametrize("args", [["--apply"], ["--watch", "--resume"]])
+def test_failed_lock_preserves_running_recovery_status(args, isolated_recovery):
+    recovery.STATUS_PATH.write_bytes(b'{"state":"healthy"}')
+    recovery.CHECKSUM_PATH.write_bytes(b"recorded sums")
+    with recovery._acquire_lock():
+        assert recovery.main(args) == 2
+    assert recovery.STATUS_PATH.read_bytes() == b'{"state":"healthy"}'
+    assert recovery.CHECKSUM_PATH.read_bytes() == b"recorded sums"
+    isolated_recovery.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_verify_keeps_validated_journal_digest(tmp_path, monkeypatch, isolated_recovery, changed):
+    _write_rollback_journal(tmp_path, monkeypatch, {"type": "metadata"})
+    original = recovery.CHECKSUM_PATH.read_bytes()
+
+    def verify(*args):
+        if changed:
+            recovery.JOURNAL_PATH.write_bytes(b"")
+        return {"ok": True}
+
+    monkeypatch.setattr(recovery, "verify_recovery", verify)
+    result = recovery.main(["--verify", "--cutoff-ms", "60000"])
+    assert result == (2 if changed else 0)
+    if changed:
+        assert recovery.CHECKSUM_PATH.read_bytes() == original
+    else:
+        assert original in recovery.CHECKSUM_PATH.read_bytes()

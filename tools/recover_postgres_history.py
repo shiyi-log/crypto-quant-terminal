@@ -117,7 +117,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_recovery_checksums() -> None:
+def write_recovery_checksums(*, verified_journal: str | None = None) -> None:
     """Refresh a digest list for recovery evidence that changes over time."""
     _ensure_evidence_volume_mounted()
     paths = (
@@ -126,7 +126,10 @@ def write_recovery_checksums() -> None:
         EVIDENCE / "verification.json", STATUS_PATH,
         EVIDENCE / "rollback_result.json",
     )
-    lines = [f"{_sha256(path)}  {path.name}" for path in paths if path.is_file()]
+    digests = {path.name: _sha256(path) for path in paths if path.is_file()}
+    if verified_journal is not None and digests.get(JOURNAL_PATH.name) != verified_journal:
+        raise RuntimeError("rollback journal changed during verification")
+    lines = [f"{digest}  {name}" for name, digest in digests.items()]
     payload = ("\n".join(lines) + "\n").encode("utf-8")
     descriptor, temp_name = tempfile.mkstemp(prefix=f".{CHECKSUM_PATH.name}.", dir=EVIDENCE)
     try:
@@ -715,7 +718,11 @@ class HistoryRestorer:
 def _acquire_lock():
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     handle = LOCK_PATH.open("a")
-    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise
     return handle
 
 
@@ -983,7 +990,7 @@ def open_journal(*, resume: bool) -> RollbackJournal:
     return journal
 
 
-def _validate_rollback_journal(manifest: dict[str, Any]) -> None:
+def _validate_rollback_journal(manifest: dict[str, Any]) -> str:
     expected_digests = {}
     for line in CHECKSUM_PATH.read_text(encoding="utf-8").splitlines():
         digest, separator, name = line.partition("  ")
@@ -1026,6 +1033,7 @@ def _validate_rollback_journal(manifest: dict[str, Any]) -> None:
                 raise RuntimeError(f"rollback journal key exceeds the approved scope at line {line_number}")
     if journal_hash.hexdigest() != journal_digest:
         raise RuntimeError("rollback journal does not match its latest recorded checksum")
+    return journal_digest
 
 
 def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
@@ -1307,9 +1315,10 @@ def main(argv: list[str] | None = None) -> int:
                 report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
                 cutoff_by_step = {int(key): int(value) for key, value in
                                   report["cutoff_by_interval_ms"].items()}
+            verified_journal = _validate_rollback_journal(manifest)
             result = verify_recovery(conn, manifest, cutoff_by_step)
             _atomic_json(EVIDENCE / "verification.json", result)
-            write_recovery_checksums()
+            write_recovery_checksums(verified_journal=verified_journal)
             print(json.dumps({key: value for key, value in result.items() if key != "series"},
                              ensure_ascii=False, allow_nan=False))
             return 0 if result["ok"] else 1
@@ -1358,7 +1367,7 @@ def main(argv: list[str] | None = None) -> int:
             "checked_at_utc": datetime.now(timezone.utc).isoformat(),
             "source": "binance_usdm_public_rest",
         }
-        if args.apply or args.watch:
+        if lock is not None and (args.apply or args.watch):
             try:
                 _ensure_evidence_volume_mounted()
                 _atomic_json(STATUS_PATH, result)

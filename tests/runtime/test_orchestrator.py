@@ -463,3 +463,24 @@ def test_recovery_requires_explicit_execution_reconciliation_hook(tmp_path) -> N
 
     assert result.status == "blocked"
     assert "execution_reconciliation_not_configured" in result.reasons
+
+
+@pytest.mark.parametrize("now, status, expected", [
+    (899, "completed", 6), (900, "completed", 5), (902, "completed", 3),
+    (904.5, "completed", 0.5), (905, "completed", 900),
+    (899, "blocked", 5), (902, "blocked", 3),
+])
+def test_scheduler_aligns_to_next_close_plus_five_seconds(now, status, expected):
+    from apps.orchestrator.runtime import schedule
+
+    delays = []
+
+    async def action():
+        return {"status": status}
+
+    async def wait(seconds):
+        delays.append(seconds)
+        raise asyncio.CancelledError
+
+    assert asyncio.run(schedule(action, 900, clock=lambda: now, sleep=wait)) == 0
+    assert delays == [expected]

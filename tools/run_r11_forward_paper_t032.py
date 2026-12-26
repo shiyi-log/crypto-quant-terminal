@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 from tools.audit_r11 import audit, RUN_ID  # noqa: E402
 from tools import r11_batch  # noqa: E402
 from tools import run_r11_forward_paper_t027 as runner  # noqa: E402
-from tools.run_r11_forward_paper import DAILY_WINDOW_MS  # noqa: E402
+from tools.run_r11_forward_paper import DAILY_WINDOW_MS, require_fresh_quote_timestamp  # noqa: E402
 from tools.run_r11_forward_paper_t027 import (  # noqa: E402
     DAY_MS,
     INITIAL_EQUITY,
@@ -225,9 +225,11 @@ def _write_plist(output: Path, destination: Path) -> None:
     (output / f"{LABEL}.plist").write_bytes(plistlib.dumps(plist))
 
 
-def _write_manifest(output: Path, report: dict[str, Any], destination: Path) -> None:
+def _write_manifest(output: Path, report: dict[str, Any], destination: Path, *,
+                    timestamps, now_ms, received_ns) -> None:
     previous = destination / "manifest.json"
-    files = json.loads(previous.read_text())["files"] if previous.exists() else {}
+    history = json.loads(previous.read_text()) if previous.exists() else {}
+    files = history.get("files", {})
     for path in sorted(output.rglob("*")):
         if path.is_file() and path.name != "manifest.json":
             actual = (destination / path.relative_to(output)).resolve()
@@ -250,6 +252,22 @@ def _write_manifest(output: Path, report: dict[str, Any], destination: Path) -> 
         "git_dirty": bool(git_value(["git", "status", "--porcelain"])),
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "files": files,
+    }
+    # 两轨的持仓查询、缓存归档和文件摘要均可能耗时，发布前按同一时刻重新核验。
+    snapshot = report["conditional_report"]["snapshot"]
+    checked_ms = now_ms
+    if checked_ms is None:
+        elapsed_ms = (time.monotonic_ns() - received_ns) // 1_000_000
+        checked_ms = max(int(time.time() * 1000), snapshot["received_ms"] + elapsed_ms)
+    if not 0 <= checked_ms - snapshot["scheduled_decision_ts"] <= DAILY_WINDOW_MS:
+        raise RuntimeError("UTC decision window closed before commit")
+    if len(timestamps) < 3:
+        raise RuntimeError("missing quote evidence before publish")
+    for name, timestamp in timestamps.items():
+        require_fresh_quote_timestamp(timestamp, now_ms=checked_ms, label=name)
+    manifest["quote_checks"] = history.get("quote_checks", {})
+    manifest["quote_checks"][str(snapshot["timestamp"])] = {
+        "checked_ms": checked_ms, "timestamps": timestamps,
     }
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 
@@ -296,11 +314,14 @@ def _run_staged(output, destination, spec_hash, *, now_ms, record_entry, daily, 
     if dry_run_lifecycle and (output / "conditional_dvol_history.jsonl").exists():
         (output / "conditional_dvol_history.jsonl").rename(output / "conditional_dryrun_dvol_history.jsonl")
     snapshot_data = runner.fetch_snapshot(now_ms, output=output)
+    received_ns = time.monotonic_ns()
     if snapshot_data[0]["scheduled_decision_ts"] != gate_ts:
         raise RuntimeError("UTC day changed during capture")
     snapshot, _ = snapshot_data
     if daily and not dry_run_lifecycle and snapshot["schedule_status"] != "on_boundary":
         raise RuntimeError("missed UTC decision window during capture")
+    if not dry_run_lifecycle:
+        snapshot["quote_check_required"] = True
     shared_marks = {}
     previous_boundary_ts = None if dry_run_lifecycle else _latest_real_boundary_ts(output, "conditional_")
     conditional = process(output, now_ms=now_ms, record_entry=record_entry, daily=daily,
@@ -311,10 +332,6 @@ def _run_staged(output, destination, spec_hash, *, now_ms, record_entry, daily, 
                             file_prefix="unconditional_", snapshot_data=snapshot_data, shared_marks=shared_marks)
     if conditional["snapshot"]["timestamp"] != unconditional["snapshot"]["timestamp"]:
         raise RuntimeError("mismatched dual-track observations")
-    if now_ms is None and daily and not dry_run_lifecycle:
-        finished = int(time.time() * 1000)
-        if finished - snapshot["scheduled_decision_ts"] > DAILY_WINDOW_MS:
-            raise RuntimeError("UTC decision window closed before commit")
     if not dry_run_lifecycle and daily and conditional.get("run_mode") == "real_boundary":
         current_snapshot = conditional.get("snapshot", {})
         current_boundary_ts = int(current_snapshot.get("scheduled_decision_ts", current_snapshot["timestamp"]))
@@ -327,6 +344,7 @@ def _run_staged(output, destination, spec_hash, *, now_ms, record_entry, daily, 
     unconditional_summary["performance"] = _performance_metrics(read_jsonl(output / "unconditional_equity_daily.jsonl"))
     file_mode = "dryrun_" if dry_run_lifecycle else ""
     # Keep original response bytes for each run so all historical request hashes remain verifiable.
+    timestamps = {}
     cache = output / "raw_cache"
     if cache.exists():
         archive = output / (file_mode + "quotes") / str(snapshot["timestamp"])
@@ -344,6 +362,8 @@ def _run_staged(output, destination, spec_hash, *, now_ms, record_entry, daily, 
                     evidence = archive / f"{original.stem}.{row['sha256']}.json"
                     if not evidence.is_file() or sha256_file(evidence) != row["sha256"]:
                         raise RuntimeError("inconsistent quote evidence before publish")
+                if original.name.startswith("ticker_") and evidence.name not in timestamps:
+                    timestamps[evidence.name] = json.loads(evidence.read_bytes())["result"].get("timestamp")
                 row["cache"] = str(destination / evidence.relative_to(output))
             runner.write_jsonl(path, rows)
     for prefix, track in (("conditional_",conditional),("unconditional_",unconditional)):
@@ -442,7 +462,8 @@ def _run_staged(output, destination, spec_hash, *, now_ms, record_entry, daily, 
         reproduce.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + cmd + "\n")
         reproduce.chmod(0o755)
         _write_plist(output, destination)
-        _write_manifest(output, report, destination)
+        _write_manifest(output, report, destination, timestamps=timestamps, now_ms=now_ms,
+                        received_ns=received_ns)
     return report
 
 

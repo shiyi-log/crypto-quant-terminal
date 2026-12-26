@@ -133,7 +133,7 @@ async def schedule(action, interval: int, *, clock=time.time, sleep=asyncio.slee
             now = clock()
             retry = payload["status"] == "blocked" and "region_unavailable" not in payload.get("reasons", ())
             failures = min(failures+1, 6) if retry else 0
-            delay = interval - now % interval + 5
+            delay = interval - (now - 5) % interval
             if failures:
                 delay = min(delay, 5 * 2 ** (failures-1))
             print(json.dumps({**payload, "elapsed_seconds": round(now-started, 2),

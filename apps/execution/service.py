@@ -54,6 +54,8 @@ class ServiceResult:
 class WorkflowStore(Protocol):
     def load_all(self) -> tuple[OrderWorkflow, ...]: ...
 
+    def create(self, workflow: OrderWorkflow) -> bool: ...
+
     def save(self, workflow: OrderWorkflow) -> None: ...
 
 
@@ -236,12 +238,34 @@ class SQLiteWorkflowStore:
             workflows.append(_workflow_from_payload(json.loads(payload)))
         return tuple(workflows)
 
-    def save(self, workflow: OrderWorkflow) -> None:
+    @staticmethod
+    def _record(workflow: OrderWorkflow) -> tuple[str, str, str, int]:
         value = _workflow_payload(workflow)
         payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         now_ms = time.time_ns() // 1_000_000
-        client_order_id = workflow.intent.client_order_id
+        return workflow.intent.client_order_id, payload, digest, now_ms
+
+    def create(self, workflow: OrderWorkflow) -> bool:
+        # 唯一键决定哪个进程可以派发。首个事件写入失败时，初始工作流也须回滚。
+        record = self._record(workflow)
+        with self._lock, self._connection:
+            inserted = self._connection.execute(
+                """INSERT INTO execution_workflows(client_order_id,version,payload,payload_hash,updated_at_ms)
+                   VALUES(?,1,?,?,?) ON CONFLICT(client_order_id) DO NOTHING""",
+                record,
+            )
+            if inserted.rowcount != 1:
+                return False
+            self._connection.execute(
+                """INSERT INTO execution_workflow_events(client_order_id,version,payload,payload_hash,recorded_at_ms)
+                   VALUES(?,1,?,?,?)""",
+                record,
+            )
+        return True
+
+    def save(self, workflow: OrderWorkflow) -> None:
+        client_order_id, payload, digest, now_ms = self._record(workflow)
         with self._lock, self._connection:
             row = self._connection.execute(
                 "SELECT version,payload FROM execution_workflows WHERE client_order_id=?",
@@ -280,6 +304,7 @@ class ExecutionService:
         self._execution_enabled = execution_enabled
         self._allow_increase = allow_increase
         self._store = store
+        self._start_lock = threading.Lock()
         restored = store.load_all() if store is not None else ()
         self._workflows = {workflow.intent.client_order_id: workflow for workflow in restored}
         if len(self._workflows) != len(restored):
@@ -401,18 +426,17 @@ class ExecutionService:
             self._store.save(workflow)
 
     def start(self, intent: OrderIntent) -> ServiceResult:
-        if intent.client_order_id in self._workflows or (
-            self._store is not None
-            and hasattr(self._store, "contains")
-            and self._store.contains(intent.client_order_id)
-        ):
-            raise ValueError(f"duplicate client_order_id: {intent.client_order_id}")
         transition = begin_limit(
             OrderWorkflow(intent),
             execution_enabled=self._execution_enabled,
             allow_increase=self._allow_increase,
         )
-        self._save(transition.workflow)
+        with self._start_lock:
+            if intent.client_order_id in self._workflows or (
+                self._store is not None and not self._store.create(transition.workflow)
+            ):
+                raise ValueError(f"duplicate client_order_id: {intent.client_order_id}")
+            self._workflows[intent.client_order_id] = transition.workflow
         return self._dispatch(transition)
 
     def _get(self, client_order_id: str) -> OrderWorkflow:

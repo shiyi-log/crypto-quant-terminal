@@ -872,3 +872,36 @@ def test_replay_requires_complete_limit_and_fallback_evidence(damage):
         "duplicate": replace(workflow, fills=market.fills * 2),
     }
     assert replay_positions((corrupted[damage],)) is None
+
+
+@pytest.mark.parametrize("second_symbol,valid", [("BTCUSDT", False), ("ETHUSDT", True)])
+def test_recovery_requires_unique_fill_ids_per_symbol_across_orders(tmp_path, second_symbol, valid):
+    from dataclasses import replace
+    from apps.execution.recovery import ReconciledExecutionService, replay_positions
+    from packages.domain import Account, Position
+    from packages.execution import OrderWorkflow
+
+    observed = make_observation(ObservationStatus.FILLED, at=3, quantity="1", price="100")
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    try:
+        symbols = ("BTCUSDT", second_symbol)
+        for key, symbol in zip(("a", "b"), symbols, strict=True):
+            intent = replace(make_intent(), client_order_id=key, symbol=symbol)
+            store.save(OrderWorkflow(intent, OrderStatus.FILLED, executed_quantity=Decimal("1"),
+                                     average_price=Decimal("100"), fills=observed.fills))
+        # 同一合约重复计入时，账户数量恰好等于错误累计的两份成交。
+        positions = tuple(Position(symbol=s, side="long", quantity=Decimal(symbols.count(s)), entry_price="100")
+                          for s in sorted(set(symbols)))
+        port = FakePort([observed, observed])
+        recovery = ReconciledExecutionService(
+            store=store, port=port, clock_ms=lambda: 5,
+            account_reader=lambda: Account(positions=positions, as_of_ms=5),
+        )
+        saved = recovery.workflows
+        result = recovery.reconcile_execution(client_order_ids=("a", "b"), workflows=saved)
+        assert result == {"orders_reconciled": valid, "positions_reconciled": valid}
+        expected = {s: (Decimal("1"), Decimal("100")) for s in symbols} if valid else None
+        assert replay_positions(saved) == expected
+        assert not port.commands
+    finally:
+        store.close()

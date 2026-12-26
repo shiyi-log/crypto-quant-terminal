@@ -117,7 +117,7 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def write_recovery_checksums(*, verified_journal: str | None = None) -> None:
+def write_recovery_checksums(*, verified_journal: str) -> None:
     """Refresh a digest list for recovery evidence that changes over time."""
     _ensure_evidence_volume_mounted()
     paths = (
@@ -127,7 +127,7 @@ def write_recovery_checksums(*, verified_journal: str | None = None) -> None:
         EVIDENCE / "rollback_result.json",
     )
     digests = {path.name: _sha256(path) for path in paths if path.is_file()}
-    if verified_journal is not None and digests.get(JOURNAL_PATH.name) != verified_journal:
+    if digests.get(JOURNAL_PATH.name) != verified_journal:
         raise RuntimeError("rollback journal changed during verification")
     lines = [f"{digest}  {name}" for name, digest in digests.items()]
     payload = ("\n".join(lines) + "\n").encode("utf-8")
@@ -507,13 +507,30 @@ def _same_payload(existing: dict[str, Any], row: dict[str, Any]) -> bool:
 
 
 class RollbackJournal:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, validated_hash=None):
         path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        self.handle = os.fdopen(descriptor, "a", encoding="utf-8")
+        flags = os.O_WRONLY | os.O_APPEND
+        if validated_hash is None:
+            flags |= os.O_CREAT | os.O_EXCL
+            validated_hash = hashlib.sha256()
+        self._hash = validated_hash
+        self.handle = os.fdopen(os.open(path, flags, 0o600), "ab")
+
+    @property
+    def digest(self) -> str:
+        return self._hash.hexdigest()
+
+    def check_integrity(self) -> None:
+        if not self.handle.closed:
+            self.handle.flush()
+        if _sha256(JOURNAL_PATH) != self.digest:
+            raise RuntimeError("rollback journal changed during recovery")
 
     def write(self, record: dict[str, Any], *, durable: bool = False) -> None:
-        self.handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n")
+        line = json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
+        raw = line.encode("utf-8")
+        self.handle.write(raw)
+        self._hash.update(raw)
         if durable:
             self.handle.flush()
             os.fsync(self.handle.fileno())
@@ -975,22 +992,26 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
     }
 
 
-def open_journal(*, resume: bool) -> RollbackJournal:
-    if JOURNAL_PATH.exists() and not resume:
-        raise RuntimeError("rollback journal already exists; use --resume for an existing recovery")
-    if not JOURNAL_PATH.exists() and resume:
-        raise RuntimeError("--resume requested but no rollback journal exists")
+def open_journal(*, resume: bool, manifest: dict[str, Any]) -> RollbackJournal:
+    if resume:
+        # 续传只接受上次已登记的完整日志，无校验记录的中断批次须独立核对。
+        if not JOURNAL_PATH.is_file() or not CHECKSUM_PATH.is_file():
+            raise RuntimeError("resume requires a recorded rollback journal and checksums")
+        validated_hash = _validate_rollback_journal(manifest)
+        return RollbackJournal(JOURNAL_PATH, validated_hash=validated_hash)
+    if JOURNAL_PATH.exists() or CHECKSUM_PATH.exists():
+        raise RuntimeError("recovery evidence already exists; use --resume for an existing recovery")
     journal = RollbackJournal(JOURNAL_PATH)
-    if JOURNAL_PATH.stat().st_size == 0:
-        journal.write({"type": "metadata", "version": 1,
-                       "cluster_system_identifier": SYSTEM_ID,
-                       "source_key": SOURCE_KEY,
-                       "rollback": "delete only listed keys with matching recovery source_key"},
-                      durable=True)
+    journal.write({"type": "metadata", "version": 1,
+                   "cluster_system_identifier": SYSTEM_ID,
+                   "source_key": SOURCE_KEY,
+                   "rollback": "delete only listed keys with matching recovery source_key"},
+                  durable=True)
     return journal
 
 
-def _validate_rollback_journal(manifest: dict[str, Any]) -> str:
+def _validate_rollback_journal(manifest: dict[str, Any]):
+    """Return the validated hash state so only our own appends extend the trusted log."""
     expected_digests = {}
     for line in CHECKSUM_PATH.read_text(encoding="utf-8").splitlines():
         digest, separator, name = line.partition("  ")
@@ -1009,11 +1030,13 @@ def _validate_rollback_journal(manifest: dict[str, Any]) -> str:
                 record = json.loads(raw_line)
             except json.JSONDecodeError as exc:
                 raise RuntimeError(f"rollback journal is invalid at line {line_number}") from exc
-            if not isinstance(record, dict):
+            if not isinstance(record, dict) or not raw_line.endswith(b"\n"):
                 raise RuntimeError(f"rollback journal is invalid at line {line_number}")
             if record.get("type") != "inserted":
                 continue
-            identity = tuple(record.get("identity", ()))
+            if not isinstance(record.get("identity"), list):
+                raise RuntimeError(f"rollback journal key is invalid at line {line_number}")
+            identity = tuple(record["identity"])
             if len(identity) != len(RECOVERY_IDENTITIES) or not all(
                 isinstance(value, str) for value in identity
             ):
@@ -1031,16 +1054,16 @@ def _validate_rollback_journal(manifest: dict[str, Any]) -> str:
                 or timestamp >= current_time_ms
             ):
                 raise RuntimeError(f"rollback journal key exceeds the approved scope at line {line_number}")
-    if journal_hash.hexdigest() != journal_digest:
+    if not JOURNAL_PATH.stat().st_size or journal_hash.hexdigest() != journal_digest:
         raise RuntimeError("rollback journal does not match its latest recorded checksum")
-    return journal_digest
+    return journal_hash
 
 
 def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
     """Delete only journaled recovery rows, then prove the base snapshot hash returned."""
     if not BASELINE_PATH.exists() or not BASELINE_DUMP.exists() or not JOURNAL_PATH.exists():
         raise RuntimeError("rollback requires the recorded pre-recovery dump, baseline and journal")
-    _validate_rollback_journal(manifest)
+    verified_journal = _validate_rollback_journal(manifest).hexdigest()
     saved = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
     with conn.transaction():
         conn.execute("""
@@ -1100,6 +1123,7 @@ def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError("rollback completed but base database hash did not return to baseline")
     return {
         "status": "rolled_back",
+        "journal_sha256": verified_journal,
         "removed_rows": removed,
         "base_snapshot_restored": True,
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -1168,12 +1192,14 @@ async def run_canary(conn, journal: RollbackJournal, manifest: dict[str, Any]) -
     }
 
 
-def _verify_cycle(conn, manifest: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+def _verify_cycle(conn, manifest: dict[str, Any], result: dict[str, Any],
+                  journal: RollbackJournal) -> dict[str, Any]:
     cutoffs = {
         int(step): int(cutoff)
         for step, cutoff in result["cutoff_by_interval_ms"].items()
     }
     verification = verify_recovery(conn, manifest, cutoffs)
+    journal.check_integrity()
     _atomic_json(EVIDENCE / "verification.json", verification)
     result["verification"] = {
         key: verification[key] for key in (
@@ -1185,7 +1211,8 @@ def _verify_cycle(conn, manifest: dict[str, Any], result: dict[str, Any]) -> dic
     return verification
 
 
-def _write_watch_error(cycle: int, error: str) -> None:
+def _write_watch_error(cycle: int, error: str, journal: RollbackJournal) -> None:
+    journal.check_integrity()
     status = {
         "cycle": cycle,
         "state": "error",
@@ -1194,7 +1221,7 @@ def _write_watch_error(cycle: int, error: str) -> None:
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
     }
     _atomic_json(STATUS_PATH, status)
-    write_recovery_checksums()
+    write_recovery_checksums(verified_journal=journal.digest)
     print(json.dumps(status, ensure_ascii=False), flush=True)
 
 
@@ -1252,51 +1279,41 @@ def main(argv: list[str] | None = None) -> int:
                 cycle_started = time.monotonic()
                 cycle = _next_cycle_number()
                 cycle_conn = None
-                cycle_journal = None
+                _ensure_evidence_volume_mounted()
+                cycle_journal = open_journal(resume=True, manifest=manifest)
                 try:
-                    _ensure_evidence_volume_mounted()
                     cycle_conn = connect_recovery()
                     ensure_recovery_baseline(cycle_conn, manifest)
-                    cycle_journal = open_journal(resume=True)
                     result = asyncio.run(run_cycle(
                         conn=cycle_conn, journal=cycle_journal, manifest=manifest,
                         make_baseline=True, cycle_number=cycle,
                     ))
-                    verification = _verify_cycle(cycle_conn, manifest, result)
+                    verification = _verify_cycle(cycle_conn, manifest, result, cycle_journal)
                     _atomic_json(REPORT_PATH, result)
                     state = "healthy" if verification["ok"] else "error"
                     _atomic_json(STATUS_PATH, {
                         **result, "state": state,
                         "last_error": None if verification["ok"] else "verification_failed",
                     })
-                    write_recovery_checksums()
+                    write_recovery_checksums(verified_journal=cycle_journal.digest)
                     print(json.dumps({key: value for key, value in result.items()
                                       if key not in ("series",)}, ensure_ascii=False), flush=True)
                 except Exception as exc:
-                    status = {
-                        "cycle": cycle,
-                        "state": "error",
-                        "source": "binance_usdm_public_rest",
-                        "last_error": type(exc).__name__,
-                        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
-                    }
                     try:
-                        _atomic_json(STATUS_PATH, status)
-                        write_recovery_checksums()
+                        _write_watch_error(cycle, type(exc).__name__, cycle_journal)
                     except OSError:
-                        pass
-                    print(json.dumps(status, ensure_ascii=False), flush=True)
+                        print(json.dumps({"cycle": cycle, "state": "error",
+                                          "last_error": type(exc).__name__}), flush=True)
                 finally:
-                    if cycle_journal is not None:
-                        try:
-                            cycle_journal.close()
-                        except OSError as exc:
-                            _write_watch_error(cycle, f"journal_close:{type(exc).__name__}")
+                    try:
+                        cycle_journal.close()
+                    except OSError as exc:
+                        _write_watch_error(cycle, f"journal_close:{type(exc).__name__}", cycle_journal)
                     if cycle_conn is not None:
                         try:
                             cycle_conn.close()
                         except Exception as exc:
-                            _write_watch_error(cycle, f"database_close:{type(exc).__name__}")
+                            _write_watch_error(cycle, f"database_close:{type(exc).__name__}", cycle_journal)
                 remaining = args.interval_seconds - (time.monotonic() - cycle_started)
                 if remaining > 0:
                     time.sleep(remaining)
@@ -1315,7 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
                 report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
                 cutoff_by_step = {int(key): int(value) for key, value in
                                   report["cutoff_by_interval_ms"].items()}
-            verified_journal = _validate_rollback_journal(manifest)
+            verified_journal = _validate_rollback_journal(manifest).hexdigest()
             result = verify_recovery(conn, manifest, cutoff_by_step)
             if _sha256(JOURNAL_PATH) != verified_journal:
                 raise RuntimeError("rollback journal changed during verification")
@@ -1327,16 +1344,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.rollback:
             result = rollback_recovery(conn, manifest)
             _atomic_json(EVIDENCE / "rollback_result.json", result)
-            write_recovery_checksums()
+            write_recovery_checksums(verified_journal=result["journal_sha256"])
             print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.apply or args.canary:
             ensure_recovery_baseline(conn, manifest)
-        journal = open_journal(resume=args.resume)
+        journal = open_journal(resume=args.resume, manifest=manifest)
         if args.canary:
             result = asyncio.run(run_canary(conn, journal, manifest))
+            journal.check_integrity()
             _atomic_json(EVIDENCE / "recovery_canary.json", result)
-            write_recovery_checksums()
+            write_recovery_checksums(verified_journal=journal.digest)
             print(json.dumps(result, ensure_ascii=False))
             return 0
         cycle = _next_cycle_number()
@@ -1345,20 +1363,10 @@ def main(argv: list[str] | None = None) -> int:
             make_baseline=True, cycle_number=cycle,
         ))
         _atomic_json(REPORT_PATH, result)
-        verification = verify_recovery(conn, manifest, {
-            int(step): int(cutoff) for step, cutoff in result["cutoff_by_interval_ms"].items()
-        })
-        _atomic_json(EVIDENCE / "verification.json", verification)
-        result["verification"] = {
-            key: verification[key] for key in (
-                "ok", "expected_rows", "actual_rows", "missing_rows",
-                "target_dataset_count", "base_snapshot_unchanged", "failure_count",
-            )
-        }
-        result["status"] = "complete" if verification["ok"] else "verification_failed"
+        verification = _verify_cycle(conn, manifest, result, journal)
         _atomic_json(REPORT_PATH, result)
         _atomic_json(STATUS_PATH, {**result, "state": result["status"], "last_error": None})
-        write_recovery_checksums()
+        write_recovery_checksums(verified_journal=journal.digest)
         print(json.dumps({key: value for key, value in result.items()
                           if key not in ("series",)}, ensure_ascii=False))
         return 0 if verification["ok"] else 1
@@ -1369,11 +1377,12 @@ def main(argv: list[str] | None = None) -> int:
             "checked_at_utc": datetime.now(timezone.utc).isoformat(),
             "source": "binance_usdm_public_rest",
         }
-        if lock is not None and (args.apply or args.watch):
+        if lock is not None and journal is not None:
             try:
                 _ensure_evidence_volume_mounted()
+                journal.check_integrity()
                 _atomic_json(STATUS_PATH, result)
-                write_recovery_checksums()
+                write_recovery_checksums(verified_journal=journal.digest)
             except (OSError, RuntimeError):
                 pass
         print(json.dumps(result, ensure_ascii=False), file=sys.stderr)

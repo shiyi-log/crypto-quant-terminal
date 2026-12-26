@@ -277,3 +277,114 @@ def test_verify_keeps_validated_journal_digest(tmp_path, monkeypatch, isolated_r
         assert recovery.CHECKSUM_PATH.read_bytes() == original
     else:
         assert original in recovery.CHECKSUM_PATH.read_bytes()
+
+
+@pytest.mark.parametrize("args", [
+    ["--apply", "--resume"], ["--watch", "--resume"], ["--canary", "--resume"],
+    ["--apply"],
+])
+@pytest.mark.parametrize("damage", ["truncated", "changed", "missing_checksums"])
+def test_untrusted_journal_never_refreshes_recovery_evidence(
+    args, damage, tmp_path, monkeypatch, isolated_recovery,
+):
+    _write_rollback_journal(tmp_path, monkeypatch, {"type": "metadata"})
+    recovery.STATUS_PATH.write_bytes(b'{"state":"healthy"}')
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    if damage == "missing_checksums":
+        recovery.CHECKSUM_PATH.unlink()
+    else:
+        recovery.JOURNAL_PATH.write_bytes(b"" if damage == "truncated" else b"{}\n")
+    damaged = recovery.JOURNAL_PATH.read_bytes()
+    monkeypatch.setattr(recovery, "ensure_recovery_baseline", lambda *_: None)
+    monkeypatch.setattr(recovery.time, "sleep", Mock(side_effect=RuntimeError("stop watch")))
+    cycle = Mock(side_effect=RuntimeError("unexpected write"))
+    monkeypatch.setattr(recovery, "run_cycle", cycle)
+    monkeypatch.setattr(recovery, "run_canary", cycle)
+
+    assert recovery.main(args) == 2
+    cycle.assert_not_called()
+    assert recovery.JOURNAL_PATH.read_bytes() == damaged
+    assert recovery.STATUS_PATH.read_bytes() == b'{"state":"healthy"}'
+    if damage == "missing_checksums":
+        assert not recovery.CHECKSUM_PATH.exists()
+    else:
+        assert recovery.CHECKSUM_PATH.read_bytes() == original
+
+
+@pytest.mark.parametrize("args", [["--apply", "--resume"], ["--watch", "--resume"]])
+def test_resume_failure_before_open_preserves_evidence(args, tmp_path, monkeypatch, isolated_recovery):
+    _write_rollback_journal(tmp_path, monkeypatch, {"type": "metadata"})
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    recovery.JOURNAL_PATH.write_bytes(b"")
+    monkeypatch.setattr(recovery, "connect_recovery", Mock(side_effect=RuntimeError("unavailable")))
+    monkeypatch.setattr(recovery.time, "sleep", Mock(side_effect=RuntimeError("stop watch")))
+    assert recovery.main(args) == 2
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+    assert not recovery.STATUS_PATH.exists()
+
+
+@pytest.mark.parametrize("args", [["--apply", "--resume"], ["--watch", "--resume"]])
+@pytest.mark.parametrize("changed", [False, True])
+def test_interrupted_resume_only_records_own_appends(
+    args, changed, tmp_path, monkeypatch, isolated_recovery,
+):
+    _write_rollback_journal(tmp_path, monkeypatch, {"type": "metadata"})
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    monkeypatch.setattr(recovery, "ensure_recovery_baseline", lambda *_: None)
+    monkeypatch.setattr(recovery.time, "sleep", Mock(side_effect=RuntimeError("stop watch")))
+
+    async def interrupt(*, journal, **kwargs):
+        journal.write({"type": "batch_started"}, durable=True)
+        if changed:
+            recovery.JOURNAL_PATH.write_bytes(b"")
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(recovery, "run_cycle", interrupt)
+    assert recovery.main(args) == 2
+    if changed:
+        assert recovery.CHECKSUM_PATH.read_bytes() == original
+    else:
+        assert b"batch_started" in recovery.JOURNAL_PATH.read_bytes()
+        recovery._validate_rollback_journal({"series": []})
+
+
+@pytest.mark.parametrize("args", [["--apply", "--resume"], ["--watch", "--resume"]])
+def test_resume_checks_its_journal_before_reporting_success(
+    args, tmp_path, monkeypatch, isolated_recovery,
+):
+    _write_rollback_journal(tmp_path, monkeypatch, {"type": "metadata"})
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    monkeypatch.setattr(recovery, "ensure_recovery_baseline", lambda *_: None)
+    monkeypatch.setattr(recovery.time, "sleep", Mock(side_effect=RuntimeError("stop watch")))
+
+    async def complete(*, journal, **kwargs):
+        journal.write({"type": "batch_committed"}, durable=True)
+        return {"cutoff_by_interval_ms": {}}
+
+    def verify(*args):
+        recovery.JOURNAL_PATH.write_bytes(b"")
+        return {
+            "ok": True, "expected_rows": 1, "actual_rows": 1, "missing_rows": 0,
+            "target_dataset_count": 1, "base_snapshot_unchanged": True, "failure_count": 0,
+        }
+
+    monkeypatch.setattr(recovery, "run_cycle", complete)
+    monkeypatch.setattr(recovery, "verify_recovery", verify)
+    assert recovery.main(args) == 2
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+    assert not (recovery.EVIDENCE / "verification.json").exists()
+    assert not recovery.STATUS_PATH.exists()
+
+
+def test_first_journal_and_clean_resume(tmp_path, isolated_recovery):
+    manifest = {"series": []}
+    journal = recovery.open_journal(resume=False, manifest=manifest)
+    journal.close()
+    recovery.write_recovery_checksums(verified_journal=journal.digest)
+    assert json.loads(recovery.JOURNAL_PATH.read_text())["type"] == "metadata"
+    resumed = recovery.open_journal(resume=True, manifest=manifest)
+    resumed.write({"type": "canary_rolled_back"}, durable=True)
+    resumed.close()
+    recovery.write_recovery_checksums(verified_journal=resumed.digest)
+    assert journal.digest != resumed.digest
+    recovery._validate_rollback_journal(manifest)

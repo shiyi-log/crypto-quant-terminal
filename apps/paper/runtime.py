@@ -13,7 +13,7 @@ import aiohttp
 from apps.collector.service import PublicMarketCollector, DEFAULT_MIN_LISTING_AGE_MS
 from apps.config import RuntimeConfig, StrategyConfig, RiskConfig
 from apps.orchestrator.service import CollectorMarketSource, StrategyOrchestrator, OrchestratorMode
-from packages.domain import Account, Position, RiskInputs
+from packages.domain import Account, Position, RiskInputs, SymbolObservation
 from packages.market_data.binance import AiohttpPublicTransport, BinanceUsdMSource, PublicDataUnavailable
 from packages.paper import MarketQuote, PaperEngine, PaperOrder, SQLitePaperLedger, PaperValidationError
 
@@ -21,6 +21,7 @@ RUN_ID="momentum-paper-v1"
 DAY=86_400_000
 INTERVAL=900_000
 MAX_AGE=60_000
+HOUR_MS = 3_600_000
 
 
 def outcome(status, *reasons, **details):
@@ -41,9 +42,54 @@ def _market_rows(data, symbols):
     return result
 
 
+def _funding_intervals(data, symbols):
+    # fundingInfo 只列出有过调整的合约。只有成功读取调整清单后才可用默认周期。
+    if not isinstance(data, list):
+        raise PaperValidationError("invalid_funding_schedule")
+    adjusted = {}
+    for item in data:
+        if not isinstance(item, dict):
+            raise PaperValidationError("invalid_funding_schedule")
+        symbol, hours = item.get("symbol"), item.get("fundingIntervalHours")
+        if (not isinstance(symbol, str) or not symbol or symbol in adjusted
+                or type(hours) is not int or not 1 <= hours <= 8):
+            raise PaperValidationError("invalid_funding_schedule")
+        adjusted[symbol] = hours * HOUR_MS
+    return {symbol: adjusted.get(symbol, 8 * HOUR_MS) for symbol in symbols}
+
+
+async def _funding_history(source, symbol, observed_ms, due, ts, interval, next_due):
+    limit = 1000
+    expected = due
+    rows = []
+    cursor = observed_ms + 1
+    while True:
+        page = await source.funding_rates(symbol, start_time_ms=cursor, end_time_ms=ts, limit=limit)
+        if len(page) > limit:
+            raise PaperValidationError("funding_history_incomplete")
+        for row in page:
+            at = row.funding_time_ms
+            # 始终按上轮预告的时间定位每个结算点，实际入账时刻的微小偏差不能累积。
+            if at < cursor or expected > ts or abs(at - expected) > 1000:
+                raise PaperValidationError("funding_history_incomplete")
+            if row.mark_price is None or at >= ts:
+                raise PaperValidationError("funding_mark_missing")
+            rows.append(row)
+            expected += interval
+            # 起止时间均包含边界。满页时从最后一次结算的下一毫秒继续。
+            cursor = at + 1
+        if len(page) < limit:
+            break
+    if not rows or expected != next_due:
+        raise PaperValidationError("funding_history_incomplete")
+    return rows
+
+
 async def _capture(transport, source, symbols, previous, clock_ms):
-    books, marks=await asyncio.gather(
-        transport.get("/fapi/v1/ticker/bookTicker"), transport.get("/fapi/v1/premiumIndex"))
+    books, marks, info = await asyncio.gather(
+        transport.get("/fapi/v1/ticker/bookTicker"), transport.get("/fapi/v1/premiumIndex"),
+        transport.get("/fapi/v1/fundingInfo"))
+    intervals = _funding_intervals(info, symbols)
     books=_market_rows(books,symbols)
     marks=_market_rows(marks,symbols)
     ts=await source.server_time()
@@ -52,8 +98,11 @@ async def _capture(transport, source, symbols, previous, clock_ms):
         book,mark=books[symbol],marks[symbol]
         if any(not 0<=ts-int(row["time"])<=MAX_AGE for row in (book,mark)):
             raise PaperValidationError("stale_or_future_quote")
-        if int(mark["nextFundingTime"])<=ts:
+        next_due = int(mark["nextFundingTime"])
+        if next_due <= ts:
             raise PaperValidationError("pending_funding_update")
+        if next_due - ts > intervals[symbol]:
+            raise PaperValidationError("funding_schedule_changed")
         quotes[symbol]=MarketQuote(symbol,book["bidPrice"],book["askPrice"],mark["markPrice"],
                                    ts,"binance_usdm_public")
     settlements=[]
@@ -63,26 +112,34 @@ async def _capture(transport, source, symbols, previous, clock_ms):
         for symbol,due in previous["next_funding"].items():
             if symbol not in quotes:
                 raise PaperValidationError("held_symbol_missing")
-            if due>ts:
-                if due!=int(marks[symbol]["nextFundingTime"]):
+            interval = intervals[symbol]
+            next_due = int(marks[symbol]["nextFundingTime"])
+            observed = previous["observed_ms"]
+            prior_interval = previous.get("funding_interval_ms", {}).get(symbol)
+            # 当前调整清单无法说明停机期间何时改变了周期。即使两次预告相同，
+            # 周期缩短也可能在原到期时间之前产生额外结算。
+            if prior_interval is None:
+                # 旧检查点仅允许短间隔升级，并核对原预告是否与当前周期相容。
+                if ts - observed >= HOUR_MS or due - observed > interval:
+                    raise PaperValidationError("funding_schedule_unknown")
+            elif prior_interval != interval:
+                raise PaperValidationError("funding_schedule_changed")
+            if due > ts:
+                if due != next_due:
+                    raise PaperValidationError("funding_schedule_changed")
+                # 两次预告相同也可能在停机时临时缩短过周期，先确认期间没有结算。
+                if await source.funding_rates(symbol, start_time_ms=observed + 1,
+                                              end_time_ms=ts, limit=1):
                     raise PaperValidationError("funding_schedule_changed")
                 continue
-            rows=await source.funding_rates(symbol,start_time_ms=previous["observed_ms"]+1,
-                                            end_time_ms=ts,limit=1000)
-            times=[row.funding_time_ms for row in rows]
-            if (not rows or len(rows)==1000 or times!=sorted(set(times)) or
-                abs(times[0]-due)>1000 or ts-times[-1]>=8*3_600_000 or
-                any(b-a>8*3_600_000+1000 for a,b in zip(times,times[1:]))):
-                raise PaperValidationError("funding_history_incomplete")
+            rows = await _funding_history(source, symbol, observed, due, ts, interval, next_due)
             for row in rows:
-                if row.mark_price is None or row.funding_time_ms>=ts:
-                    raise PaperValidationError("funding_mark_missing")
                 # 资金费按实际结算时刻入账，不能覆盖稍后采集的实时估值。
                 settlements.append(replace(quotes[symbol],mark_price=row.mark_price,
                     funding_rate=row.rate,funding_time_ms=row.funding_time_ms,as_of_ms=row.funding_time_ms))
     if abs(clock_ms()-ts)>MAX_AGE:
         raise PaperValidationError("quote_clock_mismatch")
-    return ts,quotes,books,marks,sorted(settlements,key=lambda q:q.as_of_ms)
+    return ts,quotes,books,marks,intervals,sorted(settlements,key=lambda q:q.as_of_ms)
 
 
 class _FrozenMarket:
@@ -94,7 +151,7 @@ class _FrozenMarket:
 
 
 async def _apply(config,ledger,market,prior,capture,clock_ms):
-    ts,quotes,books,marks,settlements=capture
+    ts,quotes,books,marks,intervals,settlements=capture
     initial=config.risk.reference_equity_usdt
     started=prior["started_at_ms"] if prior else ts
     engine=PaperEngine(ledger,run_id=RUN_ID,started_at_ms=started,initial_equity=initial)
@@ -125,11 +182,33 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
         raise PaperValidationError("strategy_plan_missing")
     # Share the strategy's step-size and reversal handling while keeping all fills local.
     strategy.mode=OrchestratorMode.PAPER
-    intents=strategy._order_deltas(portfolio=plan.portfolio,positions=account.positions,market=market,created_at_ms=ts)
-    intents=[i for i in intents if i.reduce_only or (plan.status=="completed" and plan.risk_mode=="normal")]
+    # 退池持仓仅补足平仓需要的合约规格和当前标记价，不参加信号计算。
+    candidates = {o.symbol for o in market.observations}
+    excluded = {p.symbol for p in account.positions} - candidates
+    execution_market = market
+    if excluded:
+        exits = tuple(
+            SymbolObservation.model_validate({
+                **row, "price": quotes[row["symbol"]].mark_price, "tradable": False,
+            })
+            for row in prior["observations"] if row["symbol"] in excluded
+        )
+        if len(exits) != len(excluded) or {o.symbol for o in exits} != excluded:
+            raise PaperValidationError("held_contract_missing")
+        execution_market = replace(market, observations=market.observations + exits)
+    intents = strategy._order_deltas(
+        portfolio=plan.portfolio, positions=account.positions, market=execution_market, created_at_ms=ts,
+    )
+    intents = [
+        i for i in intents if i.reduce_only
+        or (i.symbol in candidates and plan.status == "completed" and plan.risk_mode == "normal")
+    ]
+    required = {}
     for intent in intents:
+        key = (intent.symbol, intent.side)
+        required[key] = required.get(key, Decimal(0)) + intent.quantity
         qty=Decimal(books[intent.symbol]["askQty" if intent.side=="BUY" else "bidQty"])
-        if not qty.is_finite() or qty<intent.quantity:
+        if not qty.is_finite() or qty < required[key]:
             raise PaperValidationError("insufficient_order_book_depth")
     for intent in sorted(intents,key=lambda i:not i.reduce_only):
         order=PaperOrder(order_id=intent.client_order_id,symbol=intent.symbol,side=intent.side,
@@ -138,17 +217,23 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
         if engine.submit(order,quotes[intent.symbol]) is None:
             raise PaperValidationError("paper_fill_rejected")
     after=engine.snapshot(quotes)
-    if abs(clock_ms()-ts)>MAX_AGE:
-        raise PaperValidationError("quote_expired_before_commit")
     summary=outcome("completed" if not plan.reasons else "reduce_only", *plan.reasons,
         decision_ms=market.as_of_ms,observed_ms=ts,started_at_ms=started,day_start=str(day_start),
         peak=str(max(peak,after.equity)),equity=str(after.equity),fees=str(after.fees),funding=str(after.funding),
         fills=len(intents),active_positions=len(after.positions),risk_mode=plan.risk_mode)
     ledger.save_cycle(RUN_ID,{**summary,
         "next_funding":{p.symbol:int(marks[p.symbol]["nextFundingTime"]) for p in after.positions},
+        "funding_interval_ms":{p.symbol:intervals[p.symbol] for p in after.positions},
         "quotes":{s:{"book":books[s],"mark":marks[s]} for s in quotes},
         "observations":[o.model_dump(mode="json") for o in market.observations],
         "fee_rate":str(engine.fee_rate),"slippage_bps":str(engine.slippage_bps)})
+    # 检查点仍在整批事务内，原始盘口或标记价在计算与写入期间过期时一起回滚。
+    commit_ms = clock_ms()
+    if abs(commit_ms - ts) > MAX_AGE or any(
+        commit_ms - int(row["time"]) > MAX_AGE
+        for rows in (books, marks) for row in rows.values()
+    ):
+        raise PaperValidationError("quote_expired_before_commit")
     return summary
 
 
@@ -171,6 +256,9 @@ async def _step(config,market,transport,clock_ms):
             if data.as_of_ms==previous["decision_ms"]:
                 return outcome("duplicate",decision_ms=data.as_of_ms)
             return outcome("blocked","out_of_order_decision")
+        # 交易池会轮换，仍须采集所有未平仓合约的盘口和资金费。
+        if previous:
+            symbols.update(previous["next_funding"])
         capture=await _capture(transport,source,symbols,previous,clock_ms)
         if not INTERVAL<=capture[0]-data.as_of_ms<2*INTERVAL:
             return outcome("blocked","not_latest_closed_candle")

@@ -19,7 +19,7 @@ from packages.market_data.binance import (
     BinanceUsdMSource,
     PublicDataUnavailable,
 )
-from packages.market_data.models import INTERVAL_MS, Interval
+from packages.market_data.models import INTERVAL_MS, SUPPORTED_INTERVALS, Interval
 from packages.market_data.quality import assess_candles
 
 
@@ -92,7 +92,8 @@ def _missing_pages(rows, start, end, step):
 async def _candles(source, store, symbol, interval: Interval, kind, start, end, now, report):
     step = INTERVAL_MS[interval]
     rows = store.load_candles(symbol, interval, kind, start, end)
-    for left, right in _missing_pages(rows, start, end, step):
+
+    async def fetch_page(left, right):
         page = await source.candles(
             symbol,
             interval,
@@ -108,6 +109,14 @@ async def _candles(source, store, symbol, interval: Interval, kind, start, end, 
                 raise ValueError("out-of-order, duplicate or out-of-window candle")
             previous = row.open_time_ms
         report["inserted_candles"] += store.insert_candles(page)
+        return page
+
+    for left, right in _missing_pages(rows, start, end, step):
+        page = await fetch_page(left, right)
+        # 只补查一次缺口，避免稀疏响应触发大量请求。剩余缺口由整窗复核报告。
+        gap = next(_missing_pages(page, left, right, step), None)
+        if gap is not None:
+            await fetch_page(*gap)
 
 
 def _check_series(store, symbol, interval, kind, start, end, now, report):
@@ -138,6 +147,12 @@ async def _funding(source, store, symbol, start, end, report):
             start_time_ms=cursor,
             end_time_ms=end - 1,
         )
+        if not page and times:
+            # 满页后若窗口仍覆盖下一个可能的整点结算，空续页无法证明尾部完整。
+            hour = 3_600_000
+            next_hour = (times[-1] // hour + 1) * hour
+            if next_hour < end:
+                raise ValueError("empty funding continuation before window end")
         for row in page:
             if not cursor <= row.funding_time_ms < end:
                 raise ValueError("out-of-order, duplicate or out-of-window funding event")
@@ -183,12 +198,15 @@ async def backfill_market(
     if not symbols or type(days) is not int or days <= 0 or not 0 < now <= server_time:
         raise ValueError("invalid days, universe or exchange cutoff")
     windows = {}
-    for interval, step in INTERVAL_MS.items():
+    for interval in SUPPORTED_INTERVALS:
+        step = INTERVAL_MS[interval]
         end = now - now % step
         windows[interval] = [end - days * DAY_MS, end]
     if any(item["onboard_ms"] > windows["1d"][0] for item in plan["candidates"].values()):
         raise ValueError("window begins before a selected contract was listed")
-    expected = len(symbols) * 2 * sum(days * DAY_MS // step for step in INTERVAL_MS.values())
+    expected = len(symbols) * 2 * sum(
+        days * DAY_MS // INTERVAL_MS[interval] for interval in SUPPORTED_INTERVALS
+    )
     digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if resume and report_file.exists():
         previous = json.loads(report_file.read_text(encoding="utf-8"))
@@ -243,7 +261,7 @@ async def _fill(source, store, report, report_file):
     series_windows.append(("funding", "15m"))
     for symbol in report["symbols"]:
         coverage = report["coverage"][symbol] = {}
-        # After throttling, finish counting local data even though no more HTTP calls are allowed.
+        # A batch stop still permits counting local data for every remaining series.
         for kind, interval in series_windows:
             funding = kind == "funding"
             series = "funding" if funding else f"{kind}:{interval}"
@@ -269,11 +287,7 @@ async def _fill(source, store, report, report_file):
                             "error": str(exc) or type(exc).__name__,
                         }
                     )
-                    halted = isinstance(exc, PublicDataUnavailable) and exc.status in (
-                        418,
-                        429,
-                        451,
-                    )
+                    halted = isinstance(exc, PublicDataUnavailable) and exc.stops_batch
             try:
                 if funding:
                     count = len(store.load_funding(symbol, start, end))

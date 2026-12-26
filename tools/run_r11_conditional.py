@@ -290,8 +290,10 @@ def live_entry_gate(now_ms: int, output: Path, *, fetcher: Any = None) -> dict[s
     # Cached observations may supply the trailing window, never the current decision.
     daily = {ts: iv for ts, iv in existing_hourly.items() if ts < now_ms}
     start = now_ms - (TRAILING_DAYS + 2) * DAY_MS
-    if len(daily) >= TRAILING_DAYS:
-        start = max(start, max(daily))
+    # Older observations can mask holes in the latest 252 UTC daily closes.
+    last_day = ((now_ms - 1) // DAY_MS) * DAY_MS
+    if all(last_day - i * DAY_MS in daily for i in range(TRAILING_DAYS)):
+        start = last_day
     urls = []
     failure = None
     for attempt in range(3):

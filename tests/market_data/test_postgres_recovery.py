@@ -651,3 +651,54 @@ def test_resume_rejects_ambiguous_and_rolled_back_journals(
     cycle.assert_not_called()
     assert original == (recovery.CHECKSUM_PATH.read_bytes(), recovery.JOURNAL_PATH.read_bytes())
     assert not recovery.STATUS_PATH.exists()
+
+
+@pytest.mark.parametrize("mode", ["--apply", "--watch", "--canary"])
+def test_failed_rollback_report_cannot_reopen_journal(
+    mode, verified_batches, isolated_recovery, monkeypatch,
+):
+    conn = isolated_recovery
+    conn.cursor.side_effect = None
+    conn.cursor.return_value = Mock()
+    conn.cursor.return_value.copy.return_value = nullcontext(Mock())
+    conn.execute.side_effect = None
+    conn.execute.return_value.fetchone.return_value = {"count": 0, "mismatch_count": 0, "missing_count": 0}
+    conn.execute.return_value.rowcount = 3
+    write = recovery._atomic_json
+    report = recovery.EVIDENCE / "rollback_result.json"
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    completed = []
+
+    def fail_report(path, data):
+        if path == report:
+            completed.append(data["status"])
+            raise OSError("disk full")
+        write(path, data)
+
+    monkeypatch.setattr(recovery, "_atomic_json", fail_report)
+    assert recovery.main(["--rollback"]) == 2
+    assert completed == ["rolled_back"] and not report.exists()
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+    cycle = Mock(side_effect=RuntimeError("unexpected write"))
+    monkeypatch.setattr(recovery, "ensure_recovery_baseline", lambda *_: None)
+    monkeypatch.setattr(recovery, "run_cycle", cycle)
+    monkeypatch.setattr(recovery, "run_canary", cycle)
+    monkeypatch.setattr(recovery.time, "sleep", Mock(side_effect=RuntimeError("stop watch")))
+    assert recovery.main([mode, "--resume"]) == 2
+    cycle.assert_not_called()
+    monkeypatch.setattr(recovery, "_atomic_json", write)
+    conn.execute.return_value.rowcount = 0
+    assert recovery.main(["--rollback"]) == 0
+    assert json.loads(report.read_text())["base_snapshot_restored"]
+
+
+def test_rollback_marker_must_be_durable_before_commit(rollback_case, monkeypatch):
+    conn, manifest, _ = rollback_case
+    transaction = Mock()
+    transaction.__enter__ = Mock()
+    transaction.__exit__ = Mock(return_value=False)
+    conn.transaction.return_value = transaction
+    monkeypatch.setattr(recovery, "_atomic_json", Mock(side_effect=OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        recovery.rollback_recovery(conn, manifest)
+    assert transaction.__exit__.call_args.args[0] is OSError

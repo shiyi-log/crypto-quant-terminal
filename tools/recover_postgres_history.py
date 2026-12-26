@@ -125,7 +125,7 @@ def write_recovery_checksums(*, verified_journal: str) -> None:
         MANIFEST_PATH, BASELINE_PATH, BASELINE_DUMP, JOURNAL_PATH,
         EVIDENCE / "recovery_canary.json", REPORT_PATH,
         EVIDENCE / "verification.json", STATUS_PATH,
-        EVIDENCE / "rollback_result.json",
+        EVIDENCE / "rollback_intent.json", EVIDENCE / "rollback_result.json",
     )
     digests = {path.name: _sha256(path) for path in paths if path.is_file()}
     _verified_baseline(digests)
@@ -1115,8 +1115,9 @@ def open_journal(*, resume: bool, manifest: dict[str, Any]) -> RollbackJournal:
         # 续传只接受上次已登记的完整日志，无校验记录的中断批次须独立核对。
         if not JOURNAL_PATH.is_file() or not CHECKSUM_PATH.is_file():
             raise RuntimeError("resume requires a recorded rollback journal and checksums")
-        rollback = EVIDENCE / "rollback_result.json"
-        if rollback.exists() or rollback.name in _recorded_checksums():
+        recorded = _recorded_checksums()
+        if any((EVIDENCE / name).exists() or name in recorded
+               for name in ("rollback_intent.json", "rollback_result.json")):
             raise RuntimeError("rolled-back recovery cannot be resumed")
         validated_hash = _validate_rollback_journal(manifest)
         _committed_batches(manifest, validated_hash.hexdigest())
@@ -1248,6 +1249,11 @@ def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
             "candle_rows", "candle_sha256", "dataset_rows", "dataset_sha256",
         )):
             raise RuntimeError("rollback completed but base database hash did not return to baseline")
+        # 事务提交前持久化意图。即使随后的报告写入失败，也只能重试回滚，不能续写旧日志。
+        _atomic_json(EVIDENCE / "rollback_intent.json", {
+            "journal_sha256": verified_journal, "cluster_system_identifier": SYSTEM_ID,
+            "database": DATABASE,
+        })
     return {
         "status": "rolled_back",
         "journal_sha256": verified_journal,

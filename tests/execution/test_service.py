@@ -631,3 +631,92 @@ def test_recovery_replays_by_fill_time_across_reductions_and_reversals(tmp_path,
         result = recovery.reconcile_execution(client_order_ids=("a", "z"), workflows=selected)
         assert result == {"orders_reconciled": True, "positions_reconciled": True}
     store.close()
+
+
+@pytest.mark.parametrize("delays,account_delay,expected", [
+    ((1, 2), 1, True),
+    ((30_000, 30_000), 0, True),
+    ((30_000, 30_001), 0, False),
+    ((1, 2), 60_000, False),
+])
+def test_recovery_rechecks_earlier_orders_after_slow_reads(tmp_path, delays, account_delay, expected):
+    from dataclasses import replace
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account
+    from packages.execution import OrderWorkflow
+
+    now = 90_000
+
+    class DelayedPort(FakePort):
+        def observe_order(self, **kwargs):
+            nonlocal now
+            now += delays[len(self.observe_calls)]
+            self.observe_calls.append(kwargs)
+            return make_observation(ObservationStatus.CANCELLED, at=kwargs["observed_at_ms"])
+
+    def read_account():
+        nonlocal now
+        now += account_delay
+        return Account(positions=(), as_of_ms=now)
+
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    try:
+        for key in ("a", "b"):
+            intent = replace(make_intent(), client_order_id=key)
+            store.save(OrderWorkflow(intent, OrderStatus.CANCELLED))
+        port = DelayedPort()
+        recovery = ReconciledExecutionService(
+            store=store, port=port, clock_ms=lambda: now, account_reader=read_account,
+        )
+        result = recovery.reconcile_execution(client_order_ids=("a", "b"), workflows=recovery.workflows)
+        assert result == {"orders_reconciled": expected, "positions_reconciled": expected}
+        assert [row["observed_at_ms"] for row in port.observe_calls] == [90_000, 90_000 + delays[0]]
+        assert not port.commands
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("offset,expected", [(0, True), (1, False), (-60_001, False)])
+def test_recovery_checks_order_timestamp_at_response(tmp_path, offset, expected):
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account
+    from packages.execution import OrderWorkflow
+
+    now = 90_000
+
+    class TimestampedPort(FakePort):
+        def observe_order(self, **kwargs):
+            nonlocal now
+            now += 10
+            return make_observation(ObservationStatus.CANCELLED, at=now + offset)
+
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    try:
+        store.save(OrderWorkflow(make_intent(), OrderStatus.CANCELLED))
+        recovery = ReconciledExecutionService(
+            store=store, port=TimestampedPort(), clock_ms=lambda: now,
+            account_reader=lambda: Account(positions=(), as_of_ms=now),
+        )
+        result = recovery.reconcile_execution(
+            client_order_ids=("service-1",), workflows=recovery.workflows,
+        )
+        assert result == {"orders_reconciled": expected, "positions_reconciled": expected}
+    finally:
+        store.close()
+
+
+def test_recovery_rechecks_account_age_after_position_replay(tmp_path):
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account
+
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    try:
+        times = iter((90_000, 90_001))
+        recovery = ReconciledExecutionService(
+            store=store, port=FakePort(), clock_ms=lambda: next(times),
+            account_reader=lambda: Account(positions=(), as_of_ms=30_000),
+        )
+        result = recovery.reconcile_execution(client_order_ids=(), workflows=())
+        assert result == {"orders_reconciled": True, "positions_reconciled": False}
+    finally:
+        store.close()

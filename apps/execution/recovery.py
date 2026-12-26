@@ -65,21 +65,23 @@ class ReconciledExecutionService:
     def workflows(self) -> tuple[OrderWorkflow, ...]:
         return tuple(self._store.load_all())
 
+    def _fresh(self, observed_at_ms: int | None, now_ms: int) -> bool:
+        return observed_at_ms is not None and 0 <= now_ms - observed_at_ms <= self._max_age
+
     def _observe(self, *, symbol: str, client_order_id: str, venue_order_id: str | None,
-                 expected_price: Decimal | None, now_ms: int) -> OrderObservation | None:
+                 expected_price: Decimal | None) -> OrderObservation | None:
         observer = getattr(self._port, "observe_order", None)
         if not callable(observer):
             return None
         try:
             value = observer(symbol=symbol, client_order_id=client_order_id,
-                             venue_order_id=venue_order_id, observed_at_ms=now_ms,
+                             venue_order_id=venue_order_id, observed_at_ms=int(self._clock_ms()),
                              expected_price=expected_price)
             if inspect.isawaitable(value):
                 return None
             if not isinstance(value, OrderObservation):
                 return None
-            age = now_ms - value.observed_at_ms
-            if age < 0 or age > self._max_age:
+            if not self._fresh(value.observed_at_ms, int(self._clock_ms())):
                 return None
             if value.status is ObservationStatus.UNKNOWN:
                 return None
@@ -94,7 +96,7 @@ class ReconciledExecutionService:
         return (len(expected_map) == len(expected) and len(observed_map) == len(observed)
                 and expected_map == observed_map)
 
-    def _reconcile_order(self, workflow: OrderWorkflow, now_ms: int) -> bool:
+    def _reconcile_order(self, workflow: OrderWorkflow, observed_times: list[int]) -> bool:
         # 恢复只认可已确认的终态。主单撤销后才能出现回退单。
         terminal = {
             OrderStatus.FILLED: ObservationStatus.FILLED,
@@ -108,7 +110,6 @@ class ReconciledExecutionService:
             client_order_id=workflow.intent.client_order_id,
             venue_order_id=workflow.venue_order_id,
             expected_price=workflow.intent.limit_price,
-            now_ms=now_ms,
         )
         expected_primary = ObservationStatus.CANCELLED if workflow.fallback else terminal
         if primary is None or primary.status is not expected_primary:
@@ -118,6 +119,7 @@ class ReconciledExecutionService:
         if (primary.executed_quantity != workflow.executed_quantity
                 or sum(f.quantity for f in primary.fills) != primary.executed_quantity):
             return False
+        observed_times.append(primary.observed_at_ms)
         if workflow.fallback is None:
             return not workflow.fallback_fills and self._same_fills(workflow.fills, primary.fills)
         fallback = self._observe(
@@ -125,27 +127,31 @@ class ReconciledExecutionService:
             client_order_id=workflow.fallback.client_order_id,
             venue_order_id=None,
             expected_price=workflow.intent.limit_price,
-            now_ms=now_ms,
         )
         if fallback is None or fallback.status is not terminal:
             return False
+        observed_times.append(fallback.observed_at_ms)
         return (fallback.executed_quantity == workflow.fallback_executed_quantity
                 and sum(f.quantity for f in fallback.fills) == fallback.executed_quantity
                 and self._same_fills(workflow.fallback_fills, fallback.fills)
                 and self._same_fills(workflow.fills, primary.fills + fallback.fills))
 
-    def _reconcile_positions(self, workflows: tuple[OrderWorkflow, ...], now_ms: int) -> bool:
+    def _read_account(self) -> Account | None:
         if self._account_reader is None:
-            return False
+            return None
         try:
             account = self._account_reader()
             if inspect.isawaitable(account) or not isinstance(account, Account):
-                return False
-            if account.as_of_ms is None or account.as_of_ms > now_ms or now_ms - account.as_of_ms > self._max_age:
-                return False
-            if account.positions is None:
-                return False
+                return None
+            if not self._fresh(account.as_of_ms, int(self._clock_ms())):
+                return None
+            return account
         except Exception:
+            return None
+
+    @staticmethod
+    def _reconcile_positions(workflows: tuple[OrderWorkflow, ...], account: Account) -> bool:
+        if account.positions is None:
             return False
         expected = replay_positions(workflows)
         if expected is None:
@@ -166,7 +172,6 @@ class ReconciledExecutionService:
 
     def reconcile_execution(self, *, client_order_ids: tuple[str, ...],
                             workflows: tuple[OrderWorkflow, ...]) -> dict[str, bool]:
-        now_ms = int(self._clock_ms())
         stored = self.workflows
         known = {w.intent.client_order_id: w for w in stored}
         selected = tuple(workflows)
@@ -175,6 +180,21 @@ class ReconciledExecutionService:
                 or set(client_order_ids) != set(known) or len(selected) != len(known)
                 or by_id != known):
             return {"orders_reconciled": False, "positions_reconciled": False}
-        orders_ok = all(self._reconcile_order(workflow, now_ms) for workflow in selected)
-        positions_ok = self._reconcile_positions(selected, now_ms) if orders_ok else False
-        return {"orders_reconciled": orders_ok, "positions_reconciled": positions_ok}
+        observed_times: list[int] = []
+        if not all(self._reconcile_order(workflow, observed_times) for workflow in selected):
+            return {"orders_reconciled": False, "positions_reconciled": False}
+        account = self._read_account()
+        positions_ok = account is not None and self._reconcile_positions(selected, account)
+        account_time = account.as_of_ms if account is not None else None
+        # 慢查询和成交重放可能让较早取回的证据过期，返回前按同一时刻复核。
+        try:
+            finished_ms = int(self._clock_ms())
+        except Exception:
+            return {"orders_reconciled": False, "positions_reconciled": False}
+        orders_ok = all(self._fresh(at, finished_ms) for at in observed_times)
+        return {
+            "orders_reconciled": orders_ok,
+            "positions_reconciled": (
+                orders_ok and positions_ok and self._fresh(account_time, finished_ms)
+            ),
+        }

@@ -1,7 +1,9 @@
 import hashlib
+import io
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
+from unittest.mock import Mock
 
 import pytest
 
@@ -69,6 +71,29 @@ def test_manifest_rejects_changed_gap_count(manifest_source):
     manifest_source.write_text(json.dumps(report))
     with pytest.raises(ValueError, match="historical gap total"):
         build_manifest()
+
+
+def test_pre_recovery_dump_uses_verified_connection_user(tmp_path, monkeypatch):
+    conn = Mock()
+    conn.info.user = "isolated_owner"
+    conn.execute.return_value.fetchone.return_value = {"count": 0}
+    for key in ("BASELINE_PATH", "BASELINE_DUMP", "JOURNAL_PATH"):
+        monkeypatch.setattr(recovery, key, tmp_path / key)
+    monkeypatch.setattr(recovery, "_ensure_evidence_volume_mounted", lambda: None)
+    monkeypatch.setattr(recovery, "_base_baseline", lambda _: {
+        "candle_rows": 74_387, "dataset_rows": 35,
+    })
+    process = Mock(stdout=io.BytesIO(b"sample dump"), stderr=io.BytesIO())
+    process.wait.return_value = 0
+    popen = Mock(return_value=process)
+    monkeypatch.setattr(recovery.subprocess, "Popen", popen)
+    identity = ("binance", "futures", "TEST/USDT:USDT", "1m", "futures")
+
+    recovery.ensure_recovery_baseline(conn, {"series": [{"identity": identity}]})
+
+    command = popen.call_args.args[0]
+    assert command[command.index("-U") + 1] == conn.info.user
+    assert recovery.BASELINE_DUMP.read_bytes() == b"sample dump"
 
 
 def test_local_recovery_target_requires_a_single_volume_and_pinned_id(tmp_path, monkeypatch):

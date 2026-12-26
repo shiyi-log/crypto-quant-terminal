@@ -367,7 +367,7 @@ def ensure_recovery_baseline(conn, manifest: dict[str, Any]) -> None:
     current = _base_baseline(conn)
     if current["candle_rows"] != 74_387 or current["dataset_rows"] != 35:
         raise RuntimeError("restored database no longer matches the verified pre-recovery baseline")
-    _create_pre_recovery_dump()
+    _create_pre_recovery_dump(conn.info.user)
     current["dump_path"] = str(BASELINE_DUMP)
     current["dump_sha256"] = _sha256(BASELINE_DUMP)
     _atomic_json(BASELINE_PATH, current)
@@ -383,11 +383,11 @@ def ensure_recovery_baseline(conn, manifest: dict[str, Any]) -> None:
         raise RuntimeError("target recovery identities already contain rows or metadata")
 
 
-def _create_pre_recovery_dump() -> None:
+def _create_pre_recovery_dump(user: str) -> None:
     _ensure_evidence_volume_mounted()
     if BASELINE_DUMP.exists():
         raise RuntimeError("pre-recovery dump already exists without its baseline record")
-    command = [DOCKER, "exec", CONTAINER, "pg_dump", "-U", "quant_app", "-d", DATABASE,
+    command = [DOCKER, "exec", CONTAINER, "pg_dump", "-U", user, "-d", DATABASE,
                "-Fc", "-n", "quant", "--no-owner", "--no-privileges"]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     descriptor = os.open(BASELINE_DUMP, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

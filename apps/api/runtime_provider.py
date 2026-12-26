@@ -652,6 +652,21 @@ class RuntimeReadinessProvider:
             if name == "reconciliation":
                 return audit
             if name in {"orders", "fills", "fees"}:
+                if (
+                    name == "fills"
+                    and account.get("status") in {"ok", "partial"}
+                    and not account.get("fill_query_symbols")
+                ):
+                    return {
+                        **_common(account["source"]),
+                        "as_of_ms": account["as_of_ms"],
+                        "status": "unknown",
+                        "items": [],
+                        "scope": account.get("fill_query_scope"),
+                        "history_reconciliation_safe": False,
+                        "history_page_truncated": account.get("history_page_truncated"),
+                        "reason": "fill_query_scope_empty",
+                    }
                 field_name = {"orders": "open_orders", "fills": "fills", "fees": "income"}[name]
                 return {
                     **_common(account["source"]), "as_of_ms": account["as_of_ms"],

@@ -124,6 +124,58 @@ def test_demo_account_exposes_truncated_history_and_fill_query_scope(monkeypatch
     assert account["reason"] == "account_history_truncated"
 
 
+def test_demo_fills_are_unknown_when_no_symbols_were_queried(tmp_path, monkeypatch):
+    from apps.api import runtime_provider
+    from apps.api.demo_credentials import DemoCredentials
+    from packages.exchange.binance_account import BinanceAccountSnapshot
+
+    store = Mock()
+    store.load.return_value = DemoCredentials("test-key", "test-secret")
+    store.load_account_read_enabled.return_value = True
+    store.submission_enabled.return_value = False
+    provider = RuntimeReadinessProvider(
+        market=StubMarket(),
+        config=RuntimeConfig(),
+        credential_store=store,
+        demo_workflow_dir=tmp_path / "demo",
+    )
+    monkeypatch.setattr(
+        runtime_provider,
+        "time",
+        SimpleNamespace(time_ns=lambda: 90_000 * 1_000_000),
+    )
+    snapshot = BinanceAccountSnapshot(
+        90_000,
+        Decimal(15),
+        Decimal(14),
+        Decimal(1),
+        (),
+        (),
+        (),
+        (),
+        (),
+        False,
+        False,
+        algo_orders=(),
+        risk_positions=(),
+        usdt_balance=(Decimal(15), Decimal(14)),
+    )
+    client = Mock(snapshot=AsyncMock(return_value=snapshot), close=AsyncMock())
+    monkeypatch.setattr(runtime_provider, "BinanceAccountClient", Mock(return_value=client))
+
+    provider.start()
+    try:
+        fills = asyncio.run(provider("fills"))
+    finally:
+        provider.close()
+
+    assert fills["status"] == "unknown"
+    assert fills["items"] == []
+    assert fills["reason"] == "fill_query_scope_empty"
+    assert fills["history_reconciliation_safe"] is False
+    client.snapshot.assert_awaited_once()
+
+
 @pytest.mark.parametrize("failed", [False, True])
 def test_concurrent_account_reads_share_slow_snapshot_or_failure(tmp_path, monkeypatch, failed):
     from apps.api import runtime_provider

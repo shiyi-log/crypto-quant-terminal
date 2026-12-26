@@ -525,7 +525,10 @@ def demo_snapshot():
         usdt_balance=(Decimal(15), Decimal(14)))
 
 
-def test_authenticated_account_audit_uses_one_read_and_does_not_send_commands(standby, monkeypatch):
+@pytest.mark.parametrize("change", ["account-read-enabled", "api-key"])
+def test_authenticated_account_audit_uses_one_read_and_does_not_send_commands(
+    standby, monkeypatch, change
+):
     from unittest.mock import AsyncMock
 
     reader = Mock()
@@ -550,8 +553,12 @@ def test_authenticated_account_audit_uses_one_read_and_does_not_send_commands(st
         reader.assert_called_once()
         assert reader.call_args.kwargs["include_checks"] is True
         assert standby.demo_execution.store.load_all() == ()
-        standby.credential_store.items["account-read-enabled"] = "0"
-        assert client.get("/account").json()["equity"] is None
+        assert standby._account_cache is not None
+        standby.credential_store.items[change] = "0" if change == "account-read-enabled" else "new"
+        invalidated = client.get("/api/v1/account").json()
+        assert invalidated["status"] == "disabled"
+        assert invalidated["equity"] is None and invalidated["positions"] is None
+        assert standby._account_cache is None
         assert standby.demo_execution is None
         reader.assert_called_once()
 

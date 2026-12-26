@@ -312,6 +312,16 @@ def reconcile_demo(
         reconcile_positions,
         missing="workflow_positions_unknown",
     )
+    # 先汇总本次可核对的项目。缺少独立账本基线时，即使全部一致也只能部分核对。
+    states = {row["status"] for row in rows}
+    if not fresh:
+        status = "unknown"
+    elif "mismatch" in states:
+        status = "mismatch"
+    elif "unknown" in states:
+        status = "unknown"
+    else:
+        status = "partial"
     rows.append({"id": "ledger", "status": "unknown", "issues": ["ledger_baseline_missing"]})
     protection = _protection(
         snapshot, now_ms=now_ms, verified=position_state in {"matched", "empty"}
@@ -321,13 +331,7 @@ def reconcile_demo(
         "as_of_ms": observed,
         "read_only": True,
         "fresh": fresh,
-        "status": (
-            "unknown"
-            if not fresh
-            else "mismatch"
-            if any(row["status"] == "mismatch" for row in rows)
-            else "partial"
-        ),
+        "status": status,
         "items": rows,
         "issues": sorted(set(issues)),
         "protection": protection,

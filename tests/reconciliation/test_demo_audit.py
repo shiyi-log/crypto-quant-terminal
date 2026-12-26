@@ -164,6 +164,23 @@ def test_balance_positions_and_local_orders_are_independently_compared():
     assert report(account(open_orders=(order,)))["status"] == "mismatch"
 
 
+@pytest.mark.parametrize(
+    ("snapshot", "workflows", "expected"),
+    [
+        (account(), None, "unknown"),
+        (account(usdt_balance=None), (), "unknown"),
+        (account(risk_positions=None), (), "unknown"),
+        (account(usdt_balance=(D(89), D(90))), None, "mismatch"),
+    ],
+)
+def test_missing_comparisons_are_unknown_unless_a_difference_is_confirmed(
+    snapshot, workflows, expected
+):
+    result = report(snapshot, workflows=workflows)
+    assert result["status"] == expected
+    assert not result["account_reconciliation_complete"] and not result["allow_increase"]
+
+
 def test_incomplete_or_unavailable_workflows_history_and_queries_stay_unknown():
     result = report(
         account(fills_truncated=True, income_truncated=True, usdt_balance=None, algo_orders=None),
@@ -175,5 +192,6 @@ def test_incomplete_or_unavailable_workflows_history_and_queries_stay_unknown():
         "balance_query_unavailable",
         "algo_orders_unavailable",
     } <= set(result["issues"])
+    assert result["status"] == "unknown"
     assert not result["account_reconciliation_complete"]
     assert result["protection"]["status"] == "unknown"

@@ -42,6 +42,14 @@ def _market_rows(data, symbols):
     return result
 
 
+def _quote_time(row):
+    # USD-M /fapi/v1/ticker/bookTicker 的 time 是交易所交易时间。缺失时不能以接收时间代替。
+    timestamp = row.get("time")
+    if type(timestamp) is not int or timestamp <= 0:
+        raise PaperValidationError("invalid_quote_time")
+    return timestamp
+
+
 def _funding_intervals(data, symbols):
     # fundingInfo 只列出有过调整的合约。只有成功读取调整清单后才可用默认周期。
     if not isinstance(data, list):
@@ -96,7 +104,7 @@ async def _capture(transport, source, symbols, previous, clock_ms):
     quotes={}
     for symbol in symbols:
         book,mark=books[symbol],marks[symbol]
-        if any(not 0<=ts-int(row["time"])<=MAX_AGE for row in (book,mark)):
+        if any(not 0<=ts-_quote_time(row)<=MAX_AGE for row in (book,mark)):
             raise PaperValidationError("stale_or_future_quote")
         next_due = int(mark["nextFundingTime"])
         if next_due <= ts:
@@ -230,7 +238,7 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
     # 检查点仍在整批事务内，原始盘口或标记价在计算与写入期间过期时一起回滚。
     commit_ms = clock_ms()
     if abs(commit_ms - ts) > MAX_AGE or any(
-        commit_ms - int(row["time"]) > MAX_AGE
+        commit_ms - _quote_time(row) > MAX_AGE
         for rows in (books, marks) for row in rows.values()
     ):
         raise PaperValidationError("quote_expired_before_commit")

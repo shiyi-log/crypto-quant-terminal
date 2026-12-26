@@ -119,6 +119,17 @@ def test_short_hedge_and_partially_filled_regular_stop_cannot_cover_other_leg():
     assert [row["status"] for row in coverage["items"]] == ["partial", "covered"]
 
 
+@pytest.mark.parametrize("extra_qty, expected", [("1", "covered"), ("2", "unknown")])
+def test_distinct_regular_and_algo_stops_must_not_exceed_the_position(extra_qty, expected):
+    regular = stop(orig_qty=D(1))
+    algo = stop(order_id="2", client_order_id="sl-2", orig_qty=D(extra_qty))
+    snapshot = account((position(),), open_orders=(regular,), algo_orders=(algo,))
+    protection = report(snapshot)["protection"]
+    assert protection["status"] == expected
+    assert protection["items"][0]["status"] == expected
+    assert protection["items"][0]["covered_quantity"] == D(1) + D(extra_qty)
+
+
 def test_duplicate_or_unknown_evidence_never_means_missing_or_fully_covered():
     for orders in (None, (stop(orig_qty=D(1)),) * 2):
         audit = report(account((position(),), algo_orders=orders))

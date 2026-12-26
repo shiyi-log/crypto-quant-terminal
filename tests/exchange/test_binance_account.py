@@ -389,6 +389,24 @@ def test_demo_audit_reads_only_signed_queries_and_parses_v3_positions():
     assert all("signature" in params for _, params in transport.calls)
 
 
+def test_failed_regular_order_query_cannot_confirm_an_empty_snapshot():
+    transport = FakeTransport({
+        "/fapi/v3/account": {
+            "totalUnrealizedProfit": "0", "positions": [],
+            "assets": [{"asset": "USDT", "walletBalance": "1", "availableBalance": "1"}],
+        },
+        "/fapi/v1/openOrders": BinanceRequestError("unavailable", status=400),
+    })
+    client = BinanceAccountClient(
+        BinanceAccountCredentials("key", "secret"), enabled=True,
+        transport=transport, include_checks=True,
+    )
+    with pytest.raises(BinanceRequestError, match="unavailable"):
+        asyncio.run(client.snapshot())
+    with pytest.raises(BinanceRequestError, match="unavailable"):
+        asyncio.run(client.open_orders("BTCUSDT"))
+
+
 def test_failed_cross_checks_do_not_become_empty_snapshots():
     transport = FakeTransport({
         "/fapi/v3/account": {"totalUnrealizedProfit":"0", "positions":[],

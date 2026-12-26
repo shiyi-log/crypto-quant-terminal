@@ -98,9 +98,9 @@ def _protection(snapshot: BinanceAccountSnapshot, *, now_ms: int, verified: bool
             covered += qty
         state = (
             "unknown"
-            if uncertain
+            if uncertain or covered > required
             else "covered"
-            if covered >= required
+            if covered == required
             else "partial"
             if covered
             else "missing"
@@ -110,7 +110,7 @@ def _protection(snapshot: BinanceAccountSnapshot, *, now_ms: int, verified: bool
                 "symbol": position.symbol,
                 "side": "long" if position.position_amount > 0 else "short",
                 "required_quantity": required,
-                "covered_quantity": min(required, covered),
+                "covered_quantity": covered,
                 "status": state,
             }
         )

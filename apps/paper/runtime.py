@@ -127,6 +127,10 @@ async def _capture(transport, source, symbols, previous, clock_ms):
             if due > ts:
                 if due != next_due:
                     raise PaperValidationError("funding_schedule_changed")
+                # 两次预告相同也可能在停机时临时缩短过周期，先确认期间没有结算。
+                if await source.funding_rates(symbol, start_time_ms=observed + 1,
+                                              end_time_ms=ts, limit=1):
+                    raise PaperValidationError("funding_schedule_changed")
                 continue
             rows = await _funding_history(source, symbol, observed, due, ts, interval, next_due)
             for row in rows:

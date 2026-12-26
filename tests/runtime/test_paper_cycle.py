@@ -430,3 +430,46 @@ def test_invalid_adjustment_list_cannot_fall_back_to_eight_hours(tmp_path, data)
     assert result["reasons"] == ["invalid_funding_schedule"]
     with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
         assert ledger.checkpoint(result["run_id"]) is None
+
+
+@pytest.mark.parametrize("event", ["settled", "none", "unavailable"])
+def test_check_history_inside_unchanged_funding_window(tmp_path, event):
+    from packages.market_data.binance import PublicDataUnavailable
+
+    class InterimFeed(Feed):
+        queried = False
+
+        async def get(self, path, params=None):
+            if not path.endswith("fundingRate"):
+                return await super().get(path, params)
+            self.queried = True
+            assert params["startTime"] == prior["observed_ms"] + 1
+            assert params["endTime"] == self.now
+            if event == "unavailable":
+                raise PublicDataUnavailable(None, "tls_error", path)
+            if event == "settled":
+                return [dict(symbol=params["symbol"], fundingRate=".0001", markPrice="10",
+                             fundingTime=BASE + 2 * STEP + 4 * HOUR)]
+            return []
+
+    first = run(tmp_path, Feed())
+    settlement = Feed(1)
+    settlement.settled = True
+    assert run(tmp_path, settlement)["status"] == "completed"
+    run_id = first["run_id"]
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        prior = ledger.checkpoint(run_id)
+        funding = ledger.funding(run_id)
+        fills = ledger.fills(run_id)
+    feed = InterimFeed(1 + 5 * HOUR // STEP)
+    result = run(tmp_path, feed)
+    assert feed.queried
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        assert ledger.funding(run_id) == funding
+        if event == "none":
+            assert result["status"] == "completed", result
+            assert ledger.checkpoint(run_id)["decision_ms"] == feed.t
+        else:
+            assert result["status"] == "blocked", result
+            assert ledger.checkpoint(run_id) == prior
+            assert ledger.fills(run_id) == fills

@@ -246,7 +246,7 @@ async def _fill(source, store, report, report_file):
     series_windows.append(("funding", "15m"))
     for symbol in report["symbols"]:
         coverage = report["coverage"][symbol] = {}
-        # After throttling, finish counting local data even though no more HTTP calls are allowed.
+        # A batch stop still permits counting local data for every remaining series.
         for kind, interval in series_windows:
             funding = kind == "funding"
             series = "funding" if funding else f"{kind}:{interval}"
@@ -272,11 +272,7 @@ async def _fill(source, store, report, report_file):
                             "error": str(exc) or type(exc).__name__,
                         }
                     )
-                    halted = isinstance(exc, PublicDataUnavailable) and exc.status in (
-                        418,
-                        429,
-                        451,
-                    )
+                    halted = isinstance(exc, PublicDataUnavailable) and exc.stops_batch
             try:
                 if funding:
                     count = len(store.load_funding(symbol, start, end))

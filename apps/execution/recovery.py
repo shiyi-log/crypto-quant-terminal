@@ -179,15 +179,20 @@ class ReconciledExecutionService:
                 return False
         return True
 
+    def _matches_store(self, expected: dict[str, OrderWorkflow]) -> bool:
+        try:
+            stored = self.workflows
+            return (len(stored) == len(expected)
+                    and {w.intent.client_order_id: w for w in stored} == expected)
+        except Exception:
+            return False
+
     def reconcile_execution(self, *, client_order_ids: tuple[str, ...],
                             workflows: tuple[OrderWorkflow, ...]) -> dict[str, bool]:
-        stored = self.workflows
-        known = {w.intent.client_order_id: w for w in stored}
         selected = tuple(workflows)
         by_id = {w.intent.client_order_id: w for w in selected}
-        if (len(stored) != len(known) or len(client_order_ids) != len(known)
-                or set(client_order_ids) != set(known) or len(selected) != len(known)
-                or by_id != known):
+        if (len(selected) != len(by_id) or len(client_order_ids) != len(by_id)
+                or set(client_order_ids) != set(by_id) or not self._matches_store(by_id)):
             return {"orders_reconciled": False, "positions_reconciled": False}
         observed_times: list[int] = []
         if not all(self._reconcile_order(workflow, observed_times) for workflow in selected):
@@ -195,7 +200,9 @@ class ReconciledExecutionService:
         account = self._read_account()
         positions_ok = account is not None and self._reconcile_positions(selected, account)
         account_time = account.as_of_ms if account is not None else None
-        # 慢查询和成交重放可能让较早取回的证据过期，返回前按同一时刻复核。
+        # 查询期间其他进程可能写入订单。复读后再计算时间，计入读库耗时。
+        if not self._matches_store(by_id):
+            return {"orders_reconciled": False, "positions_reconciled": False}
         try:
             finished_ms = int(self._clock_ms())
         except Exception:

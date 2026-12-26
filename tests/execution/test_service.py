@@ -583,6 +583,73 @@ def test_recovery_rejects_missing_or_repeated_workflows(tmp_path, indices, ids):
     store.close()
 
 
+@pytest.mark.parametrize("change", ["new", "updated"])
+def test_recovery_rejects_concurrent_workflow_writes(tmp_path, change):
+    from contextlib import closing
+    from dataclasses import replace
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account
+    from packages.execution import OrderWorkflow
+
+    path = tmp_path / "orders.sqlite3"
+    original = OrderWorkflow(make_intent(), OrderStatus.CANCELLED)
+    intent = replace(original.intent, client_order_id="second") if change == "new" else original.intent
+    pending = OrderWorkflow(intent, OrderStatus.LIMIT_OPEN)
+
+    def read_account():
+        with closing(SQLiteWorkflowStore(path)) as writer:
+            writer.save(pending)
+        return Account(positions=(), as_of_ms=5)
+
+    with closing(SQLiteWorkflowStore(path)) as store:
+        store.save(original)
+        port = FakePort([make_observation(ObservationStatus.CANCELLED, at=5)])
+        recovery = ReconciledExecutionService(
+            store=store, port=port, clock_ms=lambda: 5, account_reader=read_account,
+        )
+        result = recovery.reconcile_execution(client_order_ids=("service-1",), workflows=(original,))
+        assert pending in store.load_all()
+        assert result == {"orders_reconciled": False, "positions_reconciled": False}
+        assert not port.commands
+
+
+@pytest.mark.parametrize("problem", ["initial_error", "final_error", "final_delay"])
+def test_recovery_rejects_unavailable_or_slow_workflow_reads(tmp_path, problem):
+    from contextlib import closing
+    from apps.execution.recovery import ReconciledExecutionService
+    from packages.domain import Account
+    from packages.execution import OrderWorkflow
+
+    now = 90_000
+    account_read = False
+
+    class UnreliableStore(SQLiteWorkflowStore):
+        def load_all(self):
+            nonlocal now
+            if problem == "initial_error" or (account_read and problem == "final_error"):
+                raise OSError("workflow store unavailable")
+            if account_read and problem == "final_delay":
+                now += 60_001
+            return super().load_all()
+
+    def read_account():
+        nonlocal account_read
+        account_read = True
+        return Account(positions=(), as_of_ms=now)
+
+    with closing(UnreliableStore(tmp_path / "orders.sqlite3")) as store:
+        original = OrderWorkflow(make_intent(), OrderStatus.CANCELLED)
+        store.save(original)
+        port = FakePort([make_observation(ObservationStatus.CANCELLED, at=now)])
+        recovery = ReconciledExecutionService(
+            store=store, port=port, clock_ms=lambda: now, account_reader=read_account,
+        )
+        result = recovery.reconcile_execution(client_order_ids=("service-1",), workflows=(original,))
+        assert result == {"orders_reconciled": False, "positions_reconciled": False}
+        assert account_read == (problem != "initial_error")
+        assert not port.commands
+
+
 @pytest.mark.parametrize("has_fallback,observed", [
     (False, [ObservationStatus.OPEN]),
     (True, [ObservationStatus.OPEN, ObservationStatus.CANCELLED]),

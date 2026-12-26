@@ -158,6 +158,27 @@ def test_binance_restriction_halts_batch_without_substituting_records(tmp_path):
     assert "region_unavailable" in json.dumps(report["issues"])
 
 
+def test_tls_error_halts_batch_and_counts_remaining_local_coverage(tmp_path):
+    class TlsFailure(PublicFeed):
+        async def get(self, path, params=None):
+            if path == "/fapi/v1/klines":
+                self.requests.append((path, params))
+                raise PublicDataUnavailable(None, "tls_error", path)
+            return await super().get(path, params)
+
+    seed = PublicFeed()
+    seed.omit.add(("/fapi/v1/klines", 900_000, END - 11 * HOUR))
+    backfill(tmp_path, seed, limit=2)
+    feed = TlsFailure()
+    result = backfill(tmp_path, feed, limit=2, resume=True)
+    assert [path for path, _ in feed.requests] == ["/fapi/v1/klines"]
+    assert result["status"] == "incomplete"
+    assert "tls_error" in result["issues"][0]["error"]
+    assert result["missing_candles"] == 2 and result["candles"] == 506
+    assert result["funding_events"] == 16
+    assert result["funding_verified_symbols"] == []
+
+
 def test_partial_resume_preserves_unvisited_local_coverage(tmp_path):
     class Limited(PublicFeed):
         async def get(self, path, params=None):

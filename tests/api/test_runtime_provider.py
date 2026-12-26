@@ -231,13 +231,17 @@ def test_account_and_risk_stop_coverage_expires(tmp_path, monkeypatch, algo, in_
         first = await provider("account")
         assert first["reconciliation"]["protection"]["status"] == "covered"
         clock_ms = 90_999
-        assert (await provider("risk"))["protection"]["status"] == "covered"
+        audit, risk = await asyncio.gather(provider("reconciliation"), provider("risk"))
+        assert risk["protection"]["status"] == "covered"
+        for payload in (first, first["reconciliation"], audit, risk):
+            assert payload["expires_at_ms"] == stop.good_till_ms
         client.snapshot.assert_awaited_once()
         clock_ms = stop.good_till_ms
         account, risk = await asyncio.gather(provider("account"), provider("risk"))
         assert account["reconciliation"]["protection"]["status"] == "missing"
         assert risk["protection"]["status"] == "missing"
         assert "protection_missing" in risk["reasons"]
+        assert account["reconciliation"]["expires_at_ms"] == risk["expires_at_ms"] == clock_ms + 60_001
         assert not risk["allow_increase"]
         assert client.snapshot.await_count == 2
 

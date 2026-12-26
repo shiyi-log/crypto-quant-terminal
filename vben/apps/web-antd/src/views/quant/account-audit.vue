@@ -13,7 +13,7 @@ import {
 } from './account-audit';
 
 const props = defineProps<{ audit: QuantAudit; detailed?: boolean }>();
-const now = useSnapshotClock();
+const now = useSnapshotClock(() => props.audit);
 const expired = computed(() => evidenceExpired(props.audit, now.value));
 const protection = computed(() => props.audit.protection);
 </script>

@@ -26,6 +26,7 @@ export type QuantSource = 'live' | 'synthetic' | 'unknown' | string;
 
 export interface QuantEnvelope {
   as_of_ms?: number;
+  expires_at_ms?: null | number;
   read_only?: boolean;
   source?: QuantSource;
 }

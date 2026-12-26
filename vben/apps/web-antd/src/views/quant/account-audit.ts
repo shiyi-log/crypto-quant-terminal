@@ -1,19 +1,62 @@
-import type { QuantAudit } from '#/api/quant';
+import type { QuantAudit, QuantRisk } from '#/api/quant';
 
-import { onUnmounted, ref } from 'vue';
+import { computed, ref, watchEffect } from 'vue';
 
-export function useSnapshotClock() {
+function evidenceDeadline(audit?: QuantAudit) {
+  const timestamp = audit?.as_of_ms;
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return Number.NaN;
+  const expiry = audit?.expires_at_ms;
+  // 快照在 60 秒整时仍有效，止损单从到期毫秒起失效。
+  const limit = timestamp + 60_001;
+  if (expiry === undefined) {
+    // 旧接口可显示缺失状态，不能在缺少订单期限时声称有止损覆盖。
+    const hasCoverage = (status?: string) => status === 'covered' || status === 'partial';
+    const protection = audit?.protection;
+    if (hasCoverage(protection?.status) || protection?.items?.some((leg) => hasCoverage(leg.status))) {
+      return Number.NaN;
+    }
+    return limit;
+  }
+  return typeof expiry === 'number' && Number.isSafeInteger(expiry)
+    ? Math.min(expiry, limit)
+    : Number.NaN;
+}
+
+export function useSnapshotClock(readAudit: () => null | QuantAudit | undefined) {
   const now = ref(Date.now());
-  const timer = setInterval(() => (now.value = Date.now()), 1000);
-  onUnmounted(() => clearInterval(timer));
+  watchEffect((onCleanup) => {
+    const audit = readAudit();
+    if (audit === null) return;
+    const deadline = evidenceDeadline(audit);
+    let timer: ReturnType<typeof setTimeout>;
+    function tick() {
+      const current = Date.now();
+      now.value = current;
+      const remaining = deadline - current;
+      timer = setTimeout(tick, remaining > 0 ? Math.min(1000, remaining) : 1000);
+    }
+    tick();
+    onCleanup(() => clearTimeout(timer));
+  });
   return now;
 }
 
 export function evidenceExpired(audit: QuantAudit, now: number) {
-  const timestamp = audit.as_of_ms;
-  if (typeof timestamp !== 'number') return true;
-  const age = Math.max(now, Date.now()) - timestamp;
-  return audit.fresh === false || !Number.isFinite(age) || age < 0 || age > 60_000;
+  const current = Math.max(now, Date.now());
+  if (audit.fresh === false || typeof audit.as_of_ms !== 'number') return true;
+  return !(audit.as_of_ms <= current && current < evidenceDeadline(audit));
+}
+
+export function useRiskReasons(readRisk: () => null | QuantRisk | undefined) {
+  const now = useSnapshotClock(() => readRisk() ?? null);
+  return computed(() => {
+    const risk = readRisk();
+    if (!Array.isArray(risk?.reasons)) return [];
+    if (!evidenceExpired(risk, now.value)) return risk.reasons;
+    return [...new Set(risk.reasons.map((reason) =>
+      typeof reason === 'string' && reason.startsWith('protection_') ? 'protection_unknown' : reason,
+    ))];
+  });
 }
 
 export function protectionLabel(status?: string) {

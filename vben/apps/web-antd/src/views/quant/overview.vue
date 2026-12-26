@@ -23,7 +23,13 @@ import type {
   QuantUniverse,
 } from '#/api/quant';
 
-import { evidenceExpired, protectionLabel, useSnapshotClock } from './account-audit';
+import {
+  evidenceExpired,
+  issueLabel,
+  protectionLabel,
+  useRiskReasons,
+  useSnapshotClock,
+} from './account-audit';
 import { demoExecutionLabel } from './demo-status';
 import { marketAccessMessage } from './market-status';
 import SignalField from './signal-field.vue';
@@ -53,11 +59,12 @@ const timeframe = ref<(typeof timeframes)[number]['key']>('15m');
 const focused = ref('');
 const paused = ref(false);
 const refreshing = ref(false);
-const now = useSnapshotClock();
+const now = useSnapshotClock(() => account.value.data?.reconciliation);
+const riskReasons = useRiskReasons(() => risk.value.data);
 const protectionStatus = computed(() => {
   const snapshot = account.value.data?.reconciliation;
   if (!snapshot) return '未知';
-  return evidenceExpired(snapshot, now.value) ? '快照已过期' : protectionLabel(snapshot.protection?.status);
+  return evidenceExpired(snapshot, now.value) ? '未知（快照已过期）' : protectionLabel(snapshot.protection?.status);
 });
 const lastRefresh = ref<number | null>(null);
 
@@ -372,7 +379,7 @@ onMounted(() => void refreshSnapshot());
             <div class="health-row"><span>市场与账户数据</span><strong :class="freshness !== null && freshness < 90_000 ? 'positive' : 'warning'">{{ formatAge(freshness) }}</strong></div>
             <div class="health-row"><span>账户仓位</span><strong>{{ account.data?.positions === null || account.data?.positions === undefined ? '未知' : `${positionsCount} 个` }}</strong></div>
             <div class="health-row"><span>普通挂单</span><strong>{{ activity.loading ? '读取中' : activity.error || !['ok', 'partial'].includes(activity.data?.status ?? '') ? '未知' : activity.data?.items ? `${(activity.data.items as unknown[]).length} 笔订单` : '未知' }}</strong></div>
-            <div v-if="risk.data?.reasons?.length" class="risk-reasons"><span>风险提示</span><ul><li v-for="reason in risk.data.reasons" :key="reason">{{ reason }}</li></ul></div>
+            <div v-if="riskReasons.length" class="risk-reasons"><span>风险提示</span><ul><li v-for="reason in riskReasons" :key="reason">{{ issueLabel(reason) }}</li></ul></div>
             <p v-if="health.error" class="inline-error">{{ health.error }}</p>
           </article>
         </aside>

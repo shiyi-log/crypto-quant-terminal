@@ -15,7 +15,7 @@ import type {
   QuantRisk,
 } from '#/api/quant';
 
-import { issueLabel } from './account-audit';
+import { issueLabel, useRiskReasons } from './account-audit';
 import AccountAudit from './account-audit.vue';
 import { demoExecutionLabel } from './demo-status';
 import { marketAccessMessage } from './market-status';
@@ -70,7 +70,9 @@ const audit = computed<QuantAudit | undefined>(() => {
   if (key.value === 'reconciliation' && 'protection' in data.value) return data.value as QuantAudit;
   if (key.value === 'risk') {
     const risk = data.value as QuantRisk;
-    if (risk.protection) return { protection: risk.protection, as_of_ms: risk.as_of_ms };
+    if (risk.protection) {
+      return { protection: risk.protection, as_of_ms: risk.as_of_ms, expires_at_ms: risk.expires_at_ms };
+    }
   }
   return undefined;
 });
@@ -93,7 +95,7 @@ const topLevelRows = computed(() => {
       ['equity', 'available_balance', 'currency', 'margin_mode', 'day_start_equity', 'peak_equity'].includes(field),
     );
   }
-  return Object.entries(data.value).filter(([field, value]) => field !== 'items' && !['source', 'as_of_ms', 'read_only'].includes(field) && ['string', 'number', 'boolean'].includes(typeof value));
+  return Object.entries(data.value).filter(([field, value]) => field !== 'items' && !['source', 'as_of_ms', 'expires_at_ms', 'read_only'].includes(field) && ['string', 'number', 'boolean'].includes(typeof value));
 });
 const accountPositions = computed(() => {
   const value = data.value as QuantAccount | null;
@@ -111,10 +113,7 @@ const portfolioTargetsKnown = computed(() => {
   const value = data.value as QuantPortfolio | null;
   return Array.isArray(value?.targets);
 });
-const riskReasons = computed(() => {
-  const value = data.value as QuantRisk | null;
-  return Array.isArray(value?.reasons) ? value.reasons : [];
-});
+const riskReasons = useRiskReasons(() => (key.value === 'risk' ? data.value as QuantRisk | null : null));
 
 async function refresh() {
   loading.value = true;

@@ -3,6 +3,8 @@ import { RequestClient } from '@vben/request';
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 // 首次行情采集最多等待 45 秒，额外留出 5 秒传输响应。
 const marketTimeout = 50_000;
+// 后端对一批账户、持仓、订单和收支查询设置 30 秒总时限。
+const accountTimeout = 35_000;
 
 /**
  * 量化终端读取客户端。
@@ -24,11 +26,40 @@ export type QuantSource = 'live' | 'synthetic' | 'unknown' | string;
 
 export interface QuantEnvelope {
   as_of_ms?: number;
+  expires_at_ms?: null | number;
   read_only?: boolean;
   source?: QuantSource;
 }
 
+export interface QuantProtection {
+  algo_count?: null | number;
+  items?: Array<{
+    covered_quantity?: string;
+    required_quantity?: string;
+    side: string;
+    status: string;
+    symbol: string;
+  }>;
+  regular_count?: number;
+  status?: string;
+}
+
+export interface QuantAudit extends QuantEnvelope {
+  fresh?: boolean;
+  issues?: string[];
+  items?: Array<{
+    id: string;
+    issues?: string[];
+    left_count?: null | number;
+    right_count?: null | number;
+    status: string;
+  }>;
+  protection?: QuantProtection;
+  status?: string;
+}
+
 export interface QuantAccount extends QuantEnvelope {
+  reconciliation?: QuantAudit;
   account_id?: string;
   currency?: string;
   day_start_equity?: string;
@@ -103,6 +134,7 @@ export interface QuantRisk extends QuantEnvelope {
   daily_loss?: string;
   drawdown?: string;
   maintain_protection?: boolean;
+  protection?: QuantProtection;
   mode?: 'normal' | 'reduce_only' | string;
   reasons?: string[];
 }
@@ -110,16 +142,25 @@ export interface QuantRisk extends QuantEnvelope {
 export interface QuantHealth extends QuantEnvelope {
   connected?: boolean;
   market_data?: QuantRecord;
+  runtime?: {
+    can_trade?: boolean;
+    services?: { demo?: QuantDemoExecution };
+  };
   status?: string;
 }
 
-export interface QuantDemoSettings extends QuantEnvelope {
+export interface QuantDemoExecution {
+  enabled?: boolean;
+  execution_blocker?: string | null;
+  execution_composed?: boolean;
+  execution_ready?: boolean;
+  reason?: string | null;
+}
+
+export interface QuantDemoSettings extends QuantEnvelope, QuantDemoExecution {
   account_read_enabled?: boolean;
   api_key_masked?: string | null;
   configured?: boolean;
-  enabled?: boolean;
-  execution_blocker?: string | null;
-  execution_ready?: boolean;
   order_submission_enabled?: boolean;
   settings_revision?: string;
   status?: string;
@@ -151,7 +192,7 @@ export interface QuantCollection extends QuantEnvelope {
 }
 
 export async function getQuantAccount() {
-  return quantRequest.get<QuantAccount>('/account');
+  return quantRequest.get<QuantAccount>('/account', { timeout: accountTimeout });
 }
 
 export async function getQuantUniverse() {
@@ -167,7 +208,7 @@ export async function getQuantPortfolio() {
 }
 
 export async function getQuantRisk() {
-  return quantRequest.get<QuantRisk>('/risk');
+  return quantRequest.get<QuantRisk>('/risk', { timeout: accountTimeout });
 }
 
 export async function getQuantHealth() {
@@ -190,6 +231,9 @@ export async function testQuantDemoConnection(data: QuantDemoSettingsInput) {
 }
 
 export async function getQuantCollection(resource: string) {
+  if (['orders', 'fills', 'fees', 'reconciliation'].includes(resource)) {
+    return quantRequest.get<QuantCollection>(`/${resource}`, { timeout: accountTimeout });
+  }
   return quantRequest.get<QuantCollection>(`/${resource}`);
 }
 

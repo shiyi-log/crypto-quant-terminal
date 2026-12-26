@@ -358,3 +358,66 @@ def test_trade_missing_commission_or_realized_pnl_is_rejected():
             await client.user_trades("BTCUSDT")
 
     asyncio.run(run())
+
+
+def test_demo_audit_reads_only_signed_queries_and_parses_v3_positions():
+    transport = FakeTransport({
+        "/fapi/v3/account": {
+            "totalUnrealizedProfit": "2",
+            "assets": [{"asset":"USDT", "walletBalance":"100", "availableBalance":"80"}],
+            "positions": [{"symbol":"BTCUSDT", "positionSide":"LONG", "positionAmt":"1",
+                           "unrealizedProfit":"2"}],
+        },
+        "/fapi/v3/positionRisk": [{"symbol":"BTCUSDT", "positionSide":"LONG", "positionAmt":"1",
+                                   "entryPrice":"10", "markPrice":"12", "unRealizedProfit":"2"}],
+        "/fapi/v3/balance": [{"asset":"USDT", "balance":"100", "availableBalance":"80"}],
+        "/fapi/v1/openOrders": [],
+        "/fapi/v1/openAlgoOrders": [{"algoId": 10, "clientAlgoId":"protect", "algoStatus":"NEW",
+            "symbol":"BTCUSDT", "positionSide":"LONG", "side":"SELL", "orderType":"STOP_MARKET",
+            "quantity":"1", "triggerPrice":"9", "closePosition":False, "reduceOnly":False}],
+        "/fapi/v1/userTrades": [], "/fapi/v1/income": [],
+    })
+    client = BinanceAccountClient(BinanceAccountCredentials("key","secret"), enabled=True,
+                                  transport=transport, include_checks=True)
+    snapshot = asyncio.run(client.snapshot())
+    assert snapshot.positions[0].position_side == "LONG"
+    assert snapshot.risk_positions[0].entry_price == Decimal("10")
+    assert snapshot.usdt_balance == (Decimal("100"), Decimal("80"))
+    assert snapshot.algo_orders[0].stop_price == Decimal("9")
+    assert snapshot.algo_orders[0].position_side == "LONG"
+    assert {path for path, _ in transport.calls} == set(transport.responses)
+    assert all("signature" in params for _, params in transport.calls)
+
+
+def test_failed_regular_order_query_cannot_confirm_an_empty_snapshot():
+    transport = FakeTransport({
+        "/fapi/v3/account": {
+            "totalUnrealizedProfit": "0", "positions": [],
+            "assets": [{"asset": "USDT", "walletBalance": "1", "availableBalance": "1"}],
+        },
+        "/fapi/v1/openOrders": BinanceRequestError("unavailable", status=400),
+    })
+    client = BinanceAccountClient(
+        BinanceAccountCredentials("key", "secret"), enabled=True,
+        transport=transport, include_checks=True,
+    )
+    with pytest.raises(BinanceRequestError, match="unavailable"):
+        asyncio.run(client.snapshot())
+    with pytest.raises(BinanceRequestError, match="unavailable"):
+        asyncio.run(client.open_orders("BTCUSDT"))
+
+
+def test_failed_cross_checks_do_not_become_empty_snapshots():
+    transport = FakeTransport({
+        "/fapi/v3/account": {"totalUnrealizedProfit":"0", "positions":[],
+            "assets":[{"asset":"USDT", "walletBalance":"1", "availableBalance":"1"}]},
+        "/fapi/v1/openOrders": [], "/fapi/v1/income": [],
+        "/fapi/v3/positionRisk": BinanceRequestError("unavailable"),
+        "/fapi/v3/balance": [], "/fapi/v1/openAlgoOrders": [{"algoStatus":"NEW"}],
+    })
+    client = BinanceAccountClient(BinanceAccountCredentials("key","secret"), enabled=True,
+                                  transport=transport, include_checks=True)
+    snapshot = asyncio.run(client.snapshot())
+    assert snapshot.risk_positions is None and snapshot.algo_orders is None
+    assert snapshot.usdt_balance is None
+    assert snapshot.wallet_balance == 1

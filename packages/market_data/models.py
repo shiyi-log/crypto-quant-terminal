@@ -5,16 +5,20 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
-Interval = Literal["15m", "1h", "4h", "1d"]
+Interval = Literal["1m", "5m", "15m", "1h", "4h", "1d"]
 QualityState = Literal["fresh", "stale", "missing", "incomplete", "gapped", "invalid", "unknown"]
 
 INTERVAL_MS: dict[Interval, int] = {
+    "1m": 60_000,
+    "5m": 5 * 60_000,
     "15m": 15 * 60_000,
     "1h": 60 * 60_000,
     "4h": 4 * 60 * 60_000,
     "1d": 24 * 60 * 60_000,
 }
-SUPPORTED_INTERVALS = tuple(INTERVAL_MS)
+# Collector snapshots intentionally stay on these four intervals. Minute data
+# is available through the adapter for explicit historical recovery jobs.
+SUPPORTED_INTERVALS = ("15m", "1h", "4h", "1d")
 ZERO = Decimal("0")
 
 
@@ -46,6 +50,8 @@ class Candle:
     trade_count: int | None
     is_closed: bool
     kind: Literal["trade", "mark"] = "trade"
+    taker_buy_base: Decimal | None = None
+    taker_buy_quote: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)

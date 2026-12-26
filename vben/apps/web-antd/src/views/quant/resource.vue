@@ -7,6 +7,7 @@ import { IconifyIcon } from '@vben/icons';
 import { getQuantResource } from '#/api/quant';
 import type {
   QuantAccount,
+  QuantAudit,
   QuantCollection,
   QuantHealth,
   QuantPortfolio,
@@ -14,6 +15,9 @@ import type {
   QuantRisk,
 } from '#/api/quant';
 
+import { issueLabel, useRiskReasons } from './account-audit';
+import AccountAudit from './account-audit.vue';
+import { demoExecutionLabel } from './demo-status';
 import { marketAccessMessage } from './market-status';
 
 type ResourceData = QuantAccount | QuantCollection | QuantHealth | QuantPortfolio | QuantRisk;
@@ -36,7 +40,7 @@ const subtitle = computed(() => {
     orders: '接口返回的订单记录。暂无返回时保持空状态',
     fills: '接口返回的逐笔成交记录。暂无返回时保持空状态',
     fees: '手续费与资金费记录。未提供接口时保持未知',
-    reconciliation: '账实校验记录。未提供接口时保持未知',
+    reconciliation: '核对普通挂单、本地成交流水与交易所快照，检查止损覆盖范围',
     strategies: '已冻结策略版本。未提供接口时保持未知',
     runs: '研究运行与验收记录。未提供接口时保持未知',
     modes: 'Demo 与纸盘状态。未提供接口时保持未知',
@@ -46,6 +50,7 @@ const subtitle = computed(() => {
 
 const source = computed(() => data.value && 'source' in data.value ? data.value.source : undefined);
 const sourceLabel = computed(() => {
+  if (source.value === 'binance_usdm_demo') return 'Binance Demo 只读';
   if (source.value === 'synthetic') return '合成数据 · 联调中';
   if (source.value === 'binance_usdm_public') return 'Binance 公共行情';
   return source.value ? `来源 ${source.value}` : '数据来源未知';
@@ -55,17 +60,42 @@ const items = computed(() => {
   const value = data.value as QuantCollection | null;
   return Array.isArray(value?.items) ? value.items : [];
 });
-const hasItemsField = computed(() => data.value !== null && 'items' in data.value);
 const resourceStatus = computed(() => data.value && 'status' in data.value ? String(data.value.status ?? '') : '');
+const demoExecution = computed(() =>
+  key.value === 'health' ? (data.value as QuantHealth | null)?.runtime?.services?.demo : undefined,
+);
+const audit = computed<QuantAudit | undefined>(() => {
+  if (!data.value) return undefined;
+  if (key.value === 'account') return (data.value as QuantAccount).reconciliation;
+  if (key.value === 'reconciliation' && 'protection' in data.value) return data.value as QuantAudit;
+  if (key.value === 'risk') {
+    const risk = data.value as QuantRisk;
+    if (risk.protection) {
+      return { protection: risk.protection, as_of_ms: risk.as_of_ms, expires_at_ms: risk.expires_at_ms };
+    }
+  }
+  return undefined;
+});
 const marketMessage = computed(() => {
   if (!['health', 'universe', 'signals'].includes(key.value)) return '';
   const snapshot = data.value as QuantCollection | null;
   return marketAccessMessage(snapshot?.market_data ?? snapshot?.error);
 });
-const recordsKnownEmpty = computed(() => hasItemsField.value && resourceStatus.value !== 'not_configured' && resourceStatus.value !== 'unknown' && resourceStatus.value !== 'unavailable');
+const recordsAvailable = computed(() => {
+  if (!Array.isArray((data.value as QuantCollection | null)?.items)) return false;
+  if (['orders', 'fills', 'fees'].includes(key.value)) {
+    return ['ok', 'partial'].includes(resourceStatus.value);
+  }
+  return !['not_configured', 'unknown', 'unavailable'].includes(resourceStatus.value);
+});
 const topLevelRows = computed(() => {
-  if (!data.value) return [];
-  return Object.entries(data.value).filter(([field, value]) => field !== 'items' && !['source', 'as_of_ms', 'read_only'].includes(field) && ['string', 'number', 'boolean'].includes(typeof value));
+  if (!data.value || (key.value === 'reconciliation' && audit.value)) return [];
+  if (key.value === 'account' && audit.value) {
+    return Object.entries(data.value).filter(([field]) =>
+      ['equity', 'available_balance', 'currency', 'margin_mode', 'day_start_equity', 'peak_equity'].includes(field),
+    );
+  }
+  return Object.entries(data.value).filter(([field, value]) => field !== 'items' && !['source', 'as_of_ms', 'expires_at_ms', 'read_only'].includes(field) && ['string', 'number', 'boolean'].includes(typeof value));
 });
 const accountPositions = computed(() => {
   const value = data.value as QuantAccount | null;
@@ -83,10 +113,7 @@ const portfolioTargetsKnown = computed(() => {
   const value = data.value as QuantPortfolio | null;
   return Array.isArray(value?.targets);
 });
-const riskReasons = computed(() => {
-  const value = data.value as QuantRisk | null;
-  return Array.isArray(value?.reasons) ? value.reasons : [];
-});
+const riskReasons = useRiskReasons(() => (key.value === 'risk' ? data.value as QuantRisk | null : null));
 
 async function refresh() {
   loading.value = true;
@@ -114,10 +141,10 @@ function formatTime(timestamp: unknown) {
 
 function titleize(field: string) {
   const labels: Record<string, string> = {
-    account_id: '账户 ID', as_of_ms: '快照时间', cancel_opening_orders: '取消开仓单', currency: '币种',
+    available_balance: '可用余额', account_id: '账户 ID', as_of_ms: '快照时间', cancel_opening_orders: '取消开仓单', currency: '币种',
     daily_loss: '日损', day_start_equity: '日初权益', drawdown: '回撤', equity: '权益', gross_notional: '总名义',
     long_notional: '多头名义', margin_mode: '保证金模式', mode: '风险模式', peak_equity: '峰值权益',
-    read_only: '只读', short_notional: '空头名义', status: '状态', allow_increase: '允许加仓', maintain_protection: '保护单维持',
+    read_only: '只读', short_notional: '空头名义', status: '状态', allow_increase: '允许加仓', maintain_protection: '要求维持保护单',
   };
   return labels[field] ?? field.replaceAll('_', ' ');
 }
@@ -139,7 +166,7 @@ onMounted(() => void refresh());
     <section class="provenance-bar">
       <span class="provenance-dot" :class="{ synthetic: source === 'synthetic' }" />
       <strong>{{ sourceLabel }}</strong>
-      <span>只读 {{ data && 'read_only' in data && data.read_only === false ? '否' : '是 / 未知' }}</span>
+      <span>只读 {{ data?.read_only === true ? '是' : data?.read_only === false ? '否' : '未知' }}</span>
       <span>快照 {{ formatTime(asOf) }}</span>
     </section>
 
@@ -151,18 +178,22 @@ onMounted(() => void refresh());
         <div><IconifyIcon icon="lucide:triangle-alert" /><strong>{{ marketMessage }}</strong></div>
       </section>
       <section v-if="topLevelRows.length" class="summary-grid">
+        <article v-if="demoExecution" class="summary-card">
+          <span>Demo 执行</span><strong>{{ demoExecutionLabel(demoExecution) }}</strong>
+        </article>
         <article v-for="[field, value] in topLevelRows" :key="field" class="summary-card"><span>{{ titleize(field) }}</span><strong :class="{ mono: typeof value !== 'boolean' }">{{ formatValue(value) }}</strong></article>
       </section>
 
-      <section v-if="key === 'risk' && riskReasons.length" class="reason-card"><div><IconifyIcon icon="lucide:triangle-alert" /><strong>风险原因</strong></div><ul><li v-for="reason in riskReasons" :key="reason">{{ reason }}</li></ul></section>
+      <AccountAudit v-if="audit" :audit="audit" :detailed="key === 'reconciliation'" />
+      <section v-if="key === 'risk' && riskReasons.length" class="reason-card"><div><IconifyIcon icon="lucide:triangle-alert" /><strong>风险原因</strong></div><ul><li v-for="reason in riskReasons" :key="reason">{{ issueLabel(reason) }}</li></ul></section>
       <section v-if="key === 'account' && accountPositions.length" class="audit-panel"><header><h2>当前仓位</h2><span>{{ accountPositions.length }} 个</span></header><div class="audit-table"><div class="table-head"><span>交易对</span><span>方向</span><span>数量</span><span>开仓价</span></div><div v-for="position in accountPositions" :key="`${position.symbol}-${position.side}`" class="table-row"><strong>{{ position.symbol ?? '未知' }}</strong><span :class="position.side">{{ position.side === 'long' ? '做多' : position.side === 'short' ? '做空' : '未知' }}</span><span>{{ formatValue(position.quantity) }}</span><span>{{ formatValue(position.entry_price) }}</span></div></div></section>
       <section v-else-if="key === 'account' && accountPositionsKnown" class="empty-card">当前账户接口确认没有持仓。</section>
       <section v-else-if="key === 'account'" class="empty-card empty-card--unknown">当前接口未提供仓位快照，状态未知。</section>
       <section v-if="key === 'portfolio' && portfolioTargets.length" class="audit-panel"><header><h2>目标腿</h2><span>{{ portfolioTargets.length }} 个</span></header><div class="audit-table"><div class="table-head"><span>交易对</span><span>方向</span><span>数量</span><span>名义价值</span></div><div v-for="target in portfolioTargets" :key="`${target.symbol}-${target.side}`" class="table-row"><strong>{{ target.symbol ?? '未知' }}</strong><span :class="target.side">{{ target.side === 'long' ? '做多' : target.side === 'short' ? '做空' : '未知' }}</span><span>{{ formatValue(target.quantity) }}</span><span>{{ formatValue(target.notional) }}</span></div></div></section>
       <section v-else-if="key === 'portfolio' && portfolioTargetsKnown" class="empty-card">当前接口确认没有目标腿。</section>
       <section v-else-if="key === 'portfolio'" class="empty-card empty-card--unknown">当前接口未提供目标腿，状态未知。</section>
-      <section v-if="hasItemsField && recordsKnownEmpty" class="audit-panel"><header><div><h2>记录列表</h2><p>字段保持接口原样，避免前端猜测业务含义</p></div><span>{{ items.length }} 条</span></header><div v-if="!items.length" class="empty-card">接口确认暂无记录。</div><div v-else class="audit-table audit-table--records"><div class="table-head"><span>标识</span><span>方向 / 状态</span><span>时间</span><span>原始字段</span></div><div v-for="(item, index) in items" :key="String(item.id ?? item.order_id ?? item.fill_id ?? index)" class="table-row"><strong>{{ formatValue(item.symbol ?? item.id ?? item.order_id ?? item.fill_id) }}</strong><span>{{ formatValue(item.side ?? item.status ?? item.mode) }}</span><span>{{ formatValue(item.as_of_ms ?? item.created_at_ms ?? item.timestamp_ms) }}</span><code>{{ JSON.stringify(item) }}</code></div></div></section>
-      <section v-else-if="['orders','fills','fees','reconciliation','strategies','runs','modes'].includes(key)" class="empty-card empty-card--unknown"><IconifyIcon icon="lucide:database-zap" /><strong>接口尚未提供记录</strong><span>当前页面保留审计入口，不生成演示数据。</span></section>
+      <section v-if="!audit && recordsAvailable" class="audit-panel"><header><div><h2>记录列表</h2><p>字段保持接口原样，避免前端猜测业务含义</p></div><span>{{ items.length }} 条</span></header><div v-if="!items.length" class="empty-card">接口确认暂无记录。</div><div v-else class="audit-table audit-table--records"><div class="table-head"><span>标识</span><span>方向 / 状态</span><span>时间</span><span>原始字段</span></div><div v-for="(item, index) in items" :key="String(item.id ?? item.order_id ?? item.fill_id ?? index)" class="table-row"><strong>{{ formatValue(item.symbol ?? item.id ?? item.order_id ?? item.fill_id) }}</strong><span>{{ formatValue(item.side ?? item.status ?? item.mode) }}</span><span>{{ formatValue(item.as_of_ms ?? item.created_at_ms ?? item.timestamp_ms) }}</span><code>{{ JSON.stringify(item) }}</code></div></div></section>
+      <section v-else-if="!audit && ['orders','fills','fees','reconciliation','strategies','runs','modes'].includes(key)" class="empty-card empty-card--unknown"><IconifyIcon icon="lucide:database-zap" /><strong>接口尚未提供记录</strong><span>当前页面保留审计入口，不生成演示数据。</span></section>
       <section v-if="key === 'universe' && items.length" class="audit-panel"><header><h2>合约池</h2><span>{{ items.length }} 个</span></header><div class="audit-table audit-table--universe"><div class="table-head"><span>交易对</span><span>价格</span><span>24h 成交额</span><span>15m / 1h 收益</span></div><div v-for="(item, index) in items" :key="String(item.symbol ?? index)" class="table-row"><strong>{{ formatValue(item.symbol) }}</strong><span>{{ formatValue(item.price) }}</span><span>{{ formatValue(item.volume_24h_usdt) }}</span><span>{{ formatValue(item.returns_by_timeframe ? `${(item.returns_by_timeframe as Record<string, unknown>)['15m'] ?? '—'} / ${(item.returns_by_timeframe as Record<string, unknown>)['1h'] ?? '—'}` : undefined) }}</span></div></div></section>
     </template>
     <footer class="resource-footer">所有金额、数量和状态均保持接口语义。前端不执行交易，也不把空值转换成 0。</footer>

@@ -11,12 +11,17 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+import asyncio
 import os
+import sqlite3
+import time
 from uuid import uuid4
 from pathlib import Path
 from typing import Any
 
 from apps.config import DemoConfig, RuntimeConfig, load_config
+from apps.execution.demo import DemoExecutionRuntime
+from apps.reconciliation.demo import reconcile_demo
 from apps.supervisor.main import build_status
 from packages.execution import BinanceDemoExecutionPort, DEMO_BASE_URL
 
@@ -36,9 +41,14 @@ def _common(source: str = "runtime_config") -> dict[str, Any]:
     return {"source": source, "read_only": True, "as_of_ms": None}
 
 
-def _configured_or_disabled(config: RuntimeConfig, service: str) -> dict[str, Any]:
-    status = build_status(config)
-    return dict(status["services"][service])
+@dataclass(frozen=True, slots=True)
+class _AccountEvidence:
+    payload: dict[str, Any]
+    checked_at_ms: int
+    expires_at_ms: int
+
+    def valid_at(self, now_ms: int) -> bool:
+        return self.checked_at_ms <= now_ms < self.expires_at_ms
 
 
 @dataclass(slots=True)
@@ -50,6 +60,15 @@ class RuntimeReadinessProvider:
     config_path: str | Path | None = None
     service_states: Mapping[str, ServiceState] | None = None
     credential_store: DemoCredentialStore | None = None
+    demo_workflow_dir: Path = Path("data/demo-execution")
+    demo_execution: DemoExecutionRuntime | None = field(default=None, init=False, repr=False)
+    _account_task: asyncio.Task[_AccountEvidence | dict[str, Any]] | None = field(
+        default=None, init=False, repr=False,
+    )
+    _account_cache: _AccountEvidence | None = field(default=None, init=False, repr=False)
+    _started: bool = field(default=False, init=False)
+    _persisted_demo_read: bool = field(default=False, init=False)
+    _demo_credentials_unavailable: bool = field(default=False, init=False)
     _demo_credentials: DemoCredentials | None = None
     _demo_account_read_enabled: bool = False
     _settings_revision: str = field(default_factory=lambda: uuid4().hex, init=False)
@@ -83,45 +102,109 @@ class RuntimeReadinessProvider:
         )
         read = bool(configured_read_enabled and self._demo_credentials)
         submit = False
-        if read and stored_read_enabled is True and saved_credentials:
+        self._persisted_demo_read = stored_read_enabled is True and saved_credentials is not None
+        if self._persisted_demo_read and saved_credentials is not None:
             try:
                 submit = self.credential_store.submission_enabled(saved_credentials)
             except DemoCredentialStoreError:
                 pass  # An unreadable grant must never enable the order adapter.
         self._apply_demo_settings(read, submit)
+        self._demo_credentials_unavailable = bool(configured_read_enabled and not read)
+
+    def start(self) -> None:
+        """仅在 API 启动后打开工作流库，导入模块和独立 CLI 不创建执行服务。"""
+        assert self.config is not None
+        self._started = True
+        self._apply_demo_settings(
+            self._demo_account_read_enabled, self.config.demo.order_submission_enabled,
+        )
+        self._check_demo_permission()
+
+    def close(self) -> None:
+        self._started = False
+        self._detach_demo_execution()
+
+    def _detach_demo_execution(self) -> None:
+        self._account_task = None
+        self._account_cache = None
+        self._settings_revision = uuid4().hex
+        self.demo_execution_port.enabled = False
+        if self.demo_execution is not None:
+            self.demo_execution.close()
+            self.demo_execution = None
+
+    def _runtime_status(self) -> dict[str, Any]:
+        assert self.config is not None
+        return build_status(
+            self.config, demo_execution=self.demo_execution,
+            demo_credentials_unavailable=self._demo_credentials_unavailable,
+        )
+
+    def _invalidate_demo_credentials(self) -> None:
+        self._apply_demo_settings(False, False)
+        self._demo_credentials_unavailable = True
 
     def _check_demo_permission(self) -> bool:
-        """Recheck the local grant before dispatch, including changes by other processes."""
+        """即使未开通提交许可，也要识别其他进程撤销读取或更换账户的操作。"""
         assert self.credential_store is not None
-        if not self.demo_execution_port.enabled:
+        if not self._persisted_demo_read:
+            return False
+        if not self._demo_account_read_enabled and not self._demo_credentials_unavailable:
             return False
         try:
             credentials = self.credential_store.load()
             if (
-                credentials is not None
-                and credentials == self._demo_credentials
-                and self.credential_store.load_account_read_enabled() is True
-                and self.credential_store.submission_enabled(credentials)
+                credentials is None
+                or credentials != self._demo_credentials
+                or self.credential_store.load_account_read_enabled() is not True
             ):
+                self._apply_demo_settings(False, False)
+                self._demo_credentials = credentials
+                self._demo_credentials_unavailable = False
+                return False
+            if self._demo_credentials_unavailable:
+                # 恢复只读时不得沿用故障前缓存的提交许可。
+                self._apply_demo_settings(True, False)
+            if not self.demo_execution_port.enabled:
+                return False
+            if self.credential_store.submission_enabled(credentials):
                 return True
         except DemoCredentialStoreError:
-            pass
-        self._apply_demo_settings(self._demo_account_read_enabled, False)
+            self._invalidate_demo_credentials()
+            return False
+        self._apply_demo_settings(True, False)
         return False
 
+    def _api_dispatch_allowed(self) -> bool:
+        # 即使本机保存过提交许可，API 待命期间也禁止直接调用适配器发送订单或撤单。
+        return (
+            self._check_demo_permission()
+            and self.demo_execution is not None
+            and self.demo_execution.service is not None
+            and not self.demo_execution.service.blocked()
+            and self.demo_execution.blocker is None
+        )
+
     def _apply_demo_settings(self, read: bool, submit: bool) -> None:
-        """Configure only the Demo adapter. No scheduler or workflow is started."""
+        """先撤销旧适配器，再按当前账户接入待命服务。设置变更不会启动调度。"""
         assert self.config is not None
         credentials = self._demo_credentials
-        if not submit or not read or credentials is None:
-            self.demo_execution_port.enabled = False
-            self.demo_execution_port = BinanceDemoExecutionPort()
-        elif not self.demo_execution_port.enabled:
+        self._detach_demo_execution()
+        if submit and read and credentials is not None:
             self.demo_execution_port = BinanceDemoExecutionPort(
                 credentials.api_key, credentials.api_secret, enabled=True,
-                permission_check=self._check_demo_permission,
+                permission_check=(
+                    self._api_dispatch_allowed if self._started else self._check_demo_permission
+                ),
             )
-        self._settings_revision = uuid4().hex
+        else:
+            self.demo_execution_port = BinanceDemoExecutionPort()
+        if self._started and read and credentials is not None:
+            self.demo_execution = DemoExecutionRuntime(
+                self.demo_workflow_dir, credentials.api_key, self.demo_execution_port,
+            )
+        if read:
+            self._demo_credentials_unavailable = False
         self._demo_account_read_enabled = read
         self.config = replace(
             self.config,
@@ -137,10 +220,12 @@ class RuntimeReadinessProvider:
         assert self.credential_store is not None
         assert self.config is not None
         self._check_demo_permission()
-        demo = _configured_or_disabled(self.config, "demo")
+        demo = self._runtime_status()["services"]["demo"]
         try:
             status = self.credential_store.status()
         except DemoCredentialStoreError as exc:
+            if self._persisted_demo_read and self._demo_account_read_enabled:
+                self._invalidate_demo_credentials()
             return {
                 **_common("local_demo_settings"),
                 "status": "unavailable",
@@ -150,8 +235,11 @@ class RuntimeReadinessProvider:
                 "enabled": False,
                 "account_read_enabled": False,
                 "order_submission_enabled": False,
+                "execution_composed": False,
                 "execution_ready": False,
-                "execution_blocker": exc.code,
+                "execution_blocker": (
+                    "demo_credentials_unavailable" if self._demo_credentials_unavailable else exc.code
+                ),
                 "endpoint": DEMO_BASE_URL,
                 "reason": exc.code,
             }
@@ -165,6 +253,7 @@ class RuntimeReadinessProvider:
             "account_read_enabled": self._demo_account_read_enabled,
             "order_submission_enabled": demo["order_submission_enabled"],
             "settings_revision": self._settings_revision,
+            "execution_composed": demo["execution_composed"],
             "execution_ready": demo["execution_ready"],
             "execution_blocker": demo["reason"],
             "endpoint": DEMO_BASE_URL,
@@ -202,14 +291,16 @@ class RuntimeReadinessProvider:
             return self.demo_settings()
         if account_read_enabled and not api_key and self._demo_credentials is None:
             raise ValueError("api_key_and_api_secret_required")
-        # Revoke before rotating credentials or changing the account read switch.
-        self._apply_demo_settings(self._demo_account_read_enabled, False)
+        # 在更换凭据或读取开关之前先断开旧账户。
+        self._apply_demo_settings(False, False)
         self.credential_store.save_submission_permission(None)
         if api_key and api_secret:
             self.credential_store.save(api_key, api_secret)
             self._demo_credentials = DemoCredentials(api_key, api_secret)
         effective_enabled = bool(enabled and account_read_enabled and self._demo_credentials)
         self.credential_store.save_account_read_enabled(effective_enabled)
+        self._persisted_demo_read = effective_enabled and self.credential_store.load() is not None
+        self._demo_credentials_unavailable = False
         self._apply_demo_settings(effective_enabled, False)
         return self.demo_settings()
 
@@ -258,6 +349,8 @@ class RuntimeReadinessProvider:
         self._apply_demo_settings(False, False)
         self.credential_store.delete()
         self._demo_credentials = None
+        self._demo_credentials_unavailable = False
+        self._persisted_demo_read = False
         return self.demo_settings()
 
     async def handle_demo_settings(
@@ -310,8 +403,9 @@ class RuntimeReadinessProvider:
         assert self.market is not None
         assert self.config is not None
         market = dict(await self.market("health"))
-        self._check_demo_permission()
-        status = build_status(self.config)
+        # 健康检查只读进程状态。设置页、模式页及提交入口仍需复核本机许可。
+        status = self._runtime_status()
+        status["services"]["demo"]["permission_rechecked"] = False
         runtime = {
             "status": status["status"],
             "connected": status["connected"],
@@ -332,69 +426,109 @@ class RuntimeReadinessProvider:
         market["config_source"] = self.config.source
         return market
 
+    @staticmethod
+    def _account_failure(status: str, reason: str, error_status: int | None = None) -> dict[str, Any]:
+        common = {**_common("binance_usdm_demo"), "status": status, "reason": reason}
+        return {
+            **common, "error_status": error_status, "account_id": None, "equity": None,
+            "day_start_equity": None, "peak_equity": None, "currency": "USDT",
+            "margin_mode": None, "positions": None, "account_reconciliation_complete": False,
+            "reconciliation": {
+                **common, "items": [], "allow_increase": False, "fresh": False,
+                "account_reconciliation_complete": False, "history_reconciliation_safe": False,
+                "issues": [reason], "protection": {"status": "unknown", "items": []},
+            },
+        }
+
     async def _demo_account(self) -> dict[str, Any]:
-        """Read a Demo snapshot only after the account-read switch is enabled."""
-        assert self.config is not None
-        if not self._demo_account_read_enabled or self._demo_credentials is None:
-            return {
-                **_common(),
-                "status": "disabled",
-                "account_id": None,
-                "equity": None,
-                "day_start_equity": None,
-                "peak_equity": None,
-                "currency": "USDT",
-                "margin_mode": None,
-                "positions": None,
-                "reason": "demo_account_read_disabled",
-            }
+        """合并同一页面的并发读取。每次命中短缓存前也要确认账户和读取许可。"""
+        self._check_demo_permission()
+        credentials = self._demo_credentials
+        if not self._demo_account_read_enabled or credentials is None:
+            return self._account_failure("disabled", "demo_account_read_disabled")
+        if not credentials.api_key.strip() or not credentials.api_secret.strip():
+            return self._account_failure("blocked", "demo_credentials_missing")
+        if self._account_cache is not None:
+            now_ms = time.time_ns() // 1_000_000
+            cached = self._account_cache
+            if cached.valid_at(now_ms) and now_ms - cached.payload["as_of_ms"] < 5_000:
+                return cached.payload
+            self._account_cache = None
+        revision = self._settings_revision
+        # 创建和登记任务之间不让出事件循环。设置变化时会清除共享任务及其缓存。
+        task = self._account_task
+        if task is None or task.done():
+            task = self._account_task = asyncio.create_task(
+                self._read_demo_account(credentials, revision)
+            )
+        # 个别页面关闭不能取消同批其他请求；每个等待者返回前再检查账户。
+        result = await asyncio.shield(task)
+        self._check_demo_permission()
+        if revision != self._settings_revision or not self._demo_account_read_enabled:
+            return self._account_failure("disabled", "demo_account_changed")
+        if isinstance(result, _AccountEvidence):
+            # 共享任务结束后，调用方等待调度或复查许可期间也可能跨过止损截止时间。
+            if not result.valid_at(time.time_ns() // 1_000_000):
+                return self._account_failure("unknown", "account_snapshot_stale")
+            return result.payload
+        return result
 
-        api_key = self._demo_credentials.api_key if self._demo_credentials else os.environ.get("BINANCE_DEMO_API_KEY", "")
-        api_secret = self._demo_credentials.api_secret if self._demo_credentials else os.environ.get("BINANCE_DEMO_API_SECRET", "")
-        if not api_key.strip() or not api_secret.strip():
-            return {
-                **_common(),
-                "status": "blocked",
-                "account_id": None,
-                "equity": None,
-                "day_start_equity": None,
-                "peak_equity": None,
-                "currency": "USDT",
-                "margin_mode": None,
-                "positions": None,
-                "reason": "demo_credentials_missing",
-            }
-
+    async def _read_demo_account(
+        self, credentials: DemoCredentials, revision: str,
+    ) -> _AccountEvidence | dict[str, Any]:
+        if revision != self._settings_revision or not self._demo_account_read_enabled:
+            return self._account_failure("disabled", "demo_account_changed")
         client = BinanceAccountClient(
-            BinanceAccountCredentials(api_key=api_key, api_secret=api_secret),
-            enabled=True,
+            BinanceAccountCredentials(credentials.api_key, credentials.api_secret),
+            enabled=True, include_checks=True,
         )
         try:
-            snapshot = await client.snapshot()
+            async with asyncio.timeout(30):
+                snapshot = await client.snapshot()
         except Exception as exc:
-            return {
-                **_common("binance_usdm_demo"),
-                "status": "unavailable",
-                "account_id": None,
-                "equity": None,
-                "day_start_equity": None,
-                "peak_equity": None,
-                "currency": "USDT",
-                "margin_mode": None,
-                "positions": None,
-                "reason": "demo_account_read_failed",
-                "error_status": exc.status if isinstance(exc, BinanceRequestError) else None,
-            }
+            return self._account_failure(
+                "unavailable", "demo_account_read_failed",
+                exc.status if isinstance(exc, BinanceRequestError) else None,
+            )
         finally:
             await client.close()
+        # 网络等待时可能更换了账户、撤销了读取许可或关闭了执行服务。
+        self._check_demo_permission()
+        if revision != self._settings_revision or not self._demo_account_read_enabled:
+            return self._account_failure("disabled", "demo_account_changed")
+        workflows = None
+        if self.demo_execution and self.demo_execution.store:
+            try:
+                workflows = self.demo_execution.store.load_all()
+            except (sqlite3.Error, ValueError, TypeError, KeyError, ArithmeticError):
+                pass
+        result = self._account_payload(snapshot)
+        if self._started:
+            now_ms = time.time_ns() // 1_000_000
+            audit = reconcile_demo(snapshot, workflows, now_ms=now_ms)
+            if not audit["fresh"]:
+                return self._account_failure("unknown", "account_snapshot_stale")
+            expires_at_ms = result["expires_at_ms"] = audit["expires_at_ms"]
+            result["reconciliation"] = audit
+            self._account_cache = _AccountEvidence(result, now_ms, expires_at_ms)
+            return self._account_cache
+        return result
+
+    @staticmethod
+    def _account_payload(snapshot) -> dict[str, Any]:
+        # 账户 V3 可省略入场价和标记价，仅在持仓方向、模式和数量匹配时补充。
+        risk = {(p.symbol, p.position_side, p.position_amount): p
+                for p in getattr(snapshot, "risk_positions", None) or ()}
+        def details(p):
+            return risk.get((p.symbol, p.position_side, p.position_amount), p)
 
         positions = [
             {
                 "symbol": position.symbol,
                 "side": "long" if position.position_amount > 0 else "short",
                 "quantity": abs(position.position_amount),
-                "entry_price": position.entry_price,
-                "mark_price": position.mark_price,
+                "entry_price": details(position).entry_price,
+                "mark_price": details(position).mark_price,
                 "unrealized_pnl": position.unrealized_pnl,
                 "leverage": position.leverage,
                 "isolated": position.isolated,
@@ -506,25 +640,65 @@ class RuntimeReadinessProvider:
                 "gross_notional": None,
                 "targets": [],
             }
-        if name == "risk":
-            supplied = await self._service(name)
-            if supplied is not None:
-                return supplied
-            return {
-                **_common(),
-                "status": "reduce_only",
-                "mode": "reduce_only",
-                "allow_increase": False,
-                "reasons": ["account_equity_unknown", "account_reconciliation_unknown"],
-                "daily_loss": None,
-                "drawdown": None,
-                "cancel_opening_orders": True,
-                "maintain_protection": True,
-            }
-
         supplied = await self._service(name)
         if supplied is not None:
             return supplied
+
+        account = None
+        if (self._started and self.config.demo.account_read_enabled
+                and name in {"reconciliation", "risk", "orders", "fills", "fees"}):
+            account = await self._demo_account()
+            audit = account["reconciliation"]
+            if name == "reconciliation":
+                return audit
+            if name in {"orders", "fills", "fees"}:
+                if (
+                    name == "fills"
+                    and account.get("status") in {"ok", "partial"}
+                    and not account.get("fill_query_symbols")
+                ):
+                    return {
+                        **_common(account["source"]),
+                        "as_of_ms": account["as_of_ms"],
+                        "status": "unknown",
+                        "items": [],
+                        "scope": account.get("fill_query_scope"),
+                        "history_reconciliation_safe": False,
+                        "history_page_truncated": account.get("history_page_truncated"),
+                        "reason": "fill_query_scope_empty",
+                    }
+                field_name = {"orders": "open_orders", "fills": "fills", "fees": "income"}[name]
+                return {
+                    **_common(account["source"]), "as_of_ms": account["as_of_ms"],
+                    "status": account["status"], "items": account.get(field_name, []),
+                    "scope": {"orders": "regular_open_orders", "fees": "recent_income",
+                              "fills": account.get("fill_query_scope")}[name],
+                    "history_reconciliation_safe": False,
+                    "history_page_truncated": account.get("history_page_truncated"),
+                    "reason": account.get("reason"),
+                }
+
+        if name == "risk":
+            reasons = ["account_reconciliation_unknown"]
+            protection = {"status": "unknown", "items": []}
+            if account is None or account.get("equity") is None:
+                reasons.append("account_equity_unknown")
+            if account is not None:
+                audit = account["reconciliation"]
+                reasons = (["account_reconciliation_" + audit["status"]]
+                           if audit["fresh"] else reasons)
+                protection = audit["protection"]
+                if protection["status"] not in {"covered", "not_applicable"}:
+                    reasons.append("protection_" + protection["status"])
+            return {
+                **_common(account["source"] if account else "runtime_config"),
+                "as_of_ms": account["as_of_ms"] if account else None,
+                "expires_at_ms": account.get("expires_at_ms") if account else None,
+                "status": "reduce_only", "mode": "reduce_only", "allow_increase": False,
+                "reasons": reasons, "daily_loss": None, "drawdown": None,
+                "cancel_opening_orders": True, "maintain_protection": True,
+                "protection": protection,
+            }
 
         if name == "strategies":
             strategy = self.config.strategy
@@ -553,7 +727,7 @@ class RuntimeReadinessProvider:
             }
         if name == "modes":
             self._check_demo_permission()
-            demo = _configured_or_disabled(self.config, "demo")
+            demo = self._runtime_status()["services"]["demo"]
             return {
                 **_common(),
                 "status": "ready_read_only",
@@ -567,9 +741,13 @@ class RuntimeReadinessProvider:
                     {
                         "mode": "demo",
                         "enabled": self.config.demo.enabled,
-                        "state": "disabled" if not self.config.demo.enabled else "blocked",
+                        "state": (
+                            "blocked" if demo["state"] == "read_only_account_reader"
+                            else demo["state"]
+                        ),
                         "account_read_enabled": self.config.demo.account_read_enabled,
                         "order_submission_enabled": demo["order_submission_enabled"],
+                        "execution_composed": demo["execution_composed"],
                         "execution_ready": demo["execution_ready"],
                         "execution_blocker": demo["reason"],
                         "orders_sent": False,

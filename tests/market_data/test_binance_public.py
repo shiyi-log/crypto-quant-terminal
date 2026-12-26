@@ -10,6 +10,7 @@ from packages.market_data.binance import (
     BinanceUsdMSource,
     _manifest_entry,
 )
+from packages.market_data.models import INTERVAL_MS, SUPPORTED_INTERVALS
 
 
 class FakeTransport:
@@ -44,10 +45,13 @@ def test_parses_trade_and_mark_klines_without_floating_point_conversion():
     assert trade.base_volume == Decimal("123.456789")
     assert trade.quote_volume == Decimal("987.654321")
     assert trade.trade_count == 17
+    assert trade.taker_buy_base == Decimal("10")
+    assert trade.taker_buy_quote == Decimal("11")
     assert trade.kind == "trade" and trade.is_closed
     assert mark.close == Decimal("1.2")
     assert mark.base_volume == Decimal("0")
     assert mark.quote_volume is None and mark.trade_count is None
+    assert mark.taker_buy_base is None and mark.taker_buy_quote is None
     assert mark.kind == "mark" and mark.is_closed
     assert [call[0] for call in transport.calls] == [
         "/fapi/v1/klines", "/fapi/v1/markPriceKlines",
@@ -67,6 +71,33 @@ def test_mark_kline_uses_close_time_after_ignored_volume_in_full_response():
     assert not mark.is_closed
     assert mark.kind == "mark" and mark.base_volume == Decimal("0")
     assert mark.quote_volume is None and mark.trade_count is None
+
+
+@pytest.mark.parametrize(("interval", "step"), [("1m", 60_000), ("5m", 300_000)])
+def test_historical_intervals_preserve_taker_fields_without_expanding_public_universe(interval, step):
+    start = 1_800_000_000_000
+    transport = FakeTransport({"/fapi/v1/klines": [[
+        start, "100", "102", "99", "101", "12.5", start + step - 1,
+        "1250", 23, "7.5", "755", "0",
+    ]]})
+    source = BinanceUsdMSource(transport, clock_ms=lambda: (start + 2 * step) * 1_000_000)
+
+    candle, = asyncio.run(source.candles(
+        "BTCUSDT", interval, now_ms=start + 2 * step,
+        start_time_ms=start, end_time_ms=start + step - 1,
+    ))
+
+    assert candle.is_closed
+    assert candle.open_time_ms == start
+    assert candle.close_time_ms == start + step - 1
+    assert candle.taker_buy_base == Decimal("7.5")
+    assert candle.taker_buy_quote == Decimal("755")
+    assert transport.calls == [("/fapi/v1/klines", {
+        "symbol": "BTCUSDT", "interval": interval, "limit": 500,
+        "startTime": start, "endTime": start + step - 1,
+    })]
+    assert INTERVAL_MS[interval] == step
+    assert SUPPORTED_INTERVALS == ("15m", "1h", "4h", "1d")
 
 
 def test_rejects_truncated_mark_kline_instead_of_guessing_the_close_time():

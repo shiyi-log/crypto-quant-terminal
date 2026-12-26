@@ -12,7 +12,7 @@
 ./.venv/bin/python ops/runtime_check.py --mode metrics
 ```
 
-`health` 表示 HTTP 进程可响应。`readiness` 还要求上游行情已连接且运行状态允许交易。默认配置和当前未组装的 Paper、Demo 执行与对账服务都会令 readiness 失败。Binance 公共接口被地区限制、超时或数据质量门失败时，也不能进入交易决策状态。
+`health` 检查 HTTP 进程是否响应。`readiness` 还要求上游行情已连接且运行状态允许交易。先读取交易池或信号刷新行情。Demo 处于 `standby` 且无其他故障时，健康接口可返回 `ok`，交易就绪检查仍为 `not_ready`。Binance 公共接口被地区限制、超时或数据质量门失败时，也不能进入交易决策状态。
 
 ## macOS 公开行情完整性巡检
 
@@ -77,7 +77,7 @@ Compose 配置不包含交易密钥，也不会自动启用 paper、Demo 或对�
 
 密钥不写进 Git、TOML、Compose 文件或日志。macOS 优先使用钥匙串，缺少已保存凭据时只读账户适配器可通过 `BINANCE_DEMO_API_KEY` 和 `BINANCE_DEMO_API_SECRET` 环境变量访问 Binance Demo。私有账户 API 还要求配置 `QUANT_API_READ_TOKEN`，调用方使用 Bearer token。没有凭据时，账户服务会报告 `demo_credentials_missing`。账户响应保留成交和资金费历史的截断标记，达到 Binance 单次查询上限时不能用于账实验收。
 
-私有账户读取适配器已经接入只读 API。执行工作流可以保存到 SQLite，执行启用时要求使用持久化存储。Paper 和 Demo runtime、持久化工作流注入、保护单重建及完整对账还没有接入常驻运行服务。TOML 不能启用订单提交。macOS 本机可以为已启用读取的当前 Demo 凭据单独保存订单提交许可。该许可仅适用于 USDⓈ-M Demo 适配器，不能开启实盘。
+API 在开启账户读取后接入 Demo 执行服务、适配器和独立的 SQLite 工作流库。启动仅加载本地工作流，未完成或隔离订单会触发降级。详见[运行手册](../REBUILD_OPERATIONS.md#本机-demo-设置)。自动执行、保护单重建和完整账实对账仍未启用。TOML 不能启用订单提交。macOS 本机可以单独保存当前 Demo 账户的订单提交许可。该许可仅适用于 USDⓈ-M Demo 适配器，不能启动自动交易或实盘。
 
 ## 备份与恢复演练
 

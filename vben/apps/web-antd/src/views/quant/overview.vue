@@ -23,6 +23,14 @@ import type {
   QuantUniverse,
 } from '#/api/quant';
 
+import {
+  evidenceExpired,
+  issueLabel,
+  protectionLabel,
+  useRiskReasons,
+  useSnapshotClock,
+} from './account-audit';
+import { demoExecutionLabel } from './demo-status';
 import { marketAccessMessage } from './market-status';
 import SignalField from './signal-field.vue';
 
@@ -51,6 +59,13 @@ const timeframe = ref<(typeof timeframes)[number]['key']>('15m');
 const focused = ref('');
 const paused = ref(false);
 const refreshing = ref(false);
+const now = useSnapshotClock(() => account.value.data?.reconciliation);
+const riskReasons = useRiskReasons(() => risk.value.data);
+const protectionStatus = computed(() => {
+  const snapshot = account.value.data?.reconciliation;
+  if (!snapshot) return '未知';
+  return evidenceExpired(snapshot, now.value) ? '未知（快照已过期）' : protectionLabel(snapshot.protection?.status);
+});
 const lastRefresh = ref<number | null>(null);
 
 function errorText(error: unknown) {
@@ -101,6 +116,7 @@ const signalRows = computed(() => signals.value.data?.items ?? []);
 const universeRows = computed(() => universe.value.data?.items ?? []);
 const targetRows = computed(() => portfolio.value.data?.targets ?? []);
 const signalsUnavailable = computed(() => signals.value.data?.status === 'unavailable');
+const demoExecution = computed(() => health.value.data?.runtime?.services?.demo);
 const marketMessage = computed(() =>
   marketAccessMessage(signals.value.data?.error) ||
   marketAccessMessage(universe.value.data?.error) ||
@@ -177,7 +193,7 @@ const freshness = computed(() => {
     portfolio.value.data?.as_of_ms,
     risk.value.data?.as_of_ms,
   ].filter((timestamp): timestamp is number => typeof timestamp === 'number');
-  return timestamps.length > 0 ? Math.max(0, Date.now() - Math.min(...timestamps)) : null;
+  return timestamps.length > 0 ? Math.max(0, now.value - Math.min(...timestamps)) : null;
 });
 const sourceLabel = computed(() => {
   if (source.value === 'synthetic') return '合成数据 · 联调中';
@@ -359,10 +375,11 @@ onMounted(() => void refreshSnapshot());
             <div class="health-row"><span>量化 API</span><strong>{{ health.loading ? '检查中' : health.error ? '未连接' : health.data ? '已连接' : '状态未知' }}</strong></div>
             <div class="health-row"><span>公共行情</span><strong :class="health.data?.connected ? 'positive' : 'warning'">{{ marketConnection }}</strong></div>
             <div v-if="health.data?.status === 'degraded'" class="health-row"><span>服务状态</span><strong class="warning">部分功能受限</strong></div>
+            <div v-if="demoExecution" class="health-row"><span>Demo 执行</span><strong>{{ demoExecutionLabel(demoExecution) }}</strong></div>
             <div class="health-row"><span>市场与账户数据</span><strong :class="freshness !== null && freshness < 90_000 ? 'positive' : 'warning'">{{ formatAge(freshness) }}</strong></div>
             <div class="health-row"><span>账户仓位</span><strong>{{ account.data?.positions === null || account.data?.positions === undefined ? '未知' : `${positionsCount} 个` }}</strong></div>
-            <div class="health-row"><span>开仓单状态</span><strong>{{ activity.loading ? '读取中' : activity.error || activity.data?.status === 'not_configured' ? '未知' : activity.data?.items ? `${(activity.data.items as unknown[]).length} 笔订单` : '未知' }}</strong></div>
-            <div v-if="risk.data?.reasons?.length" class="risk-reasons"><span>风险提示</span><ul><li v-for="reason in risk.data.reasons" :key="reason">{{ reason }}</li></ul></div>
+            <div class="health-row"><span>普通挂单</span><strong>{{ activity.loading ? '读取中' : activity.error || !['ok', 'partial'].includes(activity.data?.status ?? '') ? '未知' : activity.data?.items ? `${(activity.data.items as unknown[]).length} 笔订单` : '未知' }}</strong></div>
+            <div v-if="riskReasons.length" class="risk-reasons"><span>风险提示</span><ul><li v-for="reason in riskReasons" :key="reason">{{ issueLabel(reason) }}</li></ul></div>
             <p v-if="health.error" class="inline-error">{{ health.error }}</p>
           </article>
         </aside>
@@ -385,7 +402,7 @@ onMounted(() => void refreshSnapshot());
           <header class="panel-heading"><div><h2>账户与保护</h2><p>账户接口快照</p></div><button class="text-button" @click="go('/quant/account')">账户详情 <span>↗</span></button></header>
           <div class="snapshot-stat"><span>峰值权益</span><strong>{{ account.data?.peak_equity ? `${formatMoney(account.data.peak_equity)} USDT` : '未知' }}</strong></div>
           <div class="snapshot-stat"><span>持仓数</span><strong>{{ account.data?.positions === null || account.data?.positions === undefined ? '未知' : positionsCount }}</strong></div>
-          <div class="snapshot-stat"><span>保护单状态</span><strong>{{ risk.data?.maintain_protection === true ? '维持中' : risk.data?.maintain_protection === false ? '未确认' : '未知' }}</strong></div>
+          <div class="snapshot-stat"><span>保护单状态</span><strong>{{ protectionStatus }}</strong></div>
           <div class="snapshot-stat"><span>开仓单取消要求</span><strong>{{ risk.data?.cancel_opening_orders === true ? '需要取消' : risk.data?.cancel_opening_orders === false ? '无需取消' : '未知' }}</strong></div>
           <div v-if="risk.data?.mode === 'reduce_only'" class="protection-alert"><IconifyIcon icon="lucide:shield-alert" />风险闸门已进入仅减仓模式</div>
         </article>

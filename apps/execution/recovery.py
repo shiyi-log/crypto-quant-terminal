@@ -15,6 +15,34 @@ MAX_EVIDENCE_AGE_MS = 60_000
 _EPSILON = Decimal("0.00000001")
 
 
+def replay_positions(
+    workflows: tuple[OrderWorkflow, ...],
+) -> dict[str, tuple[Decimal, Decimal]] | None:
+    """按本地工作流成交重算单向净持仓。顺序有歧义时返回未知。"""
+    expected: dict[str, tuple[Decimal, Decimal]] = {}
+    # fills 已包含回退成交。按成交时间重放，避免按订单号读取时改变成本。
+    fills = [(f, w.intent.symbol, w.intent.side) for w in workflows for f in w.fills]
+    fills.sort(key=lambda item: (item[0].occurred_at_ms, item[0].fill_id))
+    directions = {}
+    for fill, symbol, side in fills:
+        # 同一毫秒的相反方向成交缺少可靠先后次序，禁止猜测开仓成本。
+        if directions.setdefault((symbol, fill.occurred_at_ms), side) != side:
+            return None
+        signed = fill.quantity if side == "BUY" else -fill.quantity
+        previous, average = expected.get(symbol, (Decimal(0), Decimal(0)))
+        quantity = previous + signed
+        if quantity == 0:
+            expected.pop(symbol)
+            continue
+        if previous * signed > 0:
+            average = (previous * average + signed * fill.actual_price) / quantity
+        elif previous * quantity <= 0:
+            average = fill.actual_price
+        # 部分减仓沿用原开仓均价。
+        expected[symbol] = quantity, average
+    return expected
+
+
 class ReconciledExecutionService:
     """Check durable order and account evidence without submitting commands."""
 
@@ -119,27 +147,9 @@ class ReconciledExecutionService:
                 return False
         except Exception:
             return False
-        expected: dict[str, tuple[Decimal, Decimal]] = {}
-        # fills 已包含回退成交。按成交时间重放，避免按订单号读取时改变成本。
-        fills = [(f, w.intent.symbol, w.intent.side) for w in workflows for f in w.fills]
-        fills.sort(key=lambda item: (item[0].occurred_at_ms, item[0].fill_id))
-        directions = {}
-        for fill, symbol, side in fills:
-            # 同一毫秒的相反方向成交缺少可靠先后次序，禁止猜测开仓成本。
-            if directions.setdefault((symbol, fill.occurred_at_ms), side) != side:
-                return False
-            signed = fill.quantity if side == "BUY" else -fill.quantity
-            previous, average = expected.get(symbol, (Decimal(0), Decimal(0)))
-            quantity = previous + signed
-            if quantity == 0:
-                expected.pop(symbol)
-                continue
-            if previous * signed > 0:
-                average = (previous * average + signed * fill.actual_price) / quantity
-            elif previous * quantity <= 0:
-                average = fill.actual_price
-            # 部分减仓沿用原开仓均价。
-            expected[symbol] = quantity, average
+        expected = replay_positions(workflows)
+        if expected is None:
+            return False
         actual = {}
         for position in account.positions:
             signed = position.quantity if position.side == "long" else -position.quantity

@@ -427,7 +427,11 @@ class ExecutionService:
         return self._dispatch(transition)
 
     def timeout(self, client_order_id: str, *, now_ms: int) -> ServiceResult:
-        transition = request_timeout_cancel(self._get(client_order_id), now_ms=now_ms)
+        workflow = self._get(client_order_id)
+        # 待命时保留交易所最后确认的状态，不能记录或发送尚未获准的撤单。
+        if not self._execution_enabled:
+            return ServiceResult(Transition(workflow, reason="execution_disabled"))
+        transition = request_timeout_cancel(workflow, now_ms=now_ms)
         self._save(transition.workflow)
         return self._dispatch(transition)
 
@@ -498,9 +502,7 @@ class ExecutionService:
 
         if transition.workflow.status in {OrderStatus.LIMIT_OPEN, OrderStatus.LIMIT_PARTIALLY_FILLED}:
             if now_ms >= workflow.intent.timeout_at_ms:
-                cancel_transition = request_timeout_cancel(transition.workflow, now_ms=now_ms)
-                self._save(cancel_transition.workflow)
-                return self._dispatch(cancel_transition)
+                return self.timeout(client_order_id, now_ms=now_ms)
 
         if workflow.status is OrderStatus.LIMIT_SUBMITTING and observation.status.value == "pending":
             if now_ms >= workflow.intent.timeout_at_ms:

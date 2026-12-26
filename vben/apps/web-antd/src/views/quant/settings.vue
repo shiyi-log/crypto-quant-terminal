@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import type { QuantDemoSettings } from '#/api/quant';
+
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 
 import { IconifyIcon } from '@vben/icons';
@@ -7,8 +9,9 @@ import {
   getQuantDemoSettings,
   saveQuantDemoSettings,
   testQuantDemoConnection,
-  type QuantDemoSettings,
 } from '#/api/quant';
+
+import { demoExecutionLabel } from './demo-status';
 
 const loading = ref(true);
 const saving = ref(false);
@@ -158,15 +161,24 @@ onMounted(() => void loadSettings());
         <IconifyIcon icon="lucide:shield-check" />
         <div>
           <strong>Demo 执行状态</strong>
-          <p v-if="settings?.execution_ready === true">执行服务已就绪</p>
+          <p>{{ demoExecutionLabel(settings) }}</p>
+          <p
+            v-if="settings?.execution_blocker === 'demo_execution_recovery_required'"
+          >
+            存在未完成或已隔离的订单。核对交易所订单和持仓前，服务不会自动处理这些订单。
+          </p>
           <p
             v-else-if="
-              settings?.execution_blocker === 'demo_execution_not_composed'
+              settings?.execution_blocker === 'demo_workflow_store_unavailable'
             "
           >
-            执行受阻。订单恢复、账实对账和保护单验收尚未完成，开启提交许可后也不会自动交易。
+            无法读取本地订单工作流，请检查数据库权限和完整性。
           </p>
-          <p v-else>暂时无法确认执行状态。</p>
+          <p
+            v-else-if="settings?.execution_ready === false && settings.enabled"
+          >
+            本机提交许可不会启动交易。账户对账、保护单和风险检查仍需单独验证。
+          </p>
         </div>
       </section>
 

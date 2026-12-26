@@ -6,9 +6,12 @@ import json
 import time
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from apps.config import ConfigError, RuntimeConfig, load_config
+
+if TYPE_CHECKING:
+    from apps.execution.demo import DemoExecutionRuntime
 
 
 def _json_value(value: Any) -> Any:
@@ -21,11 +24,29 @@ def _json_value(value: Any) -> Any:
     return value
 
 
-def build_status(config: RuntimeConfig) -> dict[str, Any]:
-    """Describe configured services without implying a connection or fake data."""
+def build_status(
+    config: RuntimeConfig,
+    *,
+    demo_execution: DemoExecutionRuntime | None = None,
+    demo_credentials_unavailable: bool = False,
+) -> dict[str, Any]:
+    """仅由持有服务实例的进程报告接入状态。配置检查不能推断执行就绪。"""
     blocked = []
-    if config.demo.enabled:
-        blocked.append("demo_execution_not_composed")
+    demo_state = "disabled"
+    demo_blocker = None
+    composed = False
+    if demo_credentials_unavailable:
+        demo_state = "blocked"
+        demo_blocker = "demo_credentials_unavailable"
+    elif config.demo.enabled:
+        demo_state = "read_only_account_reader" if config.demo.account_read_enabled else "blocked"
+        demo_blocker = "demo_execution_not_composed"
+        if config.demo.account_read_enabled and demo_execution is not None:
+            composed = demo_execution.service is not None
+            demo_blocker = demo_execution.blocker
+            demo_state = "blocked" if demo_blocker else "standby"
+    if demo_blocker:
+        blocked.append(demo_blocker)
     if config.reconciliation.enabled:
         blocked.append("account_reconciliation_not_composed")
 
@@ -52,19 +73,16 @@ def build_status(config: RuntimeConfig) -> dict[str, Any]:
                 "reason": "paper_cycle_not_running" if config.paper.enabled else None,
             },
             "demo": {
-                "state": (
-                    "read_only_account_reader"
-                    if config.demo.enabled and config.demo.account_read_enabled
-                    else "blocked" if config.demo.enabled else "disabled"
-                ),
+                "state": demo_state,
                 "enabled": config.demo.enabled,
                 "account_read_enabled": config.demo.account_read_enabled,
                 "order_submission_enabled": (
                     config.demo.enabled and config.demo.account_read_enabled
                     and config.demo.order_submission_enabled
                 ),
+                "execution_composed": composed,
                 "execution_ready": False,
-                "reason": "demo_execution_not_composed" if config.demo.enabled else None,
+                "reason": demo_blocker or ("demo_execution_standby" if composed else None),
             },
             "reconciliation": {
                 "state": "blocked" if config.reconciliation.enabled else "disabled",

@@ -140,6 +140,40 @@ it('distinguishes an upstream 451 from a disconnected local API', async ({
   expect(el.textContent).not.toContain(denied.message);
 });
 
+it('distinguishes a healthy standby from trading readiness on both pages', async ({
+  onTestFinished,
+}) => {
+  vi.spyOn(quantRequest, 'get').mockImplementation(async (url) =>
+    url === '/health'
+      ? {
+          connected: true,
+          runtime: {
+            can_trade: false,
+            services: {
+              demo: {
+                execution_composed: true,
+                execution_ready: false,
+                reason: 'demo_execution_standby',
+                state: 'standby',
+              },
+            },
+          },
+          status: 'ok',
+        }
+      : { items: [] },
+  );
+  for (const page of [Resource, Overview]) {
+    const el = document.createElement('div');
+    const app = createApp(page);
+    app.mount(el);
+    onTestFinished(() => app.unmount());
+    await vi.waitFor(() =>
+      expect(el.textContent).toContain('Demo 执行已接入，自动交易关闭'),
+    );
+    expect(el.textContent).not.toContain('部分功能受限');
+  }
+});
+
 it('keeps a visible signal color when its direction is missing', ({
   onTestFinished,
 }) => {

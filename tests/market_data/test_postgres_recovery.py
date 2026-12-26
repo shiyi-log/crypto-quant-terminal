@@ -1,0 +1,192 @@
+import hashlib
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+from packages.market_data.models import Candle
+from tools import recover_postgres_history as recovery
+from tools.recover_postgres_history import (
+    SOURCE_KEY,
+    USER_MINUTE_START_MS,
+    _derived_extras,
+    build_manifest,
+    candle_row,
+    missing_ranges,
+)
+
+
+@pytest.fixture
+def manifest_source(tmp_path, monkeypatch):
+    # 使用独立的合成清单，避免测试访问外接磁盘或真实行情证据。
+    identities, datasets = [], []
+    for interval, kind, count in [
+        ("1d", "futures", 19), ("1d", "orderflow", 2),
+        ("1h", "futures", 17), ("1h", "mark", 20),
+        ("5m", "futures", 17), ("5m", "orderflow", 17),
+        ("1m", "futures", 17), ("1m", "orderflow", 17),
+    ]:
+        for index in range(count):
+            key = ["binance", "futures", f"TEST{index}/USDT:USDT", interval, kind]
+            identities.append(key)
+            if interval == "1m":
+                continue
+            gaps = [{"missing_bars": 64_444}] if not datasets else []
+            datasets.append({
+                **dict(zip(recovery.RECOVERY_IDENTITIES, key, strict=True)),
+                "first_timestamp": 0, "row_count": 2,
+                "last_timestamp": (64_445 if gaps else 1) * recovery.INTERVAL_MS[interval],
+                "gap_count": len(gaps), "gaps": gaps,
+            })
+    (tmp_path / "reconciliation.json").write_text(json.dumps({
+        "old_series_absent_from_rebuild": identities,
+    }))
+    report = tmp_path / "candle_integrity_report.json"
+    report.write_text(json.dumps({"generated_at_utc": "2026-11-23T00:00:00Z", "datasets": datasets}))
+    monkeypatch.setattr(recovery, "SOURCE", tmp_path)
+    return report
+
+
+def test_recovery_manifest_has_pinned_126_identities_and_user_minute_origin(manifest_source):
+    manifest = build_manifest()
+    assert len(manifest["series"]) == 126
+    minute_rows = [row for row in manifest["series"] if row["identity"][3] == "1m"]
+    assert len(minute_rows) == 34
+    assert {row["origin_ms"] for row in minute_rows} == {USER_MINUTE_START_MS}
+    assert {row["origin_basis"] for row in minute_rows} == {
+        "user_confirmed_2026-12-11T00:00:00Z"
+    }
+    mirrors = [row for row in manifest["series"] if row["identity"][4] == "orderflow"]
+    assert len(mirrors) == 36
+    assert all(row["derive_from"][-1] == "futures" for row in mirrors)
+    assert sum(row["historical_missing_slots"] or 0 for row in manifest["series"]) == 64_444
+
+
+def test_manifest_rejects_changed_gap_count(manifest_source):
+    report = json.loads(manifest_source.read_text())
+    report["datasets"][0]["gaps"][0]["missing_bars"] -= 1
+    manifest_source.write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="historical gap total"):
+        build_manifest()
+
+
+def test_local_recovery_target_requires_a_single_volume_and_pinned_id(tmp_path, monkeypatch):
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps({"volume": "test-volume", "system_identifier": "123"}))
+    root, identifier = recovery._local_target(target)
+    assert root.as_posix() == "/Volumes/test-volume/quant-history-recovery-20261219"
+    assert identifier == "123"
+    for volume, identifier in [("../data", "123"), ("..", "123"), ("test", "0"), ("test", "x")]:
+        target.write_text(json.dumps({"volume": volume, "system_identifier": identifier}))
+        with pytest.raises(ValueError):
+            recovery._local_target(target)
+    monkeypatch.setattr(recovery, "SYSTEM_ID", "")
+    with pytest.raises(SystemExit) as exc:
+        recovery.main(["--apply"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(("start", "end", "step", "present", "expected"), [
+    (0, 8, 1, [0, 1, 4, 7], [(2, 4), (5, 7)]),
+    (0, 12, 3, [0, 3, 9], [(6, 9)]),
+    (6, 6, 3, [], []),
+])
+def test_missing_ranges_are_aligned_half_open_segments(start, end, step, present, expected):
+    assert missing_ranges(start, end, step, present) == expected
+
+
+def test_trade_recovery_row_preserves_official_fields_and_derives_flow():
+    step = 60_000
+    timestamp = 1_800_000_000_000
+    candle = Candle(
+        "BTCUSDT", "1m", timestamp, timestamp + step - 1,
+        Decimal("100"), Decimal("102"), Decimal("99"), Decimal("101"),
+        Decimal("10"), Decimal("1000"), 20, True, "trade",
+        Decimal("6"), Decimal("650"),
+    )
+    row = candle_row(("binance", "futures", "BTC/USDT:USDT", "1m", "futures"), candle)
+    assert row["source_key"] == SOURCE_KEY
+    assert row["volume"] == 10
+    assert row["extras"] == {
+        "closed": True,
+        "quote_volume": 1000,
+        "num_trades": 20,
+        "taker_buy_base": 6,
+        "taker_buy_quote": 650,
+        "flow_imbal_base": 0.2,
+        "flow_imbal": 0.3,
+        "flow_imbal_q": 0.3,
+    }
+    assert _derived_extras(candle) == row["extras"]
+
+
+def _write_rollback_journal(tmp_path, monkeypatch, record):
+    journal = tmp_path / "inserted-keys.jsonl"
+    raw = (json.dumps(record, separators=(",", ":")) + "\n").encode()
+    journal.write_bytes(raw)
+    checksum = tmp_path / "recovery-artifacts.sha256"
+    checksum.write_text(f"{hashlib.sha256(raw).hexdigest()}  {journal.name}\n")
+    monkeypatch.setattr(recovery, "JOURNAL_PATH", journal)
+    monkeypatch.setattr(recovery, "CHECKSUM_PATH", checksum)
+
+
+def test_rollback_journal_accepts_a_checksummed_key_inside_manifest_scope(tmp_path, monkeypatch):
+    identity = ("binance", "futures", "BTC/USDT:USDT", "1m", "futures")
+    timestamp = int(datetime.now(timezone.utc).timestamp() * 1000) // 60_000 * 60_000 - 60_000
+    manifest = {"series": [{"identity": identity, "origin_ms": 0, "interval_ms": 60_000}]}
+    _write_rollback_journal(tmp_path, monkeypatch, {
+        "type": "inserted", "identity": identity, "timestamp": timestamp,
+        "source_key": SOURCE_KEY,
+    })
+
+    recovery._validate_rollback_journal(manifest)
+
+
+def test_rollback_journal_rejects_a_checksummed_key_outside_manifest_scope(tmp_path, monkeypatch):
+    identity = ("binance", "futures", "BTC/USDT:USDT", "1m", "futures")
+    outside_identity = ("binance", "futures", "ETH/USDT:USDT", "1m", "futures")
+    timestamp = int(datetime.now(timezone.utc).timestamp() * 1000) // 60_000 * 60_000 - 60_000
+    manifest = {"series": [{"identity": identity, "origin_ms": 0, "interval_ms": 60_000}]}
+    _write_rollback_journal(tmp_path, monkeypatch, {
+        "type": "inserted", "identity": outside_identity, "timestamp": timestamp,
+        "source_key": SOURCE_KEY,
+    })
+
+    with pytest.raises(RuntimeError, match="approved scope"):
+        recovery._validate_rollback_journal(manifest)
+
+
+def test_rollback_journal_rejects_changes_after_last_checksum(tmp_path, monkeypatch):
+    identity = ("binance", "futures", "BTC/USDT:USDT", "1m", "futures")
+    timestamp = int(datetime.now(timezone.utc).timestamp() * 1000) // 60_000 * 60_000 - 60_000
+    manifest = {"series": [{"identity": identity, "origin_ms": 0, "interval_ms": 60_000}]}
+    _write_rollback_journal(tmp_path, monkeypatch, {
+        "type": "inserted", "identity": identity, "timestamp": timestamp,
+        "source_key": SOURCE_KEY,
+    })
+    with recovery.JOURNAL_PATH.open("a", encoding="utf-8") as handle:
+        handle.write("{}\n")
+
+    with pytest.raises(RuntimeError, match="latest recorded checksum"):
+        recovery._validate_rollback_journal(manifest)
+
+
+def test_recovery_rejects_open_or_misaligned_candles():
+    timestamp = 1_800_000_000_000
+    candle = Candle(
+        "BTCUSDT", "5m", timestamp, timestamp + 299_999,
+        Decimal("100"), Decimal("102"), Decimal("99"), Decimal("101"),
+        Decimal("10"), Decimal("1000"), 20, False, "trade",
+        Decimal("6"), Decimal("650"),
+    )
+    with pytest.raises(ValueError, match="open candle"):
+        candle_row(("binance", "futures", "BTC/USDT:USDT", "5m", "futures"), candle)
+    wrong_symbol = Candle(
+        "ETHUSDT", "1m", timestamp, timestamp + 59_999,
+        Decimal("100"), Decimal("102"), Decimal("99"), Decimal("101"),
+        Decimal("10"), Decimal("1000"), 20, True, "trade",
+        Decimal("6"), Decimal("650"),
+    )
+    with pytest.raises(ValueError, match="identity"):
+        candle_row(("binance", "futures", "BTC/USDT:USDT", "1m", "futures"), wrong_symbol)

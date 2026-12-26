@@ -81,6 +81,14 @@ def _check_candle(row: Candle) -> None:
         and (row.base_volume != 0 or row.quote_volume is not None or row.trade_count is not None)
         or row.quote_volume is not None
         and (not row.quote_volume.is_finite() or row.quote_volume < 0)
+        or row.taker_buy_base is not None
+        and (not row.taker_buy_base.is_finite() or row.taker_buy_base < 0
+             or row.taker_buy_base > row.base_volume)
+        or row.taker_buy_quote is not None
+        and (not row.taker_buy_quote.is_finite() or row.taker_buy_quote < 0
+             or row.quote_volume is None or row.taker_buy_quote > row.quote_volume)
+        or row.kind == "mark"
+        and (row.taker_buy_base is not None or row.taker_buy_quote is not None)
         or row.trade_count is not None
         and (type(row.trade_count) is not int or row.trade_count < 0)
     ):
@@ -183,8 +191,14 @@ class MarketArchive:
                         row.trade_count,
                     ),
                 )
-                if not cursor.rowcount and self.load_candles(*key, row.open_time_ms + 1) != (row,):
-                    raise ValueError(f"candle conflict at {key}")
+                if not cursor.rowcount:
+                    (previous,) = self.load_candles(*key, row.open_time_ms + 1)
+                    persisted = (
+                        "close_time_ms", "open", "high", "low", "close", "base_volume",
+                        "quote_volume", "trade_count", "is_closed", "kind",
+                    )
+                    if any(getattr(previous, name) != getattr(row, name) for name in persisted):
+                        raise ValueError(f"candle conflict at {key}")
                 count += cursor.rowcount
         return count
 

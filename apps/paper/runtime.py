@@ -21,6 +21,7 @@ RUN_ID="momentum-paper-v1"
 DAY=86_400_000
 INTERVAL=900_000
 MAX_AGE=60_000
+HOUR_MS = 3_600_000
 
 
 def outcome(status, *reasons, **details):
@@ -41,9 +42,25 @@ def _market_rows(data, symbols):
     return result
 
 
-async def _funding_history(source, symbol, observed_ms, due, ts):
+def _funding_intervals(data, symbols):
+    # fundingInfo 只列出有过调整的合约。只有成功读取调整清单后才可用默认周期。
+    if not isinstance(data, list):
+        raise PaperValidationError("invalid_funding_schedule")
+    adjusted = {}
+    for item in data:
+        if not isinstance(item, dict):
+            raise PaperValidationError("invalid_funding_schedule")
+        symbol, hours = item.get("symbol"), item.get("fundingIntervalHours")
+        if (not isinstance(symbol, str) or not symbol or symbol in adjusted
+                or type(hours) is not int or not 1 <= hours <= 8):
+            raise PaperValidationError("invalid_funding_schedule")
+        adjusted[symbol] = hours * HOUR_MS
+    return {symbol: adjusted.get(symbol, 8 * HOUR_MS) for symbol in symbols}
+
+
+async def _funding_history(source, symbol, observed_ms, due, ts, interval, next_due):
     limit = 1000
-    max_interval = 8 * 3_600_000
+    expected = due
     rows = []
     cursor = observed_ms + 1
     while True:
@@ -52,25 +69,27 @@ async def _funding_history(source, symbol, observed_ms, due, ts):
             raise PaperValidationError("funding_history_incomplete")
         for row in page:
             at = row.funding_time_ms
-            if at < cursor or (not rows and abs(at - due) > 1000) or (
-                rows and at - rows[-1].funding_time_ms > max_interval + 1000
-            ):
+            # 始终按上轮预告的时间定位每个结算点，实际入账时刻的微小偏差不能累积。
+            if at < cursor or expected > ts or abs(at - expected) > 1000:
                 raise PaperValidationError("funding_history_incomplete")
             if row.mark_price is None or at >= ts:
                 raise PaperValidationError("funding_mark_missing")
             rows.append(row)
+            expected += interval
             # 起止时间均包含边界。满页时从最后一次结算的下一毫秒继续。
             cursor = at + 1
         if len(page) < limit:
             break
-    if not rows or ts - rows[-1].funding_time_ms >= max_interval:
+    if not rows or expected != next_due:
         raise PaperValidationError("funding_history_incomplete")
     return rows
 
 
 async def _capture(transport, source, symbols, previous, clock_ms):
-    books, marks=await asyncio.gather(
-        transport.get("/fapi/v1/ticker/bookTicker"), transport.get("/fapi/v1/premiumIndex"))
+    books, marks, info = await asyncio.gather(
+        transport.get("/fapi/v1/ticker/bookTicker"), transport.get("/fapi/v1/premiumIndex"),
+        transport.get("/fapi/v1/fundingInfo"))
+    intervals = _funding_intervals(info, symbols)
     books=_market_rows(books,symbols)
     marks=_market_rows(marks,symbols)
     ts=await source.server_time()
@@ -79,8 +98,11 @@ async def _capture(transport, source, symbols, previous, clock_ms):
         book,mark=books[symbol],marks[symbol]
         if any(not 0<=ts-int(row["time"])<=MAX_AGE for row in (book,mark)):
             raise PaperValidationError("stale_or_future_quote")
-        if int(mark["nextFundingTime"])<=ts:
+        next_due = int(mark["nextFundingTime"])
+        if next_due <= ts:
             raise PaperValidationError("pending_funding_update")
+        if next_due - ts > intervals[symbol]:
+            raise PaperValidationError("funding_schedule_changed")
         quotes[symbol]=MarketQuote(symbol,book["bidPrice"],book["askPrice"],mark["markPrice"],
                                    ts,"binance_usdm_public")
     settlements=[]
@@ -90,18 +112,30 @@ async def _capture(transport, source, symbols, previous, clock_ms):
         for symbol,due in previous["next_funding"].items():
             if symbol not in quotes:
                 raise PaperValidationError("held_symbol_missing")
-            if due>ts:
-                if due!=int(marks[symbol]["nextFundingTime"]):
+            interval = intervals[symbol]
+            next_due = int(marks[symbol]["nextFundingTime"])
+            observed = previous["observed_ms"]
+            prior_interval = previous.get("funding_interval_ms", {}).get(symbol)
+            # 当前调整清单无法说明停机期间何时改变了周期。即使两次预告相同，
+            # 周期缩短也可能在原到期时间之前产生额外结算。
+            if prior_interval is None:
+                # 旧检查点仅允许短间隔升级，并核对原预告是否与当前周期相容。
+                if ts - observed >= HOUR_MS or due - observed > interval:
+                    raise PaperValidationError("funding_schedule_unknown")
+            elif prior_interval != interval:
+                raise PaperValidationError("funding_schedule_changed")
+            if due > ts:
+                if due != next_due:
                     raise PaperValidationError("funding_schedule_changed")
                 continue
-            rows = await _funding_history(source, symbol, previous["observed_ms"], due, ts)
+            rows = await _funding_history(source, symbol, observed, due, ts, interval, next_due)
             for row in rows:
                 # 资金费按实际结算时刻入账，不能覆盖稍后采集的实时估值。
                 settlements.append(replace(quotes[symbol],mark_price=row.mark_price,
                     funding_rate=row.rate,funding_time_ms=row.funding_time_ms,as_of_ms=row.funding_time_ms))
     if abs(clock_ms()-ts)>MAX_AGE:
         raise PaperValidationError("quote_clock_mismatch")
-    return ts,quotes,books,marks,sorted(settlements,key=lambda q:q.as_of_ms)
+    return ts,quotes,books,marks,intervals,sorted(settlements,key=lambda q:q.as_of_ms)
 
 
 class _FrozenMarket:
@@ -113,7 +147,7 @@ class _FrozenMarket:
 
 
 async def _apply(config,ledger,market,prior,capture,clock_ms):
-    ts,quotes,books,marks,settlements=capture
+    ts,quotes,books,marks,intervals,settlements=capture
     initial=config.risk.reference_equity_usdt
     started=prior["started_at_ms"] if prior else ts
     engine=PaperEngine(ledger,run_id=RUN_ID,started_at_ms=started,initial_equity=initial)
@@ -185,6 +219,7 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
         fills=len(intents),active_positions=len(after.positions),risk_mode=plan.risk_mode)
     ledger.save_cycle(RUN_ID,{**summary,
         "next_funding":{p.symbol:int(marks[p.symbol]["nextFundingTime"]) for p in after.positions},
+        "funding_interval_ms":{p.symbol:intervals[p.symbol] for p in after.positions},
         "quotes":{s:{"book":books[s],"mark":marks[s]} for s in quotes},
         "observations":[o.model_dump(mode="json") for o in market.observations],
         "fee_rate":str(engine.fee_rate),"slippage_bps":str(engine.slippage_bps)})

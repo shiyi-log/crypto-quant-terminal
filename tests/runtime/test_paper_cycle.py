@@ -14,10 +14,12 @@ from packages.paper import PaperEngine, SQLitePaperLedger
 
 BASE=7_776_000_000
 STEP=900_000
+HOUR=3_600_000
 
 
 class Feed:
-    def __init__(self,day=0):
+    def __init__(self,day=0,*,hours=8):
+        self.hours=hours
         self.t=BASE+day*STEP
         self.now=self.t+STEP+10000
         self.age=50
@@ -44,8 +46,15 @@ class Feed:
         if path.endswith("bookTicker"):
             return [dict(symbol=s,time=self.now-self.age,bidPrice="9.99",askPrice="10.01",
                          bidQty=self.qty,askQty=self.qty) for s in self.symbols]
+        if path.endswith("fundingInfo"):
+            if self.hours == 8:
+                return []
+            return [dict(symbol=s, fundingIntervalHours=self.hours) for s in self.symbols]
         if path.endswith("premiumIndex"):
-            return [dict(symbol=s,time=self.now-200,markPrice="10",nextFundingTime=self.t+2*STEP) for s in self.symbols]
+            due = BASE + 2 * STEP
+            interval = self.hours * HOUR
+            next_due = due + ((self.now - due) // interval + 1) * interval
+            return [dict(symbol=s,time=self.now-200,markPrice="10",nextFundingTime=next_due) for s in self.symbols]
         if path.endswith("fundingRate"):
             if not self.settled:
                 return []
@@ -318,7 +327,8 @@ def test_funding_history_pages_across_settlements(count, fault):
                          fundingTime=t) for t in times]
 
     feed = FundingFeed(1 + (count - 1) * interval // STEP)
-    previous = {"observed_ms": due - STEP, "next_funding": {"COIN0USDT": due}}
+    previous = {"observed_ms": due - STEP, "next_funding": {"COIN0USDT": due},
+                "funding_interval_ms": {"COIN0USDT": interval}}
     capture = _capture(feed, BinanceUsdMSource(feed), {"COIN0USDT"}, previous, lambda: feed.now)
     if fault:
         if fault == "gap":
@@ -332,3 +342,91 @@ def test_funding_history_pages_across_settlements(count, fault):
         settlements = asyncio.run(capture)[-1]
         assert [q.funding_time_ms for q in settlements] == expected
         assert starts == [previous["observed_ms"] + 1, *(t + 1 for t in expected[999::1000])]
+
+
+@pytest.mark.parametrize("hours", [1, 4])
+@pytest.mark.parametrize("missing", [1, 2, None], ids=["middle", "tail", "complete"])
+def test_each_contract_funding_slot_required_before_checkpoint(tmp_path, hours, missing):
+    due = BASE + 2 * STEP
+    interval = hours * HOUR
+
+    class RecoveryFeed(Feed):
+        async def get(self, path, params=None):
+            if path.endswith("fundingRate"):
+                return [
+                    dict(symbol=params["symbol"], fundingRate=".0001", markPrice="10",
+                         fundingTime=due + slot * interval + slot)
+                    for slot in range(3)
+                    if params["symbol"] != "COIN0USDT" or slot != missing
+                ]
+            return await super().get(path, params)
+
+    first = run(tmp_path, Feed(hours=hours))
+    assert first["status"] == "completed", first
+    run_id = first["run_id"]
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        checkpoint = ledger.checkpoint(run_id)
+        fills = ledger.fills(run_id)
+    result = run(tmp_path, RecoveryFeed(1 + 2 * interval // STEP, hours=hours))
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        if missing is None:
+            assert result["status"] == "completed", result
+            assert len(ledger.funding(run_id)) == 3 * first["active_positions"]
+            assert ledger.checkpoint(run_id)["funding_interval_ms"]["COIN0USDT"] == interval
+        else:
+            assert result["status"] == "blocked", result
+            assert result["reasons"] == ["funding_history_incomplete"]
+            assert ledger.checkpoint(run_id) == checkpoint
+            assert ledger.fills(run_id) == fills
+            assert not ledger.funding(run_id)
+
+
+def test_interval_change_during_outage_cannot_hide_a_skipped_settlement(tmp_path):
+    class ChangedSchedule(Feed):
+        async def get(self, path, params=None):
+            if path.endswith("fundingRate"):
+                return [dict(symbol=params["symbol"], fundingRate=".0001", markPrice="10",
+                             fundingTime=BASE + 2 * STEP + slot * 8 * HOUR) for slot in range(2)]
+            return await super().get(path, params)
+
+    first = run(tmp_path, Feed(hours=4))
+    result = run(tmp_path, ChangedSchedule(1 + 8 * HOUR // STEP))
+    assert result["reasons"] == ["funding_schedule_changed"]
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        assert ledger.checkpoint(first["run_id"])["decision_ms"] == BASE
+        assert not ledger.funding(first["run_id"])
+
+
+@pytest.mark.parametrize("previous_hours,reason", [
+    (8, "funding_schedule_changed"), (None, "funding_schedule_unknown"),
+])
+def test_unchanged_next_due_cannot_prove_no_intervening_funding(previous_hours, reason):
+    from apps.paper.runtime import _capture
+    from packages.market_data.binance import BinanceUsdMSource
+    from packages.paper import PaperValidationError
+
+    # 上次 00:00 预告 08:00，05:00 仍预告 08:00，却无法排除期间已在 04:00 结算。
+    start = BASE + 2 * STEP
+    feed = Feed(1 + 5 * HOUR // STEP, hours=4)
+    previous = {"observed_ms": start, "next_funding": {"COIN0USDT": start + 8 * HOUR}}
+    if previous_hours:
+        previous["funding_interval_ms"] = {"COIN0USDT": previous_hours * HOUR}
+    with pytest.raises(PaperValidationError, match=reason):
+        asyncio.run(_capture(feed, BinanceUsdMSource(feed), {"COIN0USDT"}, previous, lambda: feed.now))
+
+
+@pytest.mark.parametrize("data", [
+    {}, [{"symbol": "COIN0USDT", "fundingIntervalHours": True}],
+    [{"symbol": "COIN0USDT", "fundingIntervalHours": 4}] * 2,
+])
+def test_invalid_adjustment_list_cannot_fall_back_to_eight_hours(tmp_path, data):
+    class BadSchedule(Feed):
+        async def get(self, path, params=None):
+            if path.endswith("fundingInfo"):
+                return data
+            return await super().get(path, params)
+
+    result = run(tmp_path, BadSchedule())
+    assert result["reasons"] == ["invalid_funding_schedule"]
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        assert ledger.checkpoint(result["run_id"]) is None

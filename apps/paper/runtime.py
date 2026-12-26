@@ -160,8 +160,6 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
         if engine.submit(order,quotes[intent.symbol]) is None:
             raise PaperValidationError("paper_fill_rejected")
     after=engine.snapshot(quotes)
-    if abs(clock_ms()-ts)>MAX_AGE:
-        raise PaperValidationError("quote_expired_before_commit")
     summary=outcome("completed" if not plan.reasons else "reduce_only", *plan.reasons,
         decision_ms=market.as_of_ms,observed_ms=ts,started_at_ms=started,day_start=str(day_start),
         peak=str(max(peak,after.equity)),equity=str(after.equity),fees=str(after.fees),funding=str(after.funding),
@@ -171,6 +169,13 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
         "quotes":{s:{"book":books[s],"mark":marks[s]} for s in quotes},
         "observations":[o.model_dump(mode="json") for o in market.observations],
         "fee_rate":str(engine.fee_rate),"slippage_bps":str(engine.slippage_bps)})
+    # 检查点仍在整批事务内，原始盘口或标记价在计算与写入期间过期时一起回滚。
+    commit_ms = clock_ms()
+    if abs(commit_ms - ts) > MAX_AGE or any(
+        commit_ms - int(row["time"]) > MAX_AGE
+        for rows in (books, marks) for row in rows.values()
+    ):
+        raise PaperValidationError("quote_expired_before_commit")
     return summary
 
 

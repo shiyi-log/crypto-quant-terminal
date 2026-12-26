@@ -249,3 +249,39 @@ def test_same_side_batch_depth_before_any_paper_fill(tmp_path, monkeypatch, dept
             assert not ledger.funding(run_id)
         else:
             assert len(ledger.fills(run_id)) == first["fills"] + 2
+
+
+@pytest.mark.parametrize("endpoint", ["bookTicker", "premiumIndex"])
+@pytest.mark.parametrize("elapsed_ms", [5_000, 20_000])
+def test_original_quote_age_at_commit_controls_entire_batch(tmp_path, monkeypatch, endpoint, elapsed_ms):
+    from apps.paper.runtime import StrategyOrchestrator
+
+    class DelayedQuoteFeed(RotatingFeed):
+        async def get(self, path, params=None):
+            rows = await super().get(path, params)
+            if path.endswith(endpoint):
+                rows[0]["time"] = self.now - 55_000
+            return rows
+
+    first = run(tmp_path, Feed())
+    feed = DelayedQuoteFeed(1)
+    feed.settled = True
+    run_once = StrategyOrchestrator.run_once
+
+    async def slow_strategy(self):
+        plan = await run_once(self)
+        feed.now += elapsed_ms
+        return plan
+
+    monkeypatch.setattr(StrategyOrchestrator, "run_once", slow_strategy)
+    result = run(tmp_path, feed)
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        run_id = first["run_id"]
+        if elapsed_ms == 5_000:
+            assert result["status"] == "completed", result
+            assert len(ledger.fills(run_id)) > first["fills"]
+        else:
+            assert result["reasons"] == ["quote_expired_before_commit"], result
+            assert ledger.checkpoint(run_id)["decision_ms"] == BASE
+            assert len(ledger.fills(run_id)) == first["fills"]
+            assert not ledger.funding(run_id)

@@ -11,15 +11,22 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
+DRY_RUN_PREFIXES = ("dryrun_", "conditional_dryrun_", "unconditional_dryrun_")
+
+
 def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _publish(output: Path) -> None:
+def _publish(output: Path, *, dry_run: bool) -> None:
     pending = output / ".pending"
-    if not pending.is_dir():
+    if not pending.exists():
         return
     files = json.loads((pending / "batch.json").read_text())
+    if not isinstance(files, dict) or not files:
+        raise RuntimeError("invalid pending forward-paper batch")
+    if dry_run and not all(name.startswith(DRY_RUN_PREFIXES) for name in files):
+        raise RuntimeError("pending daily batch requires recovery before a dry run")
     for name, expected in files.items():
         if Path(name).is_absolute() or ".." in Path(name).parts:
             raise RuntimeError("invalid forward-paper batch path")
@@ -43,11 +50,7 @@ def locked(output: Path, *, dry_run: bool = False):
     output.mkdir(parents=True, exist_ok=True)
     with (output / ".t032.lock").open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        if dry_run:
-            if (output / ".pending").exists():
-                raise RuntimeError("pending daily batch requires recovery before a dry run")
-        else:
-            _publish(output)
+        _publish(output, dry_run=dry_run)
         yield
 
 
@@ -72,7 +75,7 @@ def batch(output: Path, dry_run: bool):
             if not path.is_file():
                 continue
             name = str(path.relative_to(stage))
-            if dry_run and not name.startswith(("dryrun_", "conditional_dryrun_", "unconditional_dryrun_")):
+            if dry_run and not name.startswith(DRY_RUN_PREFIXES):
                 continue
             files[name] = _digest(path)
             with path.open("rb") as handle:
@@ -82,4 +85,4 @@ def batch(output: Path, dry_run: bool):
             journal.flush()
             os.fsync(journal.fileno())
         os.replace(workspace, output / ".pending")
-        _publish(output)
+        _publish(output, dry_run=dry_run)

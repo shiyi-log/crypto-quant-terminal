@@ -331,6 +331,36 @@ def test_does_not_simulate_fill_above_visible_size(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("*ledger*"))
 
 
+def test_dry_run_recovers_its_own_interrupted_publish(tmp_path, monkeypatch):
+    fake_market(monkeypatch)
+    dual.run(tmp_path, now_ms=START, daily=True, record_entry=True)
+    live = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    original = os.replace
+
+    def interrupt(source, target):
+        if Path(target) == tmp_path / "unconditional_dryrun_ledger_events.jsonl":
+            raise OSError("interrupted dry run")
+        return original(source, target)
+
+    with monkeypatch.context() as block:
+        block.setattr(os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted dry run"):
+            dual.run(tmp_path, now_ms=START + DAY, dry_run_lifecycle=True)
+    assert (tmp_path / ".pending").is_dir()
+    assert (tmp_path / "conditional_dryrun_ledger_events.jsonl").is_file()
+
+    dual.run(tmp_path, now_ms=START + DAY + 100, dry_run_lifecycle=True)
+    assert not (tmp_path / ".pending").exists()
+    for prefix in ("conditional_", "unconditional_"):
+        events = dual.read_jsonl(tmp_path / (prefix + "dryrun_ledger_events.jsonl"))
+        assert [event["timestamp"] for event in events if event["event"] == "fill"] == [START + DAY]
+    recovered = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    dual.run(tmp_path, now_ms=START + DAY + 200, dry_run_lifecycle=True)
+    assert recovered == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    assert all(p.read_bytes() == content for p, content in live.items())
+    assert dual.audit(tmp_path)["passed"]
+
+
 def test_dry_run_cannot_recover_pending_daily_publish(tmp_path, monkeypatch):
     fake_market(monkeypatch)
     original = os.replace

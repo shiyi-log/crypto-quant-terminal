@@ -720,3 +720,35 @@ def test_recovery_rechecks_account_age_after_position_replay(tmp_path):
         assert result == {"orders_reconciled": True, "positions_reconciled": False}
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("initial,first,second,price,expected", [
+    ("1", "-1", "-1", "110", None),  # 卖出反手，无法判断哪笔是新空仓的成本。
+    ("-1", "1", "1", "110", None),
+    ("1", "-2", "-3", "110", None),  # 单笔成交也可能跨过零仓位。
+    ("1", "-1", "-1", "100", ("-1", "100")),
+    ("2", "-1", "-1", "110", ()),
+    ("3", "-1", "-1", "110", ("1", "90")),
+    ("1", "1", "1", "110", ("3", "100")),
+    ("1", "-1", "1", "110", None),
+])
+def test_replay_same_ms_requires_unambiguous_cost(initial, first, second, price, expected):
+    from dataclasses import replace
+    from apps.execution.recovery import replay_positions
+    from packages.execution import OrderWorkflow
+
+    def filled(key, signed, cost, at):
+        amount = Decimal(signed)
+        intent = replace(make_intent(), client_order_id=key,
+                         side="BUY" if amount > 0 else "SELL", quantity=abs(amount))
+        obs = make_observation(ObservationStatus.FILLED, at=at, quantity=str(abs(amount)), price=cost)
+        return OrderWorkflow(intent, OrderStatus.FILLED, executed_quantity=abs(amount),
+                             average_price=Decimal(cost), fills=(replace(obs.fills[0], fill_id=key),))
+
+    workflows = (filled("8", initial, "90", 3), filled("9", first, "100", 4),
+                 filled("10", second, price, 4))
+    positions = None if expected is None else {}
+    if expected:
+        positions = {"BTCUSDT": (Decimal(expected[0]), Decimal(expected[1]))}
+    for selected in (workflows, tuple(reversed(workflows))):
+        assert replay_positions(selected) == positions

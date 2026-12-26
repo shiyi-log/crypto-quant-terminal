@@ -175,3 +175,74 @@ def test_concurrent_account_reads_share_slow_snapshot_or_failure(tmp_path, monke
         asyncio.run(check())
     finally:
         provider.close()
+
+
+@pytest.mark.parametrize("algo", [False, True])
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_account_and_risk_stop_coverage_expires(tmp_path, monkeypatch, algo, in_flight):
+    from apps.api import runtime_provider
+    from apps.api.demo_credentials import DemoCredentials
+    from packages.exchange.binance_account import BinanceAccountSnapshot, BinanceOrder, BinancePosition
+
+    store = Mock()
+    store.load.return_value = DemoCredentials("test-key", "test-secret")
+    store.load_account_read_enabled.return_value = True
+    store.submission_enabled.return_value = False
+    provider = RuntimeReadinessProvider(
+        market=StubMarket(), config=RuntimeConfig(), credential_store=store,
+        demo_workflow_dir=tmp_path / "demo",
+    )
+    clock_ms = 90_000
+    monkeypatch.setattr(runtime_provider, "time", SimpleNamespace(time_ns=lambda: clock_ms * 1_000_000))
+    position = BinancePosition(
+        "BTCUSDT", Decimal(1), Decimal(100), Decimal(101), Decimal(1), None, None, "BOTH",
+    )
+    stop = BinanceOrder(
+        "BTCUSDT", "1", "stop", "NEW", "SELL", "STOP_MARKET", Decimal(1), Decimal(0),
+        None, clock_ms, True, position_side="BOTH", stop_price=Decimal(95), good_till_ms=91_000,
+    )
+
+    def expire():
+        nonlocal clock_ms
+        clock_ms = stop.good_till_ms
+
+    async def read():
+        if in_flight:
+            # 采集任务完成后、等待者恢复前，唯一的止损单恰好到期。
+            asyncio.get_running_loop().call_soon(expire)
+        return BinanceAccountSnapshot(
+            clock_ms, Decimal(15), Decimal(14), Decimal(1), (position,), () if algo else (stop,),
+            (), (), (), False, False, algo_orders=(stop,) if algo else (),
+            risk_positions=(position,), usdt_balance=(Decimal(15), Decimal(14)),
+        )
+
+    client = Mock(snapshot=AsyncMock(side_effect=read), close=AsyncMock())
+    monkeypatch.setattr(runtime_provider, "BinanceAccountClient", Mock(return_value=client))
+
+    async def check():
+        nonlocal clock_ms
+        if in_flight:
+            account, risk = await asyncio.gather(provider("account"), provider("risk"))
+            assert account["reconciliation"]["protection"]["status"] == "unknown"
+            assert risk["protection"]["status"] == "unknown"
+            assert not risk["allow_increase"]
+            client.snapshot.assert_awaited_once()
+            return
+        first = await provider("account")
+        assert first["reconciliation"]["protection"]["status"] == "covered"
+        clock_ms = 90_999
+        assert (await provider("risk"))["protection"]["status"] == "covered"
+        client.snapshot.assert_awaited_once()
+        clock_ms = stop.good_till_ms
+        account, risk = await asyncio.gather(provider("account"), provider("risk"))
+        assert account["reconciliation"]["protection"]["status"] == "missing"
+        assert risk["protection"]["status"] == "missing"
+        assert "protection_missing" in risk["reasons"]
+        assert not risk["allow_increase"]
+        assert client.snapshot.await_count == 2
+
+    provider.start()
+    try:
+        asyncio.run(check())
+    finally:
+        provider.close()

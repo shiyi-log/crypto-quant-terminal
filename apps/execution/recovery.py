@@ -5,6 +5,8 @@ import inspect
 import time
 from collections.abc import Callable
 from decimal import Decimal
+from itertools import groupby
+from operator import itemgetter
 from typing import Any
 
 from packages.domain import Account
@@ -20,24 +22,31 @@ def replay_positions(
 ) -> dict[str, tuple[Decimal, Decimal]] | None:
     """按本地工作流成交重算单向净持仓。顺序有歧义时返回未知。"""
     expected: dict[str, tuple[Decimal, Decimal]] = {}
-    # fills 已包含回退成交。按成交时间重放，避免按订单号读取时改变成本。
-    fills = [(f, w.intent.symbol, w.intent.side) for w in workflows for f in w.fills]
-    fills.sort(key=lambda item: (item[0].occurred_at_ms, item[0].fill_id))
-    directions = {}
-    for fill, symbol, side in fills:
-        # 同一毫秒的相反方向成交缺少可靠先后次序，禁止猜测开仓成本。
-        if directions.setdefault((symbol, fill.occurred_at_ms), side) != side:
+    # fills 已包含回退成交。按时间和合约归组，成交编号不代表撮合顺序。
+    fills = sorted(
+        (f.occurred_at_ms, w.intent.symbol, w.intent.side, f.quantity, f.actual_price)
+        for w in workflows for f in w.fills
+    )
+    for (_, symbol), group in groupby(fills, key=itemgetter(0, 1)):
+        rows = [(side, qty, price) for _, _, side, qty, price in group]
+        side, _, price = rows[0]
+        if any(direction != side for direction, _, _ in rows):
             return None
-        signed = fill.quantity if side == "BUY" else -fill.quantity
+        direction = 1 if side == "BUY" else -1
+        signed = direction * sum(qty for _, qty, _ in rows)
         previous, average = expected.get(symbol, (Decimal(0), Decimal(0)))
         quantity = previous + signed
         if quantity == 0:
             expected.pop(symbol)
             continue
-        if previous * signed > 0:
-            average = (previous * average + signed * fill.actual_price) / quantity
-        elif previous * quantity <= 0:
-            average = fill.actual_price
+        if previous * quantity < 0:
+            # 同毫秒反手时，若成交价不同，无法确定哪部分成交建立了新仓。
+            if any(cost != price for _, _, cost in rows):
+                return None
+            average = price
+        elif previous * signed >= 0:
+            value = direction * sum(qty * cost for _, qty, cost in rows)
+            average = (previous * average + value) / quantity
         # 部分减仓沿用原开仓均价。
         expected[symbol] = quantity, average
     return expected

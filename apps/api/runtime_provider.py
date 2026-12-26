@@ -21,6 +21,7 @@ from typing import Any
 
 from apps.config import DemoConfig, RuntimeConfig, load_config
 from apps.execution.demo import DemoExecutionRuntime
+from apps.execution.recovery import MAX_EVIDENCE_AGE_MS
 from apps.reconciliation.demo import reconcile_demo
 from apps.supervisor.main import build_status
 from packages.execution import BinanceDemoExecutionPort, DEMO_BASE_URL
@@ -41,6 +42,16 @@ def _common(source: str = "runtime_config") -> dict[str, Any]:
     return {"source": source, "read_only": True, "as_of_ms": None}
 
 
+@dataclass(frozen=True, slots=True)
+class _AccountEvidence:
+    payload: dict[str, Any]
+    checked_at_ms: int
+    expires_at_ms: int
+
+    def valid_at(self, now_ms: int) -> bool:
+        return self.checked_at_ms <= now_ms < self.expires_at_ms
+
+
 @dataclass(slots=True)
 class RuntimeReadinessProvider:
     """Compose market data and local service readiness into one API provider."""
@@ -52,8 +63,10 @@ class RuntimeReadinessProvider:
     credential_store: DemoCredentialStore | None = None
     demo_workflow_dir: Path = Path("data/demo-execution")
     demo_execution: DemoExecutionRuntime | None = field(default=None, init=False, repr=False)
-    _account_task: asyncio.Task[dict[str, Any]] | None = field(default=None, init=False, repr=False)
-    _account_cache: dict[str, Any] | None = field(default=None, init=False, repr=False)
+    _account_task: asyncio.Task[_AccountEvidence | dict[str, Any]] | None = field(
+        default=None, init=False, repr=False,
+    )
+    _account_cache: _AccountEvidence | None = field(default=None, init=False, repr=False)
     _started: bool = field(default=False, init=False)
     _persisted_demo_read: bool = field(default=False, init=False)
     _demo_credentials_unavailable: bool = field(default=False, init=False)
@@ -437,9 +450,10 @@ class RuntimeReadinessProvider:
         if not credentials.api_key.strip() or not credentials.api_secret.strip():
             return self._account_failure("blocked", "demo_credentials_missing")
         if self._account_cache is not None:
-            age = time.time_ns() // 1_000_000 - self._account_cache["as_of_ms"]
-            if 0 <= age < 5_000:
-                return self._account_cache
+            now_ms = time.time_ns() // 1_000_000
+            cached = self._account_cache
+            if cached.valid_at(now_ms) and now_ms - cached.payload["as_of_ms"] < 5_000:
+                return cached.payload
             self._account_cache = None
         revision = self._settings_revision
         # 创建和登记任务之间不让出事件循环。设置变化时会清除共享任务及其缓存。
@@ -453,11 +467,16 @@ class RuntimeReadinessProvider:
         self._check_demo_permission()
         if revision != self._settings_revision or not self._demo_account_read_enabled:
             return self._account_failure("disabled", "demo_account_changed")
+        if isinstance(result, _AccountEvidence):
+            # 共享任务结束后，调用方等待调度或复查许可期间也可能跨过止损截止时间。
+            if not result.valid_at(time.time_ns() // 1_000_000):
+                return self._account_failure("unknown", "account_snapshot_stale")
+            return result.payload
         return result
 
     async def _read_demo_account(
         self, credentials: DemoCredentials, revision: str,
-    ) -> dict[str, Any]:
+    ) -> _AccountEvidence | dict[str, Any]:
         if revision != self._settings_revision or not self._demo_account_read_enabled:
             return self._account_failure("disabled", "demo_account_changed")
         client = BinanceAccountClient(
@@ -486,11 +505,18 @@ class RuntimeReadinessProvider:
                 pass
         result = self._account_payload(snapshot)
         if self._started:
-            audit = reconcile_demo(snapshot, workflows, now_ms=time.time_ns() // 1_000_000)
+            now_ms = time.time_ns() // 1_000_000
+            audit = reconcile_demo(snapshot, workflows, now_ms=now_ms)
             if not audit["fresh"]:
                 return self._account_failure("unknown", "account_snapshot_stale")
             result["reconciliation"] = audit
-            self._account_cache = result
+            # 快照本身在最大时龄处仍有效，订单则从到期毫秒起失效。
+            expires_at_ms = snapshot.fetched_at_ms + MAX_EVIDENCE_AGE_MS + 1
+            for order in (*snapshot.open_orders, *(snapshot.algo_orders or ())):
+                if now_ms < order.good_till_ms < expires_at_ms:
+                    expires_at_ms = order.good_till_ms
+            self._account_cache = _AccountEvidence(result, now_ms, expires_at_ms)
+            return self._account_cache
         return result
 
     @staticmethod

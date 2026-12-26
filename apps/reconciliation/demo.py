@@ -331,9 +331,18 @@ def reconcile_demo(
     protection = _protection(
         snapshot, now_ms=now_ms, verified=position_state in {"matched", "empty"}
     )
+    # 快照和本地挂单在最大时龄处仍有效，交易所订单从到期毫秒起失效。
+    expires_at_ms = observed + MAX_EVIDENCE_AGE_MS + 1
+    for row in orders or ():
+        if type(row.observed_at_ms) is int and 0 <= now_ms - row.observed_at_ms <= MAX_EVIDENCE_AGE_MS:
+            expires_at_ms = min(expires_at_ms, row.observed_at_ms + MAX_EVIDENCE_AGE_MS + 1)
+    for order in (*snapshot.open_orders, *(snapshot.algo_orders or ())):
+        if now_ms < order.good_till_ms < expires_at_ms:
+            expires_at_ms = order.good_till_ms
     return {
         "source": "binance_usdm_demo",
         "as_of_ms": observed,
+        "expires_at_ms": expires_at_ms,
         "read_only": True,
         "fresh": fresh,
         "status": status,

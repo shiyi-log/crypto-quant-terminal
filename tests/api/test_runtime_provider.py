@@ -250,3 +250,65 @@ def test_account_and_risk_stop_coverage_expires(tmp_path, monkeypatch, algo, in_
         asyncio.run(check())
     finally:
         provider.close()
+
+
+def test_local_order_expiry_invalidates_cached_reconciliation(tmp_path, monkeypatch):
+    from apps.api import runtime_provider
+    from apps.api.demo_credentials import DemoCredentials
+    from packages.exchange.binance_account import BinanceAccountSnapshot, BinanceOrder
+    from packages.execution import OrderIntent, OrderStatus, OrderWorkflow
+
+    store = Mock()
+    store.load.return_value = DemoCredentials("test-key", "test-secret")
+    store.load_account_read_enabled.return_value = True
+    store.submission_enabled.return_value = False
+    provider = RuntimeReadinessProvider(
+        market=StubMarket(), config=RuntimeConfig(), credential_store=store,
+        demo_workflow_dir=tmp_path / "demo",
+    )
+    clock_ms = 60_900
+    monkeypatch.setattr(runtime_provider, "time", SimpleNamespace(time_ns=lambda: clock_ms * 1_000_000))
+    workflow = OrderWorkflow(
+        OrderIntent("local", "BTCUSDT", "BUY", Decimal(2), Decimal(1), Decimal(95), 500, 3000),
+        OrderStatus.LIMIT_OPEN, venue_order_id="8", last_observed_at_ms=900,
+    )
+    order = BinanceOrder(
+        "BTCUSDT", "8", "local", "NEW", "BUY", "LIMIT", Decimal(2), Decimal(0),
+        None, 1000, False, position_side="BOTH",
+    )
+
+    async def read():
+        return BinanceAccountSnapshot(
+            clock_ms, Decimal(15), Decimal(14), Decimal(0), (), (order,),
+            (), (), (), False, False, algo_orders=(), risk_positions=(),
+            usdt_balance=(Decimal(15), Decimal(14)),
+        )
+
+    client = Mock(snapshot=AsyncMock(side_effect=read), close=AsyncMock())
+    monkeypatch.setattr(runtime_provider, "BinanceAccountClient", Mock(return_value=client))
+
+    def status(audit):
+        return next(row["status"] for row in audit["items"] if row["id"] == "orders")
+
+    async def check():
+        nonlocal clock_ms
+        account = await provider("account")
+        assert status(account["reconciliation"]) == "matched"
+        risk = await provider("risk")
+        client.snapshot.assert_awaited_once()
+        clock_ms += 1
+        audit = await provider("reconciliation")
+        assert status(audit) == "unknown"
+        assert client.snapshot.await_count == 2
+        for result in (account, account["reconciliation"], risk):
+            assert result["expires_at_ms"] == clock_ms
+        assert audit["expires_at_ms"] == clock_ms + 60_001
+        assert status(await provider("reconciliation")) == "unknown"
+        assert client.snapshot.await_count == 2
+
+    provider.start()
+    try:
+        monkeypatch.setattr(provider.demo_execution.store, "load_all", lambda: (workflow,))
+        asyncio.run(check())
+    finally:
+        provider.close()

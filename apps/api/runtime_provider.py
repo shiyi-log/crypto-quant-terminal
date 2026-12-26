@@ -21,7 +21,6 @@ from typing import Any
 
 from apps.config import DemoConfig, RuntimeConfig, load_config
 from apps.execution.demo import DemoExecutionRuntime
-from apps.execution.recovery import MAX_EVIDENCE_AGE_MS
 from apps.reconciliation.demo import reconcile_demo
 from apps.supervisor.main import build_status
 from packages.execution import BinanceDemoExecutionPort, DEMO_BASE_URL
@@ -509,12 +508,7 @@ class RuntimeReadinessProvider:
             audit = reconcile_demo(snapshot, workflows, now_ms=now_ms)
             if not audit["fresh"]:
                 return self._account_failure("unknown", "account_snapshot_stale")
-            # 快照本身在最大时龄处仍有效，订单则从到期毫秒起失效。
-            expires_at_ms = snapshot.fetched_at_ms + MAX_EVIDENCE_AGE_MS + 1
-            for order in (*snapshot.open_orders, *(snapshot.algo_orders or ())):
-                if now_ms < order.good_till_ms < expires_at_ms:
-                    expires_at_ms = order.good_till_ms
-            result["expires_at_ms"] = audit["expires_at_ms"] = expires_at_ms
+            expires_at_ms = result["expires_at_ms"] = audit["expires_at_ms"]
             result["reconciliation"] = audit
             self._account_cache = _AccountEvidence(result, now_ms, expires_at_ms)
             return self._account_cache

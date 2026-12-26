@@ -17,10 +17,38 @@ MAX_EVIDENCE_AGE_MS = 60_000
 _EPSILON = Decimal("0.00000001")
 
 
+def _complete_fills(workflow: OrderWorkflow) -> bool:
+    # 汇总记录含回退成交，先逐笔扣除回退明细，再分别核对两笔订单的累计数量。
+    primary = {fill.fill_id: fill for fill in workflow.fills}
+    if len(primary) != len(workflow.fills):
+        return False
+    for fill in workflow.fallback_fills:
+        if primary.pop(fill.fill_id, None) != fill:
+            return False
+    return (
+        sum(fill.quantity for fill in primary.values()) == workflow.executed_quantity
+        and sum(fill.quantity for fill in workflow.fallback_fills) == workflow.fallback_executed_quantity
+    )
+
+
+def _unique_fills(workflows: tuple[OrderWorkflow, ...]) -> bool:
+    # 成交编号在合约内唯一。汇总明细已包含回退成交，不能再遍历 fallback_fills。
+    seen: set[tuple[str, str]] = set()
+    for workflow in workflows:
+        for fill in workflow.fills:
+            key = (workflow.intent.symbol, fill.fill_id)
+            if key in seen:
+                return False
+            seen.add(key)
+    return True
+
+
 def replay_positions(
     workflows: tuple[OrderWorkflow, ...],
 ) -> dict[str, tuple[Decimal, Decimal]] | None:
-    """按本地工作流成交重算单向净持仓。顺序有歧义时返回未知。"""
+    """按本地工作流成交重算单向净持仓。证据不全或顺序有歧义时返回未知。"""
+    if not _unique_fills(workflows) or not all(_complete_fills(workflow) for workflow in workflows):
+        return None
     expected: dict[str, tuple[Decimal, Decimal]] = {}
     # fills 已包含回退成交。按时间和合约归组，成交编号不代表撮合顺序。
     fills = sorted(
@@ -192,7 +220,8 @@ class ReconciledExecutionService:
         selected = tuple(workflows)
         by_id = {w.intent.client_order_id: w for w in selected}
         if (len(selected) != len(by_id) or len(client_order_ids) != len(by_id)
-                or set(client_order_ids) != set(by_id) or not self._matches_store(by_id)):
+                or set(client_order_ids) != set(by_id) or not self._matches_store(by_id)
+                or not _unique_fills(selected)):
             return {"orders_reconciled": False, "positions_reconciled": False}
         observed_times: list[int] = []
         if not all(self._reconcile_order(workflow, observed_times) for workflow in selected):

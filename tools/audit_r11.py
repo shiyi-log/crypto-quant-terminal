@@ -38,6 +38,15 @@ def audit(directory: Path) -> dict:
     if invalid:
         errors.append("manifest_hash_mismatch")
     covered = {(ROOT/name).resolve() for name in files}
+    # 每份已校验的原始报价只解码一次，供两轨审计复用。
+    tickers = {}
+    for p in covered - {(ROOT/name).resolve() for name in invalid}:
+        if p.parent.parent == directory / "quotes" and p.name.startswith("ticker_"):
+            try:
+                value = json.loads(p.read_bytes())["result"]["timestamp"]
+            except (OSError, ValueError, KeyError, TypeError):
+                value = None
+            tickers.setdefault(p.parent.name, {})[p.name] = value
     if directory/"REPORT.json" not in covered:
         errors.append("missing_dual_report")
     evidence = []
@@ -64,10 +73,22 @@ def audit(directory: Path) -> dict:
             received = snap.get("received_ms",ts)
             legs = snap.get("legs",{})
             times = [legs.get(side,{}).get("ticker_timestamp") for side in ("call","put")] + [snap.get("perp",{}).get("timestamp")]
-            ages = [received - t for t in times if isinstance(t,int)]
+            ages = [received - t for t in times if type(t) is int and t > 0]
             reasons = []
-            if len(ages)!=3:
+            if len(ages) != 3:
                 reasons.append("missing_timestamp")
+            if snap.get("quote_check_required"):
+                check = manifest.get("quote_checks", {}).get(str(ts), {})
+                checked = check.get("checked_ms")
+                stamps = check.get("timestamps", {})
+                # 老账本只有采集时间。新批次还要覆盖两轨的持仓报价，逐份核对归档原文。
+                raw = tickers.get(str(ts), {})
+                if (type(checked) is not int or not received <= checked <= ts - ts % DAY_MS + DAILY_WINDOW_MS
+                        or len(raw) < 3 or stamps != raw
+                        or any(type(v) is not int or v <= 0 for v in raw.values())):
+                    reasons.append("invalid_quote_check")
+                else:
+                    ages.extend(checked - value for value in raw.values())
             if ages and min(ages)<0:
                 reasons.append("future_quote")
             if ages and max(ages)>MAX_QUOTE_AGE_MS:

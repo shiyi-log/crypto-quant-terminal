@@ -167,6 +167,11 @@ class PublicMarketCollector:
             async def collect_history(symbol: str):
                 try:
                     return await self._collect_volatility_history(symbol, exchange_time_ms)
+                except PublicDataUnavailable as exc:
+                    # 立即交给 collect_batch 取消在途和排队请求。可恢复错误仅影响当前合约。
+                    if exc.stops_batch:
+                        raise
+                    return (), self._failure_report(exc, INTERVAL_MS["15m"])
                 except Exception as exc:
                     return (), self._failure_report(exc, INTERVAL_MS["15m"])
 

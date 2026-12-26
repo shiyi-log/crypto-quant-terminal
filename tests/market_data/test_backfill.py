@@ -118,12 +118,53 @@ def test_exchange_closed_windows_and_variable_funding_are_replayable(tmp_path):
     assert json.loads((tmp_path / "report.json").read_text()) == again
 
 
+def test_single_retry_repairs_a_transient_gap_before_existing_later_rows(tmp_path):
+    missing = END - 11 * HOUR
+
+    class TransientGap(PublicFeed):
+        async def get(self, path, params=None):
+            data = await super().get(path, params)
+            if path == "/fapi/v1/klines" and params["interval"] == "15m":
+                self.omit.clear()
+            return data
+
+    feed = TransientGap()
+    feed.omit.add(("/fapi/v1/klines", 900_000, missing))
+    report = backfill(tmp_path, feed)
+    assert report["status"] == "complete"
+    assert report["inserted_candles"] == report["expected_candles"]
+    requests = [
+        (params["startTime"], params["endTime"])
+        for path, params in feed.requests
+        if path == "/fapi/v1/klines" and params["interval"] == "15m"
+    ]
+    assert requests == [(END - DAY + 2 * HOUR, END + 2 * HOUR - 1), (missing, missing + 899_999)]
+
+
+def test_sparse_page_bounds_retries_and_reports_all_remaining_gaps(tmp_path):
+    feed = PublicFeed()
+    missing = [END - i * HOUR for i in (11, 6, 3)]
+    feed.omit.update(("/fapi/v1/klines", 900_000, t) for t in missing)
+    report = backfill(tmp_path, feed)
+    assert report["status"] == "incomplete" and report["missing_candles"] == len(missing)
+    assert report["issues"][0]["missing_ranges_ms"] == [[t, t + 900_000] for t in missing]
+    assert sum(
+        path == "/fapi/v1/klines" and params["interval"] == "15m"
+        for path, params in feed.requests
+    ) == 2
+
+
 def test_repair_requests_only_the_missing_closed_candle(tmp_path):
     feed = PublicFeed()
     missing_open = END - 11 * HOUR
     feed.omit.add(("/fapi/v1/klines", 900_000, missing_open))
     first = backfill(tmp_path, feed)
     assert first["status"] == "incomplete" and first["missing_candles"] == 1
+    assert first["issues"][0]["missing_ranges_ms"] == [[missing_open, missing_open + 900_000]]
+    assert sum(
+        path == "/fapi/v1/klines" and params["interval"] == "15m"
+        for path, params in feed.requests
+    ) == 2
     feed.omit.clear()
     feed.requests.clear()
     second = backfill(tmp_path, feed, resume=True)
@@ -133,6 +174,41 @@ def test_repair_requests_only_the_missing_closed_candle(tmp_path):
         for path, params in feed.requests
         if path.endswith("/klines")
     ] == [(missing_open, missing_open + 899_999)]
+
+
+@pytest.mark.parametrize(
+    "last_hour,tail,expected",
+    [(1003, False, "incomplete"), (1007, False, "complete"), (1003, True, "complete")],
+)
+def test_full_funding_page_continuation(tmp_path, last_hour, tail, expected):
+    end = END + 2 * HOUR
+    start = end - 42 * DAY
+    last = start + last_hour * HOUR + 1
+
+    class PagedFunding(PublicFeed):
+        async def get(self, path, params=None):
+            if path.endswith("fundingRate") and params["startTime"] > start:
+                if not tail:
+                    self.requests.append((path, params))
+                    return []
+                self.funding_offsets = range(1, 5)
+            return await super().get(path, params)
+
+    feed = PagedFunding()
+    feed.funding_offsets = range(last_hour - 999, last_hour + 1)
+    report = backfill(tmp_path, feed, days=42)
+    assert report["funding_events"] == (1004 if tail else 1000)
+    assert [
+        (params["startTime"], params["endTime"])
+        for path, params in feed.requests
+        if path.endswith("fundingRate")
+    ] == [(start, end - 1), (last + 1, end - 1)]
+    assert report["status"] == expected
+    if expected == "incomplete":
+        assert report["funding_verified_symbols"] == []
+        assert "empty funding continuation" in report["issues"][0]["error"]
+    else:
+        assert report["funding_verified_symbols"] == ["BTCUSDT"]
 
 
 def test_reject_duplicate_page_and_incomplete_funding(tmp_path):

@@ -819,3 +819,89 @@ def test_replay_same_ms_requires_unambiguous_cost(initial, first, second, price,
         positions = {"BTCUSDT": (Decimal(expected[0]), Decimal(expected[1]))}
     for selected in (workflows, tuple(reversed(workflows))):
         assert replay_positions(selected) == positions
+
+
+def test_replay_rejects_missing_persisted_fill_even_if_account_is_flat(tmp_path):
+    from dataclasses import replace
+    from apps.execution.recovery import ReconciledExecutionService, replay_positions
+    from packages.domain import Account
+    from packages.execution import OrderWorkflow
+
+    filled = make_observation(ObservationStatus.FILLED, at=2, quantity="1", price="100")
+    workflow = OrderWorkflow(make_intent(), OrderStatus.FILLED, executed_quantity=Decimal("1"),
+                             average_price=Decimal("100"), fills=filled.fills)
+    store = SQLiteWorkflowStore(tmp_path / "execution.sqlite3")
+    try:
+        store.save(replace(workflow, fills=()))
+        port = FakePort([filled])
+        recovery = ReconciledExecutionService(
+            store=store, port=port, clock_ms=lambda: 3,
+            account_reader=lambda: Account(positions=(), as_of_ms=3),
+        )
+        saved = recovery.workflows
+        result = recovery.reconcile_execution(client_order_ids=("service-1",), workflows=saved)
+        assert result == {"orders_reconciled": False, "positions_reconciled": False}
+        assert not port.commands
+        assert replay_positions(saved) is None
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("damage", ["primary", "fallback", "missing_detail", "changed_detail", "duplicate"])
+def test_replay_requires_complete_limit_and_fallback_evidence(damage):
+    from dataclasses import replace
+    from apps.execution.recovery import replay_positions
+    from packages.execution import FallbackIntent, OrderWorkflow
+
+    primary = make_observation(ObservationStatus.CANCELLED, at=3, quantity=".5", price="100")
+    market = make_observation(ObservationStatus.FILLED, at=4, quantity=".5", price="102")
+    workflow = OrderWorkflow(
+        make_intent(), OrderStatus.FILLED, executed_quantity=primary.executed_quantity,
+        fallback=FallbackIntent("fallback", "service-1", "BTCUSDT", "BUY", Decimal(".5"), False, 3),
+        fallback_executed_quantity=market.executed_quantity, fallback_fills=market.fills,
+        fills=primary.fills + market.fills,
+    )
+    assert replay_positions((workflow,)) == {"BTCUSDT": (Decimal("1"), Decimal("101"))}
+    corrupted = {
+        "primary": replace(workflow, fills=market.fills),
+        "fallback": replace(workflow, fills=primary.fills),
+        "missing_detail": replace(workflow, fallback_fills=()),
+        "changed_detail": replace(workflow, fallback_fills=(
+            replace(market.fills[0], actual_price=Decimal("103")),
+        )),
+        "duplicate": replace(workflow, fills=market.fills * 2),
+    }
+    assert replay_positions((corrupted[damage],)) is None
+
+
+@pytest.mark.parametrize("second_symbol,valid", [("BTCUSDT", False), ("ETHUSDT", True)])
+def test_recovery_requires_unique_fill_ids_per_symbol_across_orders(tmp_path, second_symbol, valid):
+    from dataclasses import replace
+    from apps.execution.recovery import ReconciledExecutionService, replay_positions
+    from packages.domain import Account, Position
+    from packages.execution import OrderWorkflow
+
+    observed = make_observation(ObservationStatus.FILLED, at=3, quantity="1", price="100")
+    store = SQLiteWorkflowStore(tmp_path / "orders.sqlite3")
+    try:
+        symbols = ("BTCUSDT", second_symbol)
+        for key, symbol in zip(("a", "b"), symbols, strict=True):
+            intent = replace(make_intent(), client_order_id=key, symbol=symbol)
+            store.save(OrderWorkflow(intent, OrderStatus.FILLED, executed_quantity=Decimal("1"),
+                                     average_price=Decimal("100"), fills=observed.fills))
+        # 同一合约重复计入时，账户数量恰好等于错误累计的两份成交。
+        positions = tuple(Position(symbol=s, side="long", quantity=Decimal(symbols.count(s)), entry_price="100")
+                          for s in sorted(set(symbols)))
+        port = FakePort([observed, observed])
+        recovery = ReconciledExecutionService(
+            store=store, port=port, clock_ms=lambda: 5,
+            account_reader=lambda: Account(positions=positions, as_of_ms=5),
+        )
+        saved = recovery.workflows
+        result = recovery.reconcile_execution(client_order_ids=("a", "b"), workflows=saved)
+        assert result == {"orders_reconciled": valid, "positions_reconciled": valid}
+        expected = {s: (Decimal("1"), Decimal("100")) for s in symbols} if valid else None
+        assert replay_positions(saved) == expected
+        assert not port.commands
+    finally:
+        store.close()

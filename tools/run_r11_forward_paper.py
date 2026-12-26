@@ -112,20 +112,18 @@ def _download_json(
 
 
 def require_fresh_quote_timestamp(
-    timestamp_ms: int | float | None,
+    timestamp_ms: object,
     *,
     now_ms: int,
     max_age_ms: int = MAX_QUOTE_AGE_MS,
     label: str,
 ) -> None:
     """Fail closed when an exchange quote is absent, future-dated, or stale."""
-    if timestamp_ms is None or isinstance(timestamp_ms, bool):
+    if timestamp_ms is None:
         raise RuntimeError(f"missing quote timestamp for {label}")
-    try:
-        timestamp = int(timestamp_ms)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise RuntimeError(f"invalid quote timestamp for {label}") from exc
-    age_ms = int(now_ms) - timestamp
+    if type(timestamp_ms) is not int or timestamp_ms <= 0:
+        raise RuntimeError(f"invalid quote timestamp for {label}")
+    age_ms = now_ms - timestamp_ms
     if age_ms < 0 or age_ms > int(max_age_ms):
         raise RuntimeError(f"stale quote for {label}: age_ms={age_ms} max_age_ms={max_age_ms}")
 

@@ -92,7 +92,8 @@ def _missing_pages(rows, start, end, step):
 async def _candles(source, store, symbol, interval: Interval, kind, start, end, now, report):
     step = INTERVAL_MS[interval]
     rows = store.load_candles(symbol, interval, kind, start, end)
-    for left, right in _missing_pages(rows, start, end, step):
+
+    async def fetch_page(left, right):
         page = await source.candles(
             symbol,
             interval,
@@ -108,6 +109,14 @@ async def _candles(source, store, symbol, interval: Interval, kind, start, end, 
                 raise ValueError("out-of-order, duplicate or out-of-window candle")
             previous = row.open_time_ms
         report["inserted_candles"] += store.insert_candles(page)
+        return page
+
+    for left, right in _missing_pages(rows, start, end, step):
+        page = await fetch_page(left, right)
+        # 只补查一次缺口，避免稀疏响应触发大量请求。剩余缺口由整窗复核报告。
+        gap = next(_missing_pages(page, left, right, step), None)
+        if gap is not None:
+            await fetch_page(*gap)
 
 
 def _check_series(store, symbol, interval, kind, start, end, now, report):
@@ -138,6 +147,12 @@ async def _funding(source, store, symbol, start, end, report):
             start_time_ms=cursor,
             end_time_ms=end - 1,
         )
+        if not page and times:
+            # 满页后若窗口仍覆盖下一个可能的整点结算，空续页无法证明尾部完整。
+            hour = 3_600_000
+            next_hour = (times[-1] // hour + 1) * hour
+            if next_hour < end:
+                raise ValueError("empty funding continuation before window end")
         for row in page:
             if not cursor <= row.funding_time_ms < end:
                 raise ValueError("out-of-order, duplicate or out-of-window funding event")

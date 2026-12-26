@@ -42,6 +42,14 @@ def _market_rows(data, symbols):
     return result
 
 
+def _quote_time(row):
+    # USD-M /fapi/v1/ticker/bookTicker 的 time 是交易所交易时间。缺失时不能以接收时间代替。
+    timestamp = row.get("time")
+    if type(timestamp) is not int or timestamp <= 0:
+        raise PaperValidationError("invalid_quote_time")
+    return timestamp
+
+
 def _funding_intervals(data, symbols):
     # fundingInfo 只列出有过调整的合约。只有成功读取调整清单后才可用默认周期。
     if not isinstance(data, list):
@@ -92,11 +100,13 @@ async def _capture(transport, source, symbols, previous, clock_ms):
     intervals = _funding_intervals(info, symbols)
     books=_market_rows(books,symbols)
     marks=_market_rows(marks,symbols)
+    # 从请求前开始计时，将服务器时间响应的传输延迟也计入报价年龄上界。
+    requested_ns = time.monotonic_ns()
     ts=await source.server_time()
     quotes={}
     for symbol in symbols:
         book,mark=books[symbol],marks[symbol]
-        if any(not 0<=ts-int(row["time"])<=MAX_AGE for row in (book,mark)):
+        if any(not 0<=ts-_quote_time(row)<=MAX_AGE for row in (book,mark)):
             raise PaperValidationError("stale_or_future_quote")
         next_due = int(mark["nextFundingTime"])
         if next_due <= ts:
@@ -139,7 +149,7 @@ async def _capture(transport, source, symbols, previous, clock_ms):
                     funding_rate=row.rate,funding_time_ms=row.funding_time_ms,as_of_ms=row.funding_time_ms))
     if abs(clock_ms()-ts)>MAX_AGE:
         raise PaperValidationError("quote_clock_mismatch")
-    return ts,quotes,books,marks,intervals,sorted(settlements,key=lambda q:q.as_of_ms)
+    return ts,quotes,books,marks,intervals,requested_ns,sorted(settlements,key=lambda q:q.as_of_ms)
 
 
 class _FrozenMarket:
@@ -151,7 +161,7 @@ class _FrozenMarket:
 
 
 async def _apply(config,ledger,market,prior,capture,clock_ms):
-    ts,quotes,books,marks,intervals,settlements=capture
+    ts,quotes,books,marks,intervals,requested_ns,settlements=capture
     initial=config.risk.reference_equity_usdt
     started=prior["started_at_ms"] if prior else ts
     engine=PaperEngine(ledger,run_id=RUN_ID,started_at_ms=started,initial_equity=initial)
@@ -229,8 +239,11 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
         "fee_rate":str(engine.fee_rate),"slippage_bps":str(engine.slippage_bps)})
     # 检查点仍在整批事务内，原始盘口或标记价在计算与写入期间过期时一起回滚。
     commit_ms = clock_ms()
-    if abs(commit_ms - ts) > MAX_AGE or any(
-        commit_ms - int(row["time"]) > MAX_AGE
+    # 本机时间偏慢或回拨不能延长报价有效期。经过时间向上取整，保留原本机时钟检查。
+    elapsed_ms = (time.monotonic_ns() - requested_ns + 999_999) // 1_000_000
+    exchange_ms = ts + elapsed_ms
+    if abs(commit_ms - ts) > MAX_AGE or abs(commit_ms - exchange_ms) > MAX_AGE or any(
+        max(commit_ms, exchange_ms) - _quote_time(row) > MAX_AGE
         for rows in (books, marks) for row in rows.values()
     ):
         raise PaperValidationError("quote_expired_before_commit")

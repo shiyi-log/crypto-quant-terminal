@@ -94,6 +94,48 @@ def test_bad_market_never_fills(tmp_path,attr,value):
     ledger.close()
 
 
+@pytest.mark.parametrize("endpoint", ["bookTicker", "premiumIndex"])
+@pytest.mark.parametrize("invalid", ["missing", None, True, 0, "timestamp", "numeric_string", "fraction"])
+def test_missing_or_malformed_exchange_time_blocks_entire_batch(tmp_path, endpoint, invalid):
+    class InvalidTimeFeed(Feed):
+        async def get(self, path, params=None):
+            rows = await super().get(path, params)
+            if path.endswith(endpoint):
+                row = rows[-1]
+                if invalid == "missing":
+                    del row["time"]
+                elif invalid == "fraction":
+                    row["time"] += 0.25
+                elif invalid == "numeric_string":
+                    row["time"] = str(row["time"])
+                else:
+                    row["time"] = invalid
+            return rows
+
+    result = run(tmp_path, InvalidTimeFeed())
+    assert result["status"] == "blocked" and result["orders_sent"] is False
+    assert result["reasons"] == ["invalid_quote_time"]
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        assert not ledger.fills(result["run_id"])
+
+
+@pytest.mark.parametrize(("age", "status"), [(60_000, "completed"), (60_001, "blocked"), (-1, "blocked")])
+def test_usdm_book_ticker_transaction_time_boundary(tmp_path, monkeypatch, age, status):
+    monkeypatch.setattr("apps.paper.runtime.time.monotonic_ns", lambda: 0)
+
+    class UsdMFeed(Feed):
+        async def get(self, path, params=None):
+            if path == "/fapi/v1/ticker/bookTicker":
+                return [{"symbol": symbol, "bidPrice": "9.99", "bidQty": "100", "askPrice": "10.01",
+                         "askQty": "100", "time": self.now - age} for symbol in self.symbols]
+            return await super().get(path, params)
+
+    result = run(tmp_path, UsdMFeed())
+    assert result["status"] == status
+    if status == "blocked":
+        assert result["reasons"] == ["stale_or_future_quote"]
+
+
 def test_crash_mid_batch_rolls_back_every_fill(tmp_path,monkeypatch):
     submit=PaperEngine.submit
     calls=[]
@@ -261,9 +303,13 @@ def test_same_side_batch_depth_before_any_paper_fill(tmp_path, monkeypatch, dept
 
 
 @pytest.mark.parametrize("endpoint", ["bookTicker", "premiumIndex"])
-@pytest.mark.parametrize("elapsed_ms", [5_000, 20_000])
-def test_original_quote_age_at_commit_controls_entire_batch(tmp_path, monkeypatch, endpoint, elapsed_ms):
-    from apps.paper.runtime import StrategyOrchestrator
+@pytest.mark.parametrize(("elapsed_ms", "offset_ms", "rollback_ms"), [
+    (5_000, 0, 0), (20_000, 0, 0), (20_000, -30_000, 0), (20_000, 0, 30_000),
+])
+def test_original_quote_age_at_commit_controls_entire_batch(
+    tmp_path, monkeypatch, endpoint, elapsed_ms, offset_ms, rollback_ms,
+):
+    from apps.paper.runtime import StrategyOrchestrator, paper_cycle
 
     class DelayedQuoteFeed(RotatingFeed):
         async def get(self, path, params=None):
@@ -277,13 +323,20 @@ def test_original_quote_age_at_commit_controls_entire_batch(tmp_path, monkeypatc
     feed.settled = True
     run_once = StrategyOrchestrator.run_once
 
+    wall_ms = feed.now + offset_ms
+    ticks_ns = 0
+
     async def slow_strategy(self):
+        nonlocal ticks_ns, wall_ms
         plan = await run_once(self)
-        feed.now += elapsed_ms
+        ticks_ns += elapsed_ms * 1_000_000
+        wall_ms += elapsed_ms - rollback_ms
         return plan
 
+    monkeypatch.setattr("apps.paper.runtime.time.monotonic_ns", lambda: ticks_ns)
     monkeypatch.setattr(StrategyOrchestrator, "run_once", slow_strategy)
-    result = run(tmp_path, feed)
+    config = RuntimeConfig(paper=PaperConfig(True, str(tmp_path / "ledger.sqlite3")))
+    result = asyncio.run(paper_cycle(config, market=feed, transport=feed, clock_ms=lambda: wall_ms))
     with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
         run_id = first["run_id"]
         if elapsed_ms == 5_000:

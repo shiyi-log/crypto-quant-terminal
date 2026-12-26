@@ -1317,6 +1317,8 @@ def main(argv: list[str] | None = None) -> int:
                                   report["cutoff_by_interval_ms"].items()}
             verified_journal = _validate_rollback_journal(manifest)
             result = verify_recovery(conn, manifest, cutoff_by_step)
+            if _sha256(JOURNAL_PATH) != verified_journal:
+                raise RuntimeError("rollback journal changed during verification")
             _atomic_json(EVIDENCE / "verification.json", result)
             write_recovery_checksums(verified_journal=verified_journal)
             print(json.dumps({key: value for key, value in result.items() if key != "series"},

@@ -273,6 +273,7 @@ def test_verify_keeps_validated_journal_digest(tmp_path, monkeypatch, isolated_r
     result = recovery.main(["--verify", "--cutoff-ms", "60000"])
     assert result == (2 if changed else 0)
     if changed:
+        assert not (recovery.EVIDENCE / "verification.json").exists()
         assert recovery.CHECKSUM_PATH.read_bytes() == original
     else:
         assert original in recovery.CHECKSUM_PATH.read_bytes()

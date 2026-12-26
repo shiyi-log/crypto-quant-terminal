@@ -10,29 +10,67 @@ from pathlib import Path
 from .models import INTERVAL_MS, Candle, FundingRate, Interval, decimal_value
 
 
+def _check_schema(db: sqlite3.Connection, version: int) -> None:
+    columns = {
+        "archive_metadata": ("source version", "source"),
+        "candles": (
+            "symbol interval kind open_time_ms close_time_ms open high low close "
+            "base_volume quote_volume trade_count"
+            + (" taker_buy_base taker_buy_quote" if version == 2 else ""),
+            "symbol interval kind open_time_ms",
+        ),
+        "funding": (
+            "symbol funding_time_ms rate mark_price fetched_at_ms",
+            "symbol funding_time_ms",
+        ),
+    }
+    integers = {
+        "version", "open_time_ms", "close_time_ms",
+        "trade_count", "funding_time_ms", "fetched_at_ms",
+    }
+    for table, (names, primary_key) in columns.items():
+        keys = {name: index for index, name in enumerate(primary_key.split(), start=1)}
+        expected = [
+            (name, "INTEGER" if name in integers else "TEXT", keys.get(name, 0))
+            for name in names.split()
+        ]
+        actual = db.execute(
+            "SELECT name, type, pk FROM pragma_table_xinfo(?) ORDER BY cid", (table,)
+        )
+        if actual.fetchall() != expected:
+            raise ValueError(f"unsupported market archive schema for {table}")
+
+
 def _initialize(db: sqlite3.Connection) -> None:
-    # Check ownership and create both tables in one transaction, even on first open.
+    # 归属核验、建表或升级使用同一写事务，避免并发打开时重复加列。
     with db:
         db.execute("BEGIN IMMEDIATE")
-        objects = {
-            row[0]
-            for row in db.execute(
-                "SELECT name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_autoindex_*'"
-            )
-        }
-        if objects:
-            if objects != {"archive_metadata", "candles", "funding"} or db.execute(
-                "SELECT * FROM archive_metadata"
-            ).fetchall() != [("binance_usdm", 1)]:
-                raise ValueError("not a supported Binance USD-M market archive")
-            return
         if (
             db.execute("PRAGMA application_id").fetchone()[0]
             or db.execute("PRAGMA user_version").fetchone()[0]
         ):
             raise ValueError("database already belongs to another application")
+        objects = set(
+            db.execute(
+                "SELECT type, name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_autoindex_*'"
+            )
+        )
+        if objects:
+            if objects != {("table", name) for name in ("archive_metadata", "candles", "funding")}:
+                raise ValueError("not a supported Binance USD-M market archive")
+            metadata = db.execute("SELECT * FROM archive_metadata").fetchall()
+            if metadata not in ([("binance_usdm", 1)], [("binance_usdm", 2)]):
+                raise ValueError("not a supported Binance USD-M market archive")
+            version = metadata[0][1]
+            _check_schema(db, version)
+            if version == 1:
+                # 旧版未保存主动买入量。保留 NULL 表示未知，不能用零替代。
+                db.execute("ALTER TABLE candles ADD COLUMN taker_buy_base TEXT")
+                db.execute("ALTER TABLE candles ADD COLUMN taker_buy_quote TEXT")
+                db.execute("UPDATE archive_metadata SET version = 2")
+            return
         db.execute("CREATE TABLE archive_metadata (source TEXT PRIMARY KEY, version INTEGER)")
-        db.execute("INSERT INTO archive_metadata VALUES ('binance_usdm', 1)")
+        db.execute("INSERT INTO archive_metadata VALUES ('binance_usdm', 2)")
         # TEXT preserves all significant digits and the exchange's original scale.
         db.execute("""
             CREATE TABLE candles (
@@ -40,6 +78,7 @@ def _initialize(db: sqlite3.Connection) -> None:
                 open_time_ms INTEGER NOT NULL, close_time_ms INTEGER NOT NULL,
                 open TEXT NOT NULL, high TEXT NOT NULL, low TEXT NOT NULL, close TEXT NOT NULL,
                 base_volume TEXT NOT NULL, quote_volume TEXT, trade_count INTEGER,
+                taker_buy_base TEXT, taker_buy_quote TEXT,
                 PRIMARY KEY (symbol, interval, kind, open_time_ms)
             ) WITHOUT ROWID
         """)
@@ -141,14 +180,14 @@ class MarketArchive:
         rows = self._db.execute(
             """
             SELECT open_time_ms, close_time_ms, open, high, low, close,
-                   base_volume, quote_volume, trade_count
+                   base_volume, quote_volume, trade_count, taker_buy_base, taker_buy_quote
             FROM candles WHERE symbol=? AND interval=? AND kind=?
               AND open_time_ms>=? AND open_time_ms<? ORDER BY open_time_ms
         """,
             (symbol, interval, kind, start_ms, end_ms),
         )
         result = []
-        for start, end, o, h, low, c, base, quote, trades in rows:
+        for start, end, o, h, low, c, base, quote, trades, buy_base, buy_quote in rows:
             candle = Candle(
                 symbol,
                 interval,
@@ -163,6 +202,8 @@ class MarketArchive:
                 trades,
                 True,
                 kind,
+                decimal_value(buy_base, "taker_buy_base") if buy_base is not None else None,
+                decimal_value(buy_quote, "taker_buy_quote") if buy_quote is not None else None,
             )
             _check_candle(candle)
             result.append(candle)
@@ -176,7 +217,11 @@ class MarketArchive:
                 key = (row.symbol, row.interval, row.kind, row.open_time_ms)
                 cursor = self._db.execute(
                     """
-                    INSERT INTO candles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO candles (
+                        symbol, interval, kind, open_time_ms, close_time_ms, open, high, low,
+                        close, base_volume, quote_volume, trade_count,
+                        taker_buy_base, taker_buy_quote
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (symbol, interval, kind, open_time_ms) DO NOTHING
                 """,
                     (
@@ -189,15 +234,13 @@ class MarketArchive:
                         str(row.base_volume),
                         str(row.quote_volume) if row.quote_volume is not None else None,
                         row.trade_count,
+                        str(row.taker_buy_base) if row.taker_buy_base is not None else None,
+                        str(row.taker_buy_quote) if row.taker_buy_quote is not None else None,
                     ),
                 )
                 if not cursor.rowcount:
                     (previous,) = self.load_candles(*key, row.open_time_ms + 1)
-                    persisted = (
-                        "close_time_ms", "open", "high", "low", "close", "base_volume",
-                        "quote_volume", "trade_count", "is_closed", "kind",
-                    )
-                    if any(getattr(previous, name) != getattr(row, name) for name in persisted):
+                    if previous != row:
                         raise ValueError(f"candle conflict at {key}")
                 count += cursor.rowcount
         return count

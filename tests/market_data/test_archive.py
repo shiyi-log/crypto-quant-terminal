@@ -25,6 +25,11 @@ FIRST = Candle(
 )
 SECOND = replace(FIRST, open_time_ms=900_000, close_time_ms=1_799_999)
 RATE = FundingRate("BTCUSDT", 1_000, Decimal("-0.000000000000000001"), None, 12_345)
+FLOW = replace(
+    FIRST,
+    taker_buy_base=Decimal("12.00000000000000000000100"),
+    taker_buy_quote=Decimal("20.00000000000000000000200"),
+)
 
 
 def test_candle_windows_preserve_precision_and_separate_series(tmp_path):
@@ -52,6 +57,113 @@ def test_conflicting_candle_rolls_back_all_new_rows(tmp_path):
         with pytest.raises(ValueError, match="conflict"):
             store.insert_candles([SECOND, replace(FIRST, trade_count=31)])
         assert store.load_candles("BTCUSDT", "15m", "trade", 0, 1_800_000) == (FIRST,)
+
+
+def test_taker_volumes_preserve_precision_and_scale_on_reopen(tmp_path):
+    path = tmp_path / "history.db"
+    with MarketArchive(path) as store:
+        assert store.insert_candles([FLOW, FLOW]) == 1
+    with MarketArchive(path) as store:
+        (row,) = store.load_candles("BTCUSDT", "15m", "trade", 0, 900_000)
+        assert str(row.taker_buy_base) == "12.00000000000000000000100"
+        assert str(row.taker_buy_quote) == "20.00000000000000000000200"
+        assert store.insert_candles([FLOW]) == 0
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        replace(FLOW, taker_buy_base=Decimal("12")),
+        replace(FLOW, taker_buy_quote=Decimal("20")),
+        FIRST,
+    ],
+)
+def test_changed_or_missing_taker_evidence_rolls_back_batch(tmp_path, changed):
+    with MarketArchive(tmp_path / "history.db") as store:
+        store.insert_candles([FLOW])
+        with pytest.raises(ValueError, match="candle conflict"):
+            store.insert_candles([SECOND, changed])
+        assert store.load_candles("BTCUSDT", "15m", "trade", 0, 1_800_000) == (FLOW,)
+
+
+def _create_v1_archive(path):
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            CREATE TABLE archive_metadata (source TEXT PRIMARY KEY, version INTEGER);
+            INSERT INTO archive_metadata VALUES ('binance_usdm', 1);
+            CREATE TABLE candles (
+                symbol TEXT NOT NULL, interval TEXT NOT NULL, kind TEXT NOT NULL,
+                open_time_ms INTEGER NOT NULL, close_time_ms INTEGER NOT NULL,
+                open TEXT NOT NULL, high TEXT NOT NULL, low TEXT NOT NULL, close TEXT NOT NULL,
+                base_volume TEXT NOT NULL, quote_volume TEXT, trade_count INTEGER,
+                PRIMARY KEY (symbol, interval, kind, open_time_ms)
+            ) WITHOUT ROWID;
+            INSERT INTO candles VALUES (
+                'BTCUSDT', '15m', 'trade', 0, 899999, '1.00000000000000000000001', '2',
+                '1', '1.75', '123.456700', '210.000000000000000004', 30
+            );
+            CREATE TABLE funding (
+                symbol TEXT NOT NULL, funding_time_ms INTEGER NOT NULL,
+                rate TEXT NOT NULL, mark_price TEXT, fetched_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (symbol, funding_time_ms)
+            ) WITHOUT ROWID;
+            INSERT INTO funding VALUES ('BTCUSDT', 1000, '-0.000000000000000001', NULL, 12345);
+        """)
+
+
+def test_v1_archive_keeps_unknown_taker_volumes_distinct_from_zero(tmp_path):
+    path = tmp_path / "history.db"
+    _create_v1_archive(path)
+    zeros = dict(taker_buy_base=Decimal("0"), taker_buy_quote=Decimal("0"))
+    with MarketArchive(path) as store:
+        assert store.insert_candles([FIRST]) == 0
+        with pytest.raises(ValueError, match="candle conflict"):
+            store.insert_candles([replace(FIRST, **zeros)])
+        assert store.insert_candles([replace(SECOND, **zeros)]) == 1
+    with MarketArchive(path) as store:
+        assert store.load_candles("BTCUSDT", "15m", "trade", 0, 1_800_000) == (
+            FIRST, replace(SECOND, **zeros),
+        )
+        assert store.load_funding("BTCUSDT", 0, 10_000) == (RATE,)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM archive_metadata").fetchall() == [("binance_usdm", 2)]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    ["ALTER TABLE candles ADD COLUMN extra TEXT", "PRAGMA application_id = 111"],
+)
+def test_unexpected_v1_archive_is_not_upgraded(tmp_path, statement):
+    path = tmp_path / "foreign.db"
+    _create_v1_archive(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(statement)
+    before = path.read_bytes()
+    with pytest.raises(ValueError):
+        MarketArchive(path)
+    assert path.read_bytes() == before
+
+
+def test_v1_upgrade_is_atomic_if_version_update_fails(tmp_path):
+    from packages.market_data.archive import _initialize
+
+    path = tmp_path / "history.db"
+    _create_v1_archive(path)
+
+    def deny_version_update(action, table, column, database, origin):
+        if action == sqlite3.SQLITE_UPDATE and table == "archive_metadata":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    with closing(sqlite3.connect(path)) as db:
+        db.set_authorizer(deny_version_update)
+        with pytest.raises(sqlite3.DatabaseError):
+            _initialize(db)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM archive_metadata").fetchone() == (1,)
+        assert len(db.execute("PRAGMA table_info(candles)").fetchall()) == 12
+    with MarketArchive(path) as store:
+        assert store.load_candles("BTCUSDT", "15m", "trade", 0, 900_000) == (FIRST,)
 
 
 @pytest.mark.parametrize(

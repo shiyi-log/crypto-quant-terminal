@@ -1,5 +1,7 @@
 import asyncio
 import sqlite3
+from contextlib import closing
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from apps.config import PaperConfig,RuntimeConfig
 from apps.orchestrator import MarketCycle
 from packages.domain import SymbolObservation
+from packages.execution import OrderIntent
 from packages.paper import PaperEngine, SQLitePaperLedger
 
 BASE=7_776_000_000
@@ -163,3 +166,86 @@ def test_restart_checks_previous_marks_before_revaluing_open_positions(tmp_path,
     assert result["status"] == "completed", result
     assert Decimal(result["equity"]) != Decimal(first["equity"])
     assert result["orders_sent"] is False
+
+
+class RotatingFeed(Feed):
+    async def collect(self):
+        market = await super().collect()
+        replacement = market.observations[0].model_copy(update={"symbol": "NEWUSDT"})
+        return replace(market, observations=(replacement, *market.observations[1:]))
+
+    async def get(self, path, params=None):
+        rows = await super().get(path, params)
+        if path.endswith(("bookTicker", "premiumIndex")):
+            rows.append(dict(rows[0], symbol="NEWUSDT"))
+            if path.endswith("premiumIndex"):
+                rows[0]["markPrice"] = "10.05"
+        return rows
+
+
+def test_held_symbol_leaving_universe_is_valued_settled_and_closed(tmp_path):
+    first = run(tmp_path, Feed())
+    feed = RotatingFeed(1)
+    feed.settled = True
+    result = run(tmp_path, feed)
+    assert result["status"] == "completed", result
+    assert result["orders_sent"] is False
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        run_id = first["run_id"]
+        checkpoint = ledger.checkpoint(run_id)
+        assert "COIN0USDT" not in {row["symbol"] for row in checkpoint["observations"]}
+        assert "COIN0USDT" not in checkpoint["next_funding"]
+        assert "NEWUSDT" in checkpoint["next_funding"]
+        assert ledger.latest_marks(run_id)["COIN0USDT"] == (Decimal("10.05"), feed.now)
+        assert any(row[0] == "COIN0USDT" for row in ledger.funding(run_id))
+        fills = [f for f in ledger.fills(run_id) if f.symbol == "COIN0USDT"]
+        assert [f.side for f in fills] == ["BUY", "SELL"]
+        assert fills[0].quantity == fills[1].quantity
+
+
+def test_missing_quote_for_excluded_position_blocks_batch(tmp_path):
+    class MissingFeed(RotatingFeed):
+        async def get(self, path, params=None):
+            rows = await super().get(path, params)
+            if path.endswith("bookTicker"):
+                return [r for r in rows if r["symbol"] != "COIN0USDT"]
+            return rows
+
+    first = run(tmp_path, Feed())
+    feed = MissingFeed(1)
+    feed.settled = True
+    result = run(tmp_path, feed)
+    assert result["reasons"] == ["missing_quote"]
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        assert ledger.checkpoint(first["run_id"])["decision_ms"] == BASE
+
+
+@pytest.mark.parametrize(("depth", "expected"), [("14.9", "blocked"), ("15", "completed")])
+def test_same_side_batch_depth_before_any_paper_fill(tmp_path, monkeypatch, depth, expected):
+    first = run(tmp_path, Feed())
+    feed = Feed(1)
+    feed.settled = True
+    feed.qty = depth
+
+    # 当前策略分两轮反手。在撮合边界注入两笔同方向指令，验证合计深度限制。
+    def reversal(self, **kwargs):
+        return tuple(
+            OrderIntent(
+                client_order_id=name, symbol="COIN0USDT", side="SELL",
+                quantity=Decimal("7.5"), quantity_step=Decimal("0.1"), limit_price=Decimal("10"),
+                created_at_ms=feed.now, timeout_at_ms=feed.now + 60_000, reduce_only=reduce,
+            )
+            for name, reduce in (("close-long", True), ("open-short", False))
+        )
+
+    monkeypatch.setattr("apps.paper.runtime.StrategyOrchestrator._order_deltas", reversal)
+    result = run(tmp_path, feed)
+    assert result["status"] == expected, result
+    with closing(SQLitePaperLedger(tmp_path / "ledger.sqlite3")) as ledger:
+        run_id = first["run_id"]
+        if expected == "blocked":
+            assert result["reasons"] == ["insufficient_order_book_depth"]
+            assert len(ledger.fills(run_id)) == first["fills"]
+            assert not ledger.funding(run_id)
+        else:
+            assert len(ledger.fills(run_id)) == first["fills"] + 2

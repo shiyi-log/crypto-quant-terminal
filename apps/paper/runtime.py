@@ -13,7 +13,7 @@ import aiohttp
 from apps.collector.service import PublicMarketCollector, DEFAULT_MIN_LISTING_AGE_MS
 from apps.config import RuntimeConfig, StrategyConfig, RiskConfig
 from apps.orchestrator.service import CollectorMarketSource, StrategyOrchestrator, OrchestratorMode
-from packages.domain import Account, Position, RiskInputs
+from packages.domain import Account, Position, RiskInputs, SymbolObservation
 from packages.market_data.binance import AiohttpPublicTransport, BinanceUsdMSource, PublicDataUnavailable
 from packages.paper import MarketQuote, PaperEngine, PaperOrder, SQLitePaperLedger, PaperValidationError
 
@@ -125,11 +125,33 @@ async def _apply(config,ledger,market,prior,capture,clock_ms):
         raise PaperValidationError("strategy_plan_missing")
     # Share the strategy's step-size and reversal handling while keeping all fills local.
     strategy.mode=OrchestratorMode.PAPER
-    intents=strategy._order_deltas(portfolio=plan.portfolio,positions=account.positions,market=market,created_at_ms=ts)
-    intents=[i for i in intents if i.reduce_only or (plan.status=="completed" and plan.risk_mode=="normal")]
+    # 退池持仓仅补足平仓需要的合约规格和当前标记价，不参加信号计算。
+    candidates = {o.symbol for o in market.observations}
+    excluded = {p.symbol for p in account.positions} - candidates
+    execution_market = market
+    if excluded:
+        exits = tuple(
+            SymbolObservation.model_validate({
+                **row, "price": quotes[row["symbol"]].mark_price, "tradable": False,
+            })
+            for row in prior["observations"] if row["symbol"] in excluded
+        )
+        if len(exits) != len(excluded) or {o.symbol for o in exits} != excluded:
+            raise PaperValidationError("held_contract_missing")
+        execution_market = replace(market, observations=market.observations + exits)
+    intents = strategy._order_deltas(
+        portfolio=plan.portfolio, positions=account.positions, market=execution_market, created_at_ms=ts,
+    )
+    intents = [
+        i for i in intents if i.reduce_only
+        or (i.symbol in candidates and plan.status == "completed" and plan.risk_mode == "normal")
+    ]
+    required = {}
     for intent in intents:
+        key = (intent.symbol, intent.side)
+        required[key] = required.get(key, Decimal(0)) + intent.quantity
         qty=Decimal(books[intent.symbol]["askQty" if intent.side=="BUY" else "bidQty"])
-        if not qty.is_finite() or qty<intent.quantity:
+        if not qty.is_finite() or qty < required[key]:
             raise PaperValidationError("insufficient_order_book_depth")
     for intent in sorted(intents,key=lambda i:not i.reduce_only):
         order=PaperOrder(order_id=intent.client_order_id,symbol=intent.symbol,side=intent.side,
@@ -171,6 +193,9 @@ async def _step(config,market,transport,clock_ms):
             if data.as_of_ms==previous["decision_ms"]:
                 return outcome("duplicate",decision_ms=data.as_of_ms)
             return outcome("blocked","out_of_order_decision")
+        # 交易池会轮换，仍须采集所有未平仓合约的盘口和资金费。
+        if previous:
+            symbols.update(previous["next_funding"])
         capture=await _capture(transport,source,symbols,previous,clock_ms)
         if not INTERVAL<=capture[0]-data.as_of_ms<2*INTERVAL:
             return outcome("blocked","not_latest_closed_candle")

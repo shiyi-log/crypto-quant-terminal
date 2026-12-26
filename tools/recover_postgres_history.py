@@ -25,6 +25,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
+import psycopg
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from packages.market_data.binance import (  # noqa: E402
@@ -636,6 +638,30 @@ def _insert_rows(conn, journal: RollbackJournal, rows: list[dict[str, Any]], *, 
     return len(pending)
 
 
+def _ensure_committed_rows_present(conn, manifest: dict[str, Any], journal_digest: str) -> None:
+    """Refuse a resume when a previously committed journal key is missing."""
+    batches = _committed_batches(manifest, journal_digest)
+    for identity, entries in batches.items():
+        for timestamps, _expected_digest in entries:
+            if not timestamps:
+                continue
+            rows = conn.execute("""
+                SELECT timestamp,source_key
+                FROM quant.candles
+                WHERE exchange=%s AND market=%s AND pair=%s AND timeframe=%s
+                  AND candle_type=%s AND timestamp = ANY(%s)
+            """, (*identity, list(timestamps))).fetchall()
+            present = {int(row["timestamp"]): row["source_key"] for row in rows}
+            if any(timestamp not in present for timestamp in timestamps):
+                raise RuntimeError(
+                    f"committed recovery row is missing; independent reconciliation required for {identity}"
+                )
+            if any(present[timestamp] != SOURCE_KEY for timestamp in timestamps):
+                raise RuntimeError(
+                    f"committed recovery row source changed; independent reconciliation required for {identity}"
+                )
+
+
 def _refresh_dataset(conn, identity: tuple[str, ...]) -> None:
     conn.execute("""
         INSERT INTO quant.candle_datasets
@@ -788,6 +814,7 @@ async def run_cycle(*, conn, journal: RollbackJournal, manifest: dict[str, Any],
                     make_baseline: bool, cycle_number: int) -> dict[str, Any]:
     if make_baseline:
         ensure_recovery_baseline(conn, manifest)
+    _ensure_committed_rows_present(conn, manifest, journal.digest)
     server_time = await _get_server_time()
     series = manifest["series"]
     # Per interval, use the same exchange-time cutoff for every symbol and type.
@@ -1080,6 +1107,9 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
     metadata_count = conn.execute(
         f"SELECT count(*) AS count FROM quant.candle_datasets WHERE {target_sql}", target_params
     ).fetchone()["count"]
+    source_count = conn.execute(
+        "SELECT count(*) AS count FROM quant.candles WHERE source_key=%s", (SOURCE_KEY,)
+    ).fetchone()["count"]
     baseline = _verified_baseline()
     base_current = _base_baseline(conn, exclude_recovery=True, identities=identities)
     base_unchanged = all(base_current[name] == baseline[name] for name in (
@@ -1089,6 +1119,8 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
         failures.append({"base_unchanged": base_unchanged,
                          "target_dataset_count": metadata_count,
                          "expected_target_dataset_count": len(identities)})
+    if int(source_count) != actual_total:
+        failures.append({"source_rows": int(source_count), "verified_rows": actual_total})
     return {
         "version": 1,
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -1100,6 +1132,7 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
         "expected_rows": expected_total,
         "actual_rows": actual_total,
         "target_dataset_count": metadata_count,
+        "source_rows": int(source_count),
         "base_snapshot_unchanged": base_unchanged,
         "missing_rows": expected_total - actual_total,
         "failure_count": len(failures),
@@ -1271,6 +1304,7 @@ class _CanaryRollback(Exception):
 async def run_canary(conn, journal: RollbackJournal, manifest: dict[str, Any]) -> dict[str, Any]:
     """Exercise one real insert in a transaction that is intentionally rolled back."""
     ensure_recovery_baseline(conn, manifest)
+    canary_baseline = _base_baseline(conn)
     identity = ("binance", "futures", "AAVE/USDT:USDT", "1m", "futures")
     item = next(row for row in manifest["series"] if tuple(row["identity"]) == identity)
     async with AiohttpPublicTransport(timeout_seconds=15, retries=0) as transport:
@@ -1306,12 +1340,11 @@ async def run_canary(conn, journal: RollbackJournal, manifest: dict[str, Any]) -
     """, (*identity, row["timestamp"])).fetchone()["count"]
     if remaining:
         raise RuntimeError("canary rollback left a candle in the recovery database")
-    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
     current = _base_baseline(conn)
-    if any(current[name] != baseline[name] for name in (
+    if any(current[name] != canary_baseline[name] for name in (
         "candle_rows", "candle_sha256", "dataset_rows", "dataset_sha256",
     )):
-        raise RuntimeError("canary rollback changed the pre-recovery database snapshot")
+        raise RuntimeError("canary rollback changed the pre-canary database snapshot")
     journal.write({"type": "canary_rolled_back", "identity": identity,
                    "timestamp": row["timestamp"]}, durable=True)
     return {
@@ -1504,7 +1537,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({key: value for key, value in result.items()
                           if key not in ("series",)}, ensure_ascii=False))
         return 0 if verification["ok"] else 1
-    except (OSError, ValueError, RuntimeError, PublicDataUnavailable, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, RuntimeError, PublicDataUnavailable,
+            subprocess.SubprocessError, psycopg.Error) as exc:
         result = {
             "status": "error",
             "error": type(exc).__name__,

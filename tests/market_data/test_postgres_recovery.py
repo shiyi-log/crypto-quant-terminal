@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 from contextlib import nullcontext
@@ -399,6 +400,95 @@ def test_first_journal_and_clean_resume(tmp_path, isolated_recovery):
     recovery._validate_rollback_journal(manifest)
 
 
+def test_resume_rejects_missing_committed_database_row(tmp_path, isolated_recovery):
+    identity = ("binance", "futures", "TEST/USDT:USDT", "1m", "futures")
+    manifest = {"series": [{"identity": identity, "origin_ms": 0, "interval_ms": 60_000}]}
+    records = [
+        {"type": "metadata", "version": 1, "cluster_system_identifier": recovery.SYSTEM_ID,
+         "source_key": SOURCE_KEY},
+        {"type": "batch_started", "batch_id": "batch-1", "identity": list(identity),
+         "count": 1, "payload_sha256": "payload"},
+        {"type": "inserted", "identity": list(identity), "timestamp": 60_000,
+         "source_key": SOURCE_KEY},
+        {"type": "commit_intent", "batch_id": "batch-1"},
+        {"type": "batch_committed", "batch_id": "batch-1", "identity": list(identity), "count": 1},
+    ]
+    raw = b"".join((json.dumps(record, sort_keys=True) + "\n").encode() for record in records)
+    recovery.JOURNAL_PATH.write_bytes(raw)
+    digest = recovery._sha256(recovery.JOURNAL_PATH)
+    conn = isolated_recovery
+    result = Mock()
+    result.fetchall.return_value = []
+    conn.execute.return_value = result
+    with pytest.raises(RuntimeError, match="committed recovery row is missing"):
+        recovery._ensure_committed_rows_present(conn, manifest, digest)
+
+
+def test_canary_compares_to_current_database_snapshot_with_existing_recovery_rows(
+    tmp_path, isolated_recovery, monkeypatch,
+):
+    identity = ("binance", "futures", "AAVE/USDT:USDT", "1m", "futures")
+    manifest = {"series": [{"identity": identity, "origin_ms": 0, "interval_ms": 60_000,
+                             "symbol": "AAVEUSDT"}]}
+    before = {"candle_rows": 4, "candle_sha256": "rows", "dataset_rows": 1,
+              "dataset_sha256": "datasets"}
+    monkeypatch.setattr(recovery, "ensure_recovery_baseline", lambda *_: None)
+    monkeypatch.setattr(recovery, "_base_baseline", lambda _conn: before)
+    monkeypatch.setattr(recovery, "_insert_rows", lambda *_args, **_kwargs: 1)
+    recovery.BASELINE_PATH.write_text(json.dumps({**before, "candle_rows": 3}))
+
+    class Transport:
+        def __init__(self, **_kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_args):
+            return None
+
+    class Source:
+        def __init__(self, _transport):
+            pass
+        async def server_time(self):
+            return 1_000_000
+        async def candles(self, *_args, **_kwargs):
+            return [Candle("AAVEUSDT", "1m", 0, 59_999, Decimal("100"), Decimal("101"),
+                            Decimal("99"), Decimal("100"), Decimal("1"), Decimal("100"),
+                            1, True, "trade", Decimal("0.5"), Decimal("50"))]
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(recovery, "AiohttpPublicTransport", Transport)
+    monkeypatch.setattr(recovery, "BinanceUsdMSource", Source)
+    stored = {"timestamp": 0, "open": 100.0, "high": 101.0, "low": 99.0,
+              "close": 100.0, "volume": 1.0,
+              "extras": {"closed": True, "quote_volume": 100.0, "num_trades": 1,
+                         "taker_buy_base": 0.5, "taker_buy_quote": 50.0,
+                         "flow_imbal_base": 0.0, "flow_imbal": 0.0, "flow_imbal_q": 0.0},
+              "source_key": SOURCE_KEY}
+    conn = isolated_recovery
+    result = Mock()
+    result.fetchone.side_effect = [stored, {"count": 0}]
+    conn.execute.return_value = result
+    conn.transaction.return_value = nullcontext()
+    journal = Mock()
+    journal.digest = "journal"
+    output = asyncio.run(recovery.run_canary(conn, journal, manifest))
+    assert output["status"] == "canary_passed_and_rolled_back"
+
+
+def test_database_error_during_cycle_is_reported_and_does_not_escape(
+    isolated_recovery, monkeypatch,
+):
+    import psycopg
+
+    monkeypatch.setattr(recovery, "load_or_create_manifest", lambda: {"series": []})
+    monkeypatch.setattr(recovery, "ensure_recovery_baseline", lambda *_: None)
+    monkeypatch.setattr(recovery, "run_cycle", Mock(side_effect=psycopg.OperationalError("connection lost")))
+    assert recovery.main(["--apply"]) == 2
+    status = json.loads(recovery.STATUS_PATH.read_text())
+    assert status["error"] == "OperationalError"
+
+
 @pytest.fixture
 def rollback_case(tmp_path, monkeypatch, isolated_recovery):
     identity = ("binance", "futures", "TEST/USDT:USDT", "1m", "futures")
@@ -539,6 +629,8 @@ def verified_batches(manifest_source, isolated_recovery, monkeypatch):
                 "rows": len(rows), "first_timestamp": rows[0]["timestamp"],
                 "last_timestamp": rows[-1]["timestamp"],
             }
+        elif "FROM quant.candles WHERE source_key=%s" in sql:
+            result.fetchone.return_value = {"count": sum(len(rows) for rows in data.values())}
         elif "FULL OUTER JOIN" in sql:
             result.fetchone.return_value = {
                 "source_missing": 0, "mirror_missing": 0,
@@ -585,6 +677,25 @@ def test_verify_requires_exact_committed_payloads(verified_batches, kind):
     assert recovery.main(["--verify"]) == 2
     assert report.read_bytes() == original
     assert recovery.CHECKSUM_PATH.read_bytes() == checksums
+
+
+def test_verify_rejects_extra_source_rows_outside_manifest_windows(
+    verified_batches, isolated_recovery,
+):
+    data_rows = sum(len(rows) for rows in verified_batches.values())
+    original = isolated_recovery.execute.side_effect
+
+    def execute(sql, args=None):
+        if "FROM quant.candles WHERE source_key=%s" in sql:
+            result = Mock()
+            result.fetchone.return_value = {"count": data_rows + 1}
+            return result
+        return original(sql, args)
+
+    isolated_recovery.execute.side_effect = execute
+    assert recovery.main(["--verify"]) == 1
+    report = json.loads((recovery.EVIDENCE / "verification.json").read_text())
+    assert {"source_rows": data_rows + 1, "verified_rows": data_rows} in report["failures"]
 
 
 def test_checksum_refresh_cannot_register_changed_backup(rollback_case):

@@ -10,6 +10,7 @@ matching futures rows.
 from __future__ import annotations
 
 import argparse
+from array import array
 import asyncio
 import fcntl
 import hashlib
@@ -127,6 +128,7 @@ def write_recovery_checksums(*, verified_journal: str) -> None:
         EVIDENCE / "rollback_result.json",
     )
     digests = {path.name: _sha256(path) for path in paths if path.is_file()}
+    _verified_baseline(digests)
     if digests.get(JOURNAL_PATH.name) != verified_journal:
         raise RuntimeError("rollback journal changed during verification")
     lines = [f"{digest}  {name}" for name, digest in digests.items()]
@@ -340,24 +342,53 @@ def _base_baseline(conn, *, exclude_recovery: bool = False,
     }
 
 
+def _recorded_checksums() -> dict[str, str]:
+    recorded = {}
+    for line in CHECKSUM_PATH.read_text(encoding="utf-8").splitlines():
+        digest, separator, name = line.partition("  ")
+        if not separator or name in recorded:
+            raise RuntimeError("recovery checksum list is invalid")
+        recorded[name] = digest
+    return recorded
+
+
+def _verified_baseline(digests: dict[str, str] | None = None) -> dict[str, Any]:
+    raw = BASELINE_PATH.read_bytes()
+    baseline_digest = hashlib.sha256(raw).hexdigest()
+    saved = json.loads(raw)
+    if not isinstance(saved, dict) or (
+        saved.get("cluster_system_identifier") != SYSTEM_ID or saved.get("database") != DATABASE
+    ):
+        raise RuntimeError("recovery baseline is inconsistent with the target cluster")
+    if digests is None:
+        dump_digest = _sha256(BASELINE_DUMP) if BASELINE_DUMP.is_file() else None
+    else:
+        if digests.get(BASELINE_PATH.name) != baseline_digest:
+            raise RuntimeError("recovery baseline changed while recording checksums")
+        dump_digest = digests.get(BASELINE_DUMP.name)
+    if not dump_digest or saved.get("dump_sha256") != dump_digest:
+        raise RuntimeError("pre-recovery dump is missing or changed")
+    if CHECKSUM_PATH.exists():
+        recorded = _recorded_checksums()
+        if (
+            recorded.get(BASELINE_PATH.name) != baseline_digest
+            or recorded.get(BASELINE_DUMP.name) != dump_digest
+        ):
+            raise RuntimeError("recovery baseline or dump differs from recorded checksums")
+    return saved
+
+
 def ensure_recovery_baseline(conn, manifest: dict[str, Any]) -> None:
     """Save a fresh dump and a hash baseline before the first recovery write."""
     if BASELINE_PATH.exists():
-        saved = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-        if (
-            not BASELINE_DUMP.exists()
-            or saved.get("dump_sha256") != _sha256(BASELINE_DUMP)
-        ):
-            raise RuntimeError("pre-recovery dump is missing or changed")
+        saved = _verified_baseline()
         identities = [tuple(row["identity"]) for row in manifest["series"]]
         current = _base_baseline(conn, exclude_recovery=True, identities=identities)
         target_rows = conn.execute(
             "SELECT count(*) AS count FROM quant.candles WHERE source_key=%s", (SOURCE_KEY,)
         ).fetchone()["count"]
         if (
-            saved.get("cluster_system_identifier") != SYSTEM_ID
-            or saved.get("database") != DATABASE
-            or target_rows < 0
+            target_rows < 0
             or current["candle_rows"] != saved["candle_rows"]
             or current["candle_sha256"] != saved["candle_sha256"]
             or current["dataset_rows"] != saved["dataset_rows"]
@@ -838,8 +869,79 @@ def _check_trade_extras(row: dict[str, Any]) -> bool:
     return True
 
 
-def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, int]) -> dict[str, Any]:
+def _committed_batches(manifest: dict[str, Any], verified_journal: str):
+    """Index compact timestamp lists for committed batches, excluding rolled-back canaries."""
+    batches = {tuple(item["identity"]): [] for item in manifest["series"]}
+    journal_hash = hashlib.sha256()
+
+    def records(handle):
+        for raw in handle:
+            journal_hash.update(raw)
+            record = json.loads(raw)
+            if not isinstance(record, dict):
+                raise RuntimeError("invalid recovery journal record")
+            yield record
+
+    with JOURNAL_PATH.open("rb") as handle:
+        entries = records(handle)
+        metadata = next(entries, {})
+        if (
+            metadata.get("type") != "metadata" or metadata.get("version") != 1
+            or metadata.get("cluster_system_identifier") != SYSTEM_ID
+            or metadata.get("source_key") != SOURCE_KEY
+        ):
+            raise RuntimeError("recovery journal metadata differs from the target")
+        for batch in entries:
+            batch_id, count = batch.get("batch_id"), batch.get("count")
+            identity = batch.get("identity")
+            if (
+                batch.get("type") != "batch_started" or not isinstance(batch_id, str)
+                or not batch_id or type(count) is not int or not 0 < count <= PAGE_SIZE
+                or not isinstance(identity, list) or not all(isinstance(s, str) for s in identity)
+                or tuple(identity) not in batches or not isinstance(batch.get("payload_sha256"), str)
+            ):
+                raise RuntimeError("invalid recovery journal batch")
+            timestamps = array("q")
+            for _ in range(count):
+                key = next(entries, {})
+                timestamp = key.get("timestamp")
+                if (
+                    key.get("type") != "inserted" or key.get("identity") != identity
+                    or key.get("source_key") != SOURCE_KEY or type(timestamp) is not int
+                    or not 0 <= timestamp < 2**63 or (timestamps and timestamp <= timestamps[-1])
+                ):
+                    raise RuntimeError("invalid recovery batch key")
+                timestamps.append(timestamp)
+            intent, committed = next(entries, {}), next(entries, {})
+            if (
+                intent.get("type") != "commit_intent" or intent.get("batch_id") != batch_id
+                or committed.get("type") != "batch_committed"
+                or committed.get("batch_id") != batch_id or committed.get("count") != count
+                or committed.get("identity") != identity
+            ):
+                raise RuntimeError("unconfirmed recovery batch requires independent reconciliation")
+            # 演练批次的内层事务提交后，外层事务会回滚，不能当作正式写入。
+            if batch_id == "transactional-canary":
+                rollback = next(entries, {})
+                if (
+                    count != 1 or rollback.get("type") != "canary_rolled_back"
+                    or rollback.get("identity") != identity
+                    or rollback.get("timestamp") != timestamps[0]
+                ):
+                    raise RuntimeError("unconfirmed canary rollback requires independent reconciliation")
+                continue
+            batches[tuple(identity)].append((timestamps, batch["payload_sha256"]))
+    if journal_hash.hexdigest() != verified_journal:
+        raise RuntimeError("rollback journal changed while loading recovery batches")
+    return batches
+
+
+def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, int],
+                    verified_journal: str | None = None) -> dict[str, Any]:
     """Check every expected timestamp, field, mirror and metadata row."""
+    if verified_journal is None:
+        verified_journal = _validate_rollback_journal(manifest).hexdigest()
+    batches = _committed_batches(manifest, verified_journal)
     failures = []
     summaries = []
     expected_total = 0
@@ -851,6 +953,16 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
         end = max(int(cutoff_by_step[step]), start)
         expected_count = (end - start) // step
         expected_total += expected_count
+        # 仅为当前序列展开键索引，支持补缺批次交错，复用下面同一游标读到的行。
+        by_timestamp = {}
+        batch_hashes = []
+        for timestamps, expected_digest in batches.pop(identity):
+            payload = hashlib.sha256()
+            batch_hashes.append((payload, expected_digest))
+            for timestamp in timestamps:
+                if timestamp in by_timestamp:
+                    raise RuntimeError("duplicate committed recovery key")
+                by_timestamp[timestamp] = payload
         count = 0
         first = last = None
         previous = None
@@ -868,6 +980,10 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
             """, (*identity, start, end))
                 for row in cursor:
                     timestamp = int(row["timestamp"])
+                    payload = by_timestamp.pop(timestamp, None)
+                    if payload is None:
+                        raise RuntimeError("recovery row has no matching committed key")
+                    payload.update(_json_bytes({"identity": identity, **row}))
                     if first is None:
                         first = timestamp
                     if previous is not None and timestamp != previous + step:
@@ -891,6 +1007,8 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
                     }))
                     previous = last = timestamp
                     count += 1
+        if by_timestamp or any(payload.hexdigest() != expected for payload, expected in batch_hashes):
+            raise RuntimeError(f"committed recovery payload differs from database for {identity}")
         actual_total += count
         metadata = conn.execute("""
             SELECT rows,first_timestamp,last_timestamp FROM quant.candle_datasets
@@ -962,7 +1080,7 @@ def verify_recovery(conn, manifest: dict[str, Any], cutoff_by_step: dict[int, in
     metadata_count = conn.execute(
         f"SELECT count(*) AS count FROM quant.candle_datasets WHERE {target_sql}", target_params
     ).fetchone()["count"]
-    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    baseline = _verified_baseline()
     base_current = _base_baseline(conn, exclude_recovery=True, identities=identities)
     base_unchanged = all(base_current[name] == baseline[name] for name in (
         "candle_rows", "candle_sha256", "dataset_rows", "dataset_sha256",
@@ -997,7 +1115,11 @@ def open_journal(*, resume: bool, manifest: dict[str, Any]) -> RollbackJournal:
         # 续传只接受上次已登记的完整日志，无校验记录的中断批次须独立核对。
         if not JOURNAL_PATH.is_file() or not CHECKSUM_PATH.is_file():
             raise RuntimeError("resume requires a recorded rollback journal and checksums")
+        rollback = EVIDENCE / "rollback_result.json"
+        if rollback.exists() or rollback.name in _recorded_checksums():
+            raise RuntimeError("rolled-back recovery cannot be resumed")
         validated_hash = _validate_rollback_journal(manifest)
+        _committed_batches(manifest, validated_hash.hexdigest())
         return RollbackJournal(JOURNAL_PATH, validated_hash=validated_hash)
     if JOURNAL_PATH.exists() or CHECKSUM_PATH.exists():
         raise RuntimeError("recovery evidence already exists; use --resume for an existing recovery")
@@ -1012,12 +1134,7 @@ def open_journal(*, resume: bool, manifest: dict[str, Any]) -> RollbackJournal:
 
 def _validate_rollback_journal(manifest: dict[str, Any]):
     """Return the validated hash state so only our own appends extend the trusted log."""
-    expected_digests = {}
-    for line in CHECKSUM_PATH.read_text(encoding="utf-8").splitlines():
-        digest, separator, name = line.partition("  ")
-        if separator:
-            expected_digests[name] = digest
-    journal_digest = expected_digests.get(JOURNAL_PATH.name)
+    journal_digest = _recorded_checksums().get(JOURNAL_PATH.name)
     if not journal_digest:
         raise RuntimeError("rollback journal does not match its latest recorded checksum")
     allowed = {tuple(item["identity"]): item for item in manifest["series"]}
@@ -1064,7 +1181,7 @@ def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
     if not BASELINE_PATH.exists() or not BASELINE_DUMP.exists() or not JOURNAL_PATH.exists():
         raise RuntimeError("rollback requires the recorded pre-recovery dump, baseline and journal")
     verified_journal = _validate_rollback_journal(manifest).hexdigest()
-    saved = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    saved = _verified_baseline()
     with conn.transaction():
         conn.execute("""
             CREATE TEMP TABLE rollback_raw (
@@ -1209,7 +1326,7 @@ def _verify_cycle(conn, manifest: dict[str, Any], result: dict[str, Any],
         int(step): int(cutoff)
         for step, cutoff in result["cutoff_by_interval_ms"].items()
     }
-    verification = verify_recovery(conn, manifest, cutoffs)
+    verification = verify_recovery(conn, manifest, cutoffs, journal.digest)
     journal.check_integrity()
     _atomic_json(EVIDENCE / "verification.json", verification)
     result["verification"] = {
@@ -1344,7 +1461,7 @@ def main(argv: list[str] | None = None) -> int:
                 cutoff_by_step = {int(key): int(value) for key, value in
                                   report["cutoff_by_interval_ms"].items()}
             verified_journal = _validate_rollback_journal(manifest).hexdigest()
-            result = verify_recovery(conn, manifest, cutoff_by_step)
+            result = verify_recovery(conn, manifest, cutoff_by_step, verified_journal)
             if _sha256(JOURNAL_PATH) != verified_journal:
                 raise RuntimeError("rollback journal changed during verification")
             _atomic_json(EVIDENCE / "verification.json", result)

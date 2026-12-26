@@ -1,6 +1,6 @@
-import hashlib
 import io
 import json
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import Mock
@@ -148,10 +148,15 @@ def test_trade_recovery_row_preserves_official_fields_and_derives_flow():
 
 def _write_rollback_journal(tmp_path, monkeypatch, record):
     journal = tmp_path / "inserted-keys.jsonl"
+    if record.get("type") == "metadata":
+        record = {**record, "version": 1, "cluster_system_identifier": recovery.SYSTEM_ID,
+                  "source_key": SOURCE_KEY}
     raw = (json.dumps(record, separators=(",", ":")) + "\n").encode()
     journal.write_bytes(raw)
     checksum = tmp_path / "recovery-artifacts.sha256"
-    checksum.write_text(f"{hashlib.sha256(raw).hexdigest()}  {journal.name}\n")
+    backup = [recovery.BASELINE_PATH, recovery.BASELINE_DUMP]
+    paths = [path for path in backup if path.parent == tmp_path and path.is_file()] + [journal]
+    checksum.write_text("".join(f"{recovery._sha256(path)}  {path.name}\n" for path in paths))
     monkeypatch.setattr(recovery, "JOURNAL_PATH", journal)
     monkeypatch.setattr(recovery, "CHECKSUM_PATH", checksum)
 
@@ -228,8 +233,12 @@ def isolated_recovery(tmp_path, monkeypatch):
     monkeypatch.setattr(recovery, "load_or_create_manifest", lambda: {"series": []})
     conn = Mock()
     monkeypatch.setattr(recovery, "connect_recovery", lambda: conn)
-    recovery.BASELINE_PATH.write_text("{}")
     recovery.BASELINE_DUMP.write_bytes(b"sample dump")
+    recovery.BASELINE_PATH.write_text(json.dumps({
+        "cluster_system_identifier": recovery.SYSTEM_ID, "database": recovery.DATABASE,
+        "dump_sha256": recovery._sha256(recovery.BASELINE_DUMP),
+        "candle_rows": 3, "candle_sha256": "candles", "dataset_rows": 1, "dataset_sha256": "datasets",
+    }))
     return conn
 
 
@@ -392,16 +401,12 @@ def test_first_journal_and_clean_resume(tmp_path, isolated_recovery):
 
 @pytest.fixture
 def rollback_case(tmp_path, monkeypatch, isolated_recovery):
-    from contextlib import nullcontext
-
     identity = ("binance", "futures", "TEST/USDT:USDT", "1m", "futures")
     manifest = {"series": [{"identity": identity, "origin_ms": 0, "interval_ms": 60_000}]}
     _write_rollback_journal(tmp_path, monkeypatch, {
         "type": "inserted", "identity": identity, "timestamp": 60_000, "source_key": SOURCE_KEY,
     })
-    baseline = {"candle_rows": 3, "candle_sha256": "candles",
-                "dataset_rows": 1, "dataset_sha256": "datasets"}
-    recovery.BASELINE_PATH.write_text(json.dumps(baseline))
+    baseline = json.loads(recovery.BASELINE_PATH.read_text())
     monkeypatch.setattr(recovery, "_base_baseline", lambda _: baseline)
     conn = isolated_recovery
     conn.transaction.return_value = nullcontext()
@@ -424,10 +429,10 @@ def test_rollback_already_missing_key_preserves_baseline(rollback_case):
     assert "rollback_keys" in cleanup and "NOT EXISTS" in cleanup
 
 
-def test_missing_rollback_key_does_not_relax_baseline_check(rollback_case):
+def test_missing_rollback_key_does_not_relax_baseline_check(rollback_case, monkeypatch):
     conn, manifest, _ = rollback_case
     saved = json.loads(recovery.BASELINE_PATH.read_text())
-    recovery.BASELINE_PATH.write_text(json.dumps({**saved, "dataset_sha256": "different"}))
+    monkeypatch.setattr(recovery, "_base_baseline", lambda _: {**saved, "dataset_sha256": "different"})
     with pytest.raises(RuntimeError, match="did not return to baseline"):
         recovery.rollback_recovery(conn, manifest)
 
@@ -456,3 +461,193 @@ def test_rollback_rejects_log_changed_between_check_and_copy(rollback_case):
     with pytest.raises(RuntimeError, match="rollback journal"):
         recovery.rollback_recovery(conn, manifest)
     assert not any("DELETE FROM" in call.args[0] for call in conn.execute.call_args_list)
+
+
+@pytest.mark.parametrize("damage", ["dump", "cluster_system_identifier", "database"])
+def test_rollback_requires_verified_backup_before_transaction(rollback_case, monkeypatch, damage):
+    conn, manifest, _ = rollback_case
+    monkeypatch.setattr(recovery, "load_or_create_manifest", lambda: manifest)
+    recovery.write_recovery_checksums(verified_journal=recovery._sha256(recovery.JOURNAL_PATH))
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    if damage == "dump":
+        recovery.BASELINE_DUMP.write_bytes(b"sample")
+    else:
+        baseline = json.loads(recovery.BASELINE_PATH.read_text())
+        recovery.BASELINE_PATH.write_text(json.dumps({**baseline, damage: "different"}))
+    assert recovery.main(["--rollback"]) == 2
+    conn.transaction.assert_not_called()
+    assert not (recovery.EVIDENCE / "rollback_result.json").exists()
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+
+
+@pytest.fixture
+def verified_batches(manifest_source, isolated_recovery, monkeypatch):
+    manifest = build_manifest()
+    monkeypatch.setattr(recovery, "load_or_create_manifest", lambda: manifest)
+    baseline = json.loads(recovery.BASELINE_PATH.read_text())
+    monkeypatch.setattr(recovery, "_base_baseline", lambda *args, **kwargs: baseline)
+    conn = isolated_recovery
+    conn.transaction.return_value = nullcontext()
+    conn.execute.return_value.fetchall.return_value = []
+    data = {}
+    cutoffs = {}
+    journal = recovery.open_journal(resume=False, manifest=manifest)
+    canary_inserted = False
+    for item in manifest["series"]:
+        identity = tuple(item["identity"])
+        start = item["origin_ms"]
+        step = item["interval_ms"]
+        cutoffs[step] = start + 3 * step
+        rows = [
+            candle_row(identity, Candle(
+                item["symbol"], identity[3], ts, ts + step - 1,
+                Decimal("100"), Decimal("102"), Decimal("99"), Decimal("101"),
+                Decimal("10"), Decimal("1000"), 20, True,
+                "mark" if identity[-1] == "mark" else "trade", Decimal("6"), Decimal("650"),
+            ))
+            for ts in (start, start + step, start + 2 * step)
+        ]
+        conn.cursor.return_value = nullcontext(Mock(rowcount=1))
+        if not canary_inserted and identity[3:] == ("1m", "futures"):
+            recovery._insert_rows(conn, journal, rows[:1], batch_id="transactional-canary")
+            journal.write({"type": "canary_rolled_back", "identity": identity,
+                           "timestamp": start}, durable=True)
+            canary_inserted = True
+        # 先有中间一行，另一个批次在其前后补齐两行。
+        recovery._insert_rows(conn, journal, rows[1:2], batch_id=":".join(identity))
+        conn.cursor.return_value = nullcontext(Mock(rowcount=2))
+        recovery._insert_rows(conn, journal, rows[::2], batch_id=":".join(identity) + ":gaps")
+        for row in rows:
+            del row["identity"]
+        data[identity] = rows
+    journal.close()
+    recovery.REPORT_PATH.write_text(json.dumps({"cutoff_by_interval_ms": cutoffs}))
+    recovery.write_recovery_checksums(verified_journal=journal.digest)
+
+    class Cursor:
+        def execute(self, sql, args):
+            self.rows = data[args[:5]]
+
+        def __iter__(self):
+            return iter(self.rows)
+
+    def execute(sql, args=None):
+        result = Mock()
+        if "first_timestamp" in sql:
+            rows = data[args]
+            result.fetchone.return_value = {
+                "rows": len(rows), "first_timestamp": rows[0]["timestamp"],
+                "last_timestamp": rows[-1]["timestamp"],
+            }
+        elif "FULL OUTER JOIN" in sql:
+            result.fetchone.return_value = {
+                "source_missing": 0, "mirror_missing": 0,
+                "different": int(data[args[:5]] != data[args[7:12]]),
+            }
+        else:
+            result.fetchone.return_value = {"count": len(data)}
+        return result
+
+    conn.cursor.side_effect = lambda **kwargs: nullcontext(Cursor())
+    conn.execute.side_effect = execute
+    return data
+
+
+@pytest.mark.parametrize("kind", [
+    "mark", "mirrors", "unconfirmed", "unconfirmed_canary", "unrecorded", "duplicate",
+])
+def test_verify_requires_exact_committed_payloads(verified_batches, kind):
+    assert recovery.main(["--verify"]) == 0
+    report = recovery.EVIDENCE / "verification.json"
+    original = report.read_bytes()
+    if kind not in {"mark", "mirrors"}:
+        lines = recovery.JOURNAL_PATH.read_bytes().splitlines(keepends=True)
+        assert json.loads(lines[-1])["type"] == "batch_committed"
+        assert json.loads(lines[-5])["type"] == "batch_started"
+        if kind == "unconfirmed":
+            lines.pop()
+        elif kind == "unconfirmed_canary":
+            lines = [line for line in lines if json.loads(line)["type"] != "canary_rolled_back"]
+        elif kind == "unrecorded":
+            del lines[-5:]
+        else:
+            lines.extend(lines[-5:])
+        recovery.JOURNAL_PATH.write_bytes(b"".join(lines))
+        recovery.write_recovery_checksums(verified_journal=recovery._sha256(recovery.JOURNAL_PATH))
+    elif kind == "mark":
+        key = next(key for key in verified_batches if key[3:] == ("1h", "mark"))
+        verified_batches[key][-1]["close"] = 100.5
+    else:
+        key = next(key for key in verified_batches if key[4] == "orderflow")
+        for series in (key, (*key[:4], "futures")):
+            verified_batches[series][-1]["close"] = 100.5
+    checksums = recovery.CHECKSUM_PATH.read_bytes()
+    assert recovery.main(["--verify"]) == 2
+    assert report.read_bytes() == original
+    assert recovery.CHECKSUM_PATH.read_bytes() == checksums
+
+
+def test_checksum_refresh_cannot_register_changed_backup(rollback_case):
+    digest = recovery._sha256(recovery.JOURNAL_PATH)
+    recovery.write_recovery_checksums(verified_journal=digest)
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    recovery.BASELINE_DUMP.write_bytes(b"sample")
+    with pytest.raises(RuntimeError, match="dump"):
+        recovery.write_recovery_checksums(verified_journal=digest)
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+
+
+def test_rollback_rejects_replaced_dump_and_baseline(rollback_case):
+    conn, manifest, _ = rollback_case
+    recovery.write_recovery_checksums(verified_journal=recovery._sha256(recovery.JOURNAL_PATH))
+    original = recovery.CHECKSUM_PATH.read_bytes()
+    recovery.BASELINE_DUMP.write_bytes(b"sample")
+    saved = json.loads(recovery.BASELINE_PATH.read_text())
+    saved["dump_sha256"] = recovery._sha256(recovery.BASELINE_DUMP)
+    recovery.BASELINE_PATH.write_text(json.dumps(saved))
+    with pytest.raises(RuntimeError, match="baseline"):
+        recovery.rollback_recovery(conn, manifest)
+    conn.transaction.assert_not_called()
+    assert recovery.CHECKSUM_PATH.read_bytes() == original
+
+
+def test_rollback_requires_existing_backup_checksums(rollback_case):
+    conn, manifest, _ = rollback_case
+    lines = recovery.CHECKSUM_PATH.read_text().splitlines(keepends=True)
+    recovery.CHECKSUM_PATH.write_text("".join(
+        line for line in lines if recovery.BASELINE_DUMP.name not in line
+    ))
+    with pytest.raises(RuntimeError, match="baseline"):
+        recovery.rollback_recovery(conn, manifest)
+    conn.transaction.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [["--apply"], ["--watch"], ["--canary"]])
+@pytest.mark.parametrize("state", ["unconfirmed", "rolled_back", "missing_rollback_report"])
+def test_resume_rejects_ambiguous_and_rolled_back_journals(
+    args, state, verified_batches, monkeypatch,
+):
+    if state == "unconfirmed":
+        lines = recovery.JOURNAL_PATH.read_bytes().splitlines(keepends=True)
+        assert json.loads(lines[-1])["type"] == "batch_committed"
+        recovery.JOURNAL_PATH.write_bytes(b"".join(lines[:-1]))
+    else:
+        rollback = recovery.EVIDENCE / "rollback_result.json"
+        rollback.write_text(json.dumps({
+            "status": "rolled_back",
+            "journal_sha256": recovery._sha256(recovery.JOURNAL_PATH),
+        }))
+    recovery.write_recovery_checksums(verified_journal=recovery._sha256(recovery.JOURNAL_PATH))
+    if state == "missing_rollback_report":
+        rollback.unlink()
+    original = recovery.CHECKSUM_PATH.read_bytes(), recovery.JOURNAL_PATH.read_bytes()
+    monkeypatch.setattr(recovery, "ensure_recovery_baseline", lambda *_: None)
+    monkeypatch.setattr(recovery.time, "sleep", Mock(side_effect=RuntimeError("stop watch")))
+    cycle = Mock(side_effect=RuntimeError("unexpected write"))
+    monkeypatch.setattr(recovery, "run_cycle", cycle)
+    monkeypatch.setattr(recovery, "run_canary", cycle)
+
+    assert recovery.main([*args, "--resume"]) == 2
+    cycle.assert_not_called()
+    assert original == (recovery.CHECKSUM_PATH.read_bytes(), recovery.JOURNAL_PATH.read_bytes())
+    assert not recovery.STATUS_PATH.exists()

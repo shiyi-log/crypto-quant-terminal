@@ -2,6 +2,7 @@ import { createApp, watchEffect } from 'vue';
 
 import { registerAccessDirective } from '@vben/access';
 import { registerLoadingDirective } from '@vben/common-ui/es/loading';
+import { addCollection } from '@vben/icons';
 import { preferences } from '@vben/preferences';
 import { initStores } from '@vben/stores';
 import '@vben/styles';
@@ -16,7 +17,11 @@ import { initSetupVbenForm } from './adapter/form';
 import App from './app.vue';
 import { router } from './router';
 
+declare const __QUANT_LOCAL_ICONS__: Parameters<typeof addCollection>[0][];
+
 async function bootstrap(namespace: string) {
+  for (const icons of __QUANT_LOCAL_ICONS__) addCollection(icons);
+
   // 初始化组件适配器
   await initComponentAdapter();
 

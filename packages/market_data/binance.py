@@ -15,7 +15,6 @@ from .models import (
     INTERVAL_MS,
     Interval,
     MarkPrice,
-    SUPPORTED_INTERVALS,
     Ticker24h,
     decimal_value,
 )
@@ -183,13 +182,23 @@ def _parse_candle(
     if quote_volume is not None and quote_volume < 0:
         raise ValueError("quote_volume cannot be negative")
     trade_count = _timestamp(row[8], "trade_count") if kind == "trade" else None
+    taker_buy_base = decimal_value(row[9], "taker_buy_base") if kind == "trade" else None
+    taker_buy_quote = decimal_value(row[10], "taker_buy_quote") if kind == "trade" else None
     if high < max(open_price, close, low) or low > min(open_price, close, high):
         raise ValueError("kline row has invalid OHLC values")
     if close_time != open_time + INTERVAL_MS[interval] - 1:
         raise ValueError("kline timestamps are inconsistent with the interval")
+    if (
+        taker_buy_base is not None
+        and (taker_buy_base < 0 or taker_buy_base > base_volume)
+        or taker_buy_quote is not None
+        and (taker_buy_quote < 0 or taker_buy_quote > quote_volume)
+    ):
+        raise ValueError("taker buy volume is inconsistent with total volume")
     return Candle(
         _symbol(symbol), interval, open_time, close_time, open_price, high, low, close,
-        base_volume, quote_volume, trade_count, close_time < now_ms, kind,  # type: ignore[arg-type]
+        base_volume, quote_volume, trade_count, close_time < now_ms, kind,
+        taker_buy_base, taker_buy_quote,  # type: ignore[arg-type]
     )
 
 
@@ -241,7 +250,7 @@ class BinanceUsdMSource:
         end_time_ms: int | None = None,
     ) -> tuple[Candle, ...]:
         symbol = _symbol(symbol)
-        if interval not in SUPPORTED_INTERVALS:
+        if interval not in INTERVAL_MS:
             raise ValueError("unsupported interval")
         if not 1 <= limit <= 1500:
             raise ValueError("kline limit must be between 1 and 1500")

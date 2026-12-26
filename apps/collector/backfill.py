@@ -19,7 +19,7 @@ from packages.market_data.binance import (
     BinanceUsdMSource,
     PublicDataUnavailable,
 )
-from packages.market_data.models import INTERVAL_MS, Interval
+from packages.market_data.models import INTERVAL_MS, SUPPORTED_INTERVALS, Interval
 from packages.market_data.quality import assess_candles
 
 
@@ -183,12 +183,15 @@ async def backfill_market(
     if not symbols or type(days) is not int or days <= 0 or not 0 < now <= server_time:
         raise ValueError("invalid days, universe or exchange cutoff")
     windows = {}
-    for interval, step in INTERVAL_MS.items():
+    for interval in SUPPORTED_INTERVALS:
+        step = INTERVAL_MS[interval]
         end = now - now % step
         windows[interval] = [end - days * DAY_MS, end]
     if any(item["onboard_ms"] > windows["1d"][0] for item in plan["candidates"].values()):
         raise ValueError("window begins before a selected contract was listed")
-    expected = len(symbols) * 2 * sum(days * DAY_MS // step for step in INTERVAL_MS.values())
+    expected = len(symbols) * 2 * sum(
+        days * DAY_MS // INTERVAL_MS[interval] for interval in SUPPORTED_INTERVALS
+    )
     digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if resume and report_file.exists():
         previous = json.loads(report_file.read_text(encoding="utf-8"))

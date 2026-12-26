@@ -1,3 +1,4 @@
+import warnings
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
@@ -134,3 +135,20 @@ def test_private_read_auth_tracks_changes_after_startup():
     ).status_code == 200
     enabled = False
     assert client.get("/account").status_code == 200
+
+
+def test_openapi_operation_ids_are_unique_without_warnings():
+    app = create_app()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        schema = app.openapi()
+
+    operation_ids = [
+        operation["operationId"]
+        for path in schema["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, dict) and "operationId" in operation
+    ]
+    assert len(operation_ids) == len(set(operation_ids))
+    settings = schema["paths"]["/api/v1/settings/demo"]
+    assert settings["get"]["operationId"] != settings["post"]["operationId"]

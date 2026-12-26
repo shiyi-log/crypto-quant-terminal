@@ -1,12 +1,9 @@
 <script lang="ts" setup>
-import { computed } from 'vue';
-
 import { BasicLayout, LockScreen } from '@vben/layouts';
-import { preferences } from '@vben/preferences';
 import { useAccessStore } from '@vben/stores';
 
 const accessStore = useAccessStore();
-const avatar = computed(() => preferences.app.defaultAvatar);
+const logo = `${import.meta.env.BASE_URL}quant-mark.svg`;
 const displayName = '只读观察员';
 
 function handleUnlock() {
@@ -15,9 +12,9 @@ function handleUnlock() {
 </script>
 
 <template>
-  <BasicLayout :avatar :text="displayName">
+  <BasicLayout :avatar="logo" :logo-src="logo" :logo-src-dark="logo" :text="displayName">
     <template #lock-screen>
-      <LockScreen :avatar :text="displayName" @to-login="handleUnlock" />
+      <LockScreen :avatar="logo" :text="displayName" @to-login="handleUnlock" />
     </template>
   </BasicLayout>
 </template>

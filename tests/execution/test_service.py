@@ -113,6 +113,26 @@ def test_service_rejects_duplicate_intents():
         raise AssertionError("duplicate intent was accepted")
 
 
+@pytest.mark.parametrize("poll", [True, False])
+def test_standby_never_cancels_a_restored_open_order(tmp_path, poll):
+    from packages.execution import OrderWorkflow
+
+    store = SQLiteWorkflowStore(tmp_path / "restore.sqlite3")
+    try:
+        store.save(OrderWorkflow(make_intent(), OrderStatus.LIMIT_OPEN, venue_order_id="venue-1"))
+        port = FakePort([make_observation(ObservationStatus.OPEN, at=3)])
+        service = ExecutionService(port=port, execution_enabled=False, store=store)
+        action = service.advance if poll else service.timeout
+        result = action("service-1", now_ms=3)
+        assert port.commands == []
+        assert result.dispatch is None
+        assert result.transition.command is None
+        assert result.transition.reason == "execution_disabled"
+        assert store.load_all()[0].status is OrderStatus.LIMIT_OPEN
+    finally:
+        store.close()
+
+
 def test_advance_polls_limit_then_times_out_to_cancel_and_market_fallback(tmp_path):
     port = FakePort(
         [

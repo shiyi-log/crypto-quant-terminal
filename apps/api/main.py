@@ -10,7 +10,6 @@ from __future__ import annotations
 import inspect
 import hmac
 import ipaddress
-import os
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -20,6 +19,8 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+
+from apps.local_read import PRIVATE_ENDPOINTS, read_token
 
 from .market_provider import PublicMarketProvider
 from .runtime_provider import RuntimeReadinessProvider
@@ -43,7 +44,6 @@ _ENDPOINTS = (
     "runs",
     "modes",
 )
-_PRIVATE_ENDPOINTS = {"account", "portfolio", "risk", "orders", "fills", "fees", "reconciliation"}
 
 
 def _encode(value: Any) -> Any:
@@ -123,13 +123,17 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
+            if isinstance(provider, RuntimeReadinessProvider):
+                provider.start()
             yield
         finally:
+            if isinstance(provider, RuntimeReadinessProvider):
+                provider.close()
             market = provider.market if isinstance(provider, RuntimeReadinessProvider) else provider
             if isinstance(market, PublicMarketProvider):
                 await market.aclose()
 
-    app = FastAPI(title="Quant Terminal API", version="0.2.2", lifespan=lifespan)
+    app = FastAPI(title="Quant Terminal API", version="0.3.0", lifespan=lifespan)
 
     def register_endpoint(name: str) -> None:
         # Bind the resource to the route. FastAPI interprets a defaulted
@@ -137,15 +141,16 @@ def create_app(
         async def handler(request: Request):
             started = time.perf_counter() if name == "health" else None
             needs_auth = private_read_required() if callable(private_read_required) else private_read_required
-            if needs_auth and name in _PRIVATE_ENDPOINTS:
+            if needs_auth and name in PRIVATE_ENDPOINTS:
                 if not private_read_token:
                     raise HTTPException(
                         status_code=503,
                         detail={"code": "private_read_auth_not_configured"},
                     )
-                authorization = request.headers.get("authorization", "")
+                headers = request.headers.getlist("authorization")
+                authorization = headers[0] if len(headers) == 1 else ""
                 supplied_token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
-                if not supplied_token or not hmac.compare_digest(supplied_token, private_read_token):
+                if not supplied_token or not supplied_token.isascii() or not hmac.compare_digest(supplied_token, private_read_token):
                     raise HTTPException(
                         status_code=401,
                         detail={"code": "private_read_unauthorized"},
@@ -169,6 +174,8 @@ def create_app(
                         detail={"code": "provider_contract_invalid", "endpoint": name},
                     )
             response = JSONResponse(content=_encode(payload))
+            if name in PRIVATE_ENDPOINTS:
+                response.headers["Cache-Control"] = "no-store"
             if started is not None:
                 duration_ms = (time.perf_counter() - started) * 1000
                 response.headers["Server-Timing"] = f"health;dur={duration_ms:.3f}"
@@ -225,10 +232,50 @@ def create_app(
             raise HTTPException(status_code=500, detail={"code": "demo_settings_contract_invalid"})
         return JSONResponse(content=_encode(result))
 
-    app.add_api_route("/api/v1/settings/demo", demo_settings, methods=["GET", "POST"], name="demo_settings_v1")
-    app.add_api_route("/settings/demo", demo_settings, methods=["GET", "POST"], name="demo_settings")
-    app.add_api_route("/api/v1/settings/demo/test", demo_settings, methods=["POST"], name="test_demo_settings_v1")
-    app.add_api_route("/settings/demo/test", demo_settings, methods=["POST"], name="test_demo_settings")
+    # Register each method separately. FastAPI assigns one operation ID per
+    # route, so combining GET and POST would make both methods share an ID.
+    app.add_api_route(
+        "/api/v1/settings/demo",
+        demo_settings,
+        methods=["GET"],
+        name="demo_settings_v1_get",
+        operation_id="demo_settings_v1_api_v1_settings_demo_get",
+    )
+    app.add_api_route(
+        "/api/v1/settings/demo",
+        demo_settings,
+        methods=["POST"],
+        name="demo_settings_v1_post",
+        operation_id="demo_settings_v1_api_v1_settings_demo_post",
+    )
+    app.add_api_route(
+        "/settings/demo",
+        demo_settings,
+        methods=["GET"],
+        name="demo_settings_get",
+        operation_id="demo_settings_settings_demo_get",
+    )
+    app.add_api_route(
+        "/settings/demo",
+        demo_settings,
+        methods=["POST"],
+        name="demo_settings_post",
+        operation_id="demo_settings_settings_demo_post",
+    )
+    app.add_api_route(
+        "/api/v1/settings/demo/test",
+        demo_settings,
+        methods=["POST"],
+        name="test_demo_settings_v1",
+        operation_id="test_demo_settings_v1_api_v1_settings_demo_test_post",
+    )
+    app.add_api_route(
+        "/settings/demo/test",
+        demo_settings,
+        methods=["POST"],
+        name="test_demo_settings",
+        operation_id="test_demo_settings_settings_demo_test_post",
+    )
     return app
 
 
@@ -241,6 +288,6 @@ app = create_app(
     private_read_required=lambda: bool(
         _runtime_provider.config and _runtime_provider.config.demo.account_read_enabled
     ),
-    private_read_token=os.environ.get("QUANT_API_READ_TOKEN"),
+    private_read_token=read_token(),
     demo_settings_handler=_runtime_provider.handle_demo_settings,
 )

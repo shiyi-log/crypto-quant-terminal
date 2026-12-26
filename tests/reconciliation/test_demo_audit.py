@@ -246,3 +246,24 @@ def test_incomplete_or_unavailable_workflows_history_and_queries_stay_unknown():
     assert result["status"] == "unknown"
     assert not result["account_reconciliation_complete"]
     assert result["protection"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("second_symbol, expected", [("ETHUSDT", "matched"), ("BTCUSDT", "unknown")])
+def test_workflow_fill_ids_are_unique_within_the_same_symbol(second_symbol, expected):
+    from packages.execution import FillEvidence
+
+    fill = FillEvidence(
+        fill_id="trade-1", quantity=D(1), expected_price=D(100), actual_price=D(100),
+        fee=D(0), funding_fee=D(0), realized_pnl=D(0), occurred_at_ms=700,
+    )
+    workflows = tuple(
+        OrderWorkflow(
+            OrderIntent(key, symbol, "BUY", D(1), D(1), D(100), 500, 3000),
+            OrderStatus.FILLED, executed_quantity=D(1), average_price=D(100), fills=(fill,),
+        )
+        for key, symbol in (("a", "BTCUSDT"), ("b", second_symbol))
+    )
+    positions = ((position(),) if second_symbol == "BTCUSDT" else
+                 (position("1"), replace(position("1"), symbol=second_symbol)))
+    result = report(account(positions), workflows)
+    assert next(row for row in result["items"] if row["id"] == "workflow_positions")["status"] == expected

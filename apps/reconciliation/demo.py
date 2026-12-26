@@ -193,9 +193,10 @@ def _workflow_positions(
         ):
             return None
         for fill in work.fills:
-            if fill.fill_id in seen or fill.occurred_at_ms > now_ms:
+            key = (work.intent.symbol, fill.fill_id)
+            if key in seen or fill.occurred_at_ms > now_ms:
                 return None
-            seen.add(fill.fill_id)
+            seen.add(key)
     expected = replay_positions(workflows)
     if expected is None:
         return None

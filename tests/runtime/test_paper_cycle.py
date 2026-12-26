@@ -285,3 +285,50 @@ def test_original_quote_age_at_commit_controls_entire_batch(tmp_path, monkeypatc
             assert ledger.checkpoint(run_id)["decision_ms"] == BASE
             assert len(ledger.fills(run_id)) == first["fills"]
             assert not ledger.funding(run_id)
+
+
+@pytest.mark.parametrize("count, fault", [
+    (1000, None), (1001, None), (2000, None), (1001, "gap"), (1001, "repeat"),
+])
+def test_funding_history_pages_across_settlements(count, fault):
+    from apps.paper.runtime import _capture
+    from packages.market_data.binance import BinanceUsdMSource
+    from packages.paper import PaperValidationError
+
+    interval = 8 * 3_600_000
+    due = BASE + 2 * STEP
+    expected = [due + i * interval for i in range(count)]
+    starts = []
+
+    class FundingFeed(Feed):
+        async def get(self, path, params=None):
+            if not path.endswith("fundingRate"):
+                return await super().get(path, params)
+            start = params["startTime"]
+            starts.append(start)
+            assert len(starts) <= count // 1000 + 1
+            assert params["endTime"] == self.now and params["limit"] == 1000
+            times = [t for t in expected if t >= start][:1000]
+            if len(starts) == 2:
+                if fault == "gap":
+                    times = [expected[999] + interval + 1001]
+                elif fault == "repeat":
+                    times = [expected[999]]
+            return [dict(symbol=params["symbol"], fundingRate=".0001", markPrice="10",
+                         fundingTime=t) for t in times]
+
+    feed = FundingFeed(1 + (count - 1) * interval // STEP)
+    previous = {"observed_ms": due - STEP, "next_funding": {"COIN0USDT": due}}
+    capture = _capture(feed, BinanceUsdMSource(feed), {"COIN0USDT"}, previous, lambda: feed.now)
+    if fault:
+        if fault == "gap":
+            with pytest.raises(PaperValidationError, match="funding_history_incomplete"):
+                asyncio.run(capture)
+        else:
+            with pytest.raises(ValueError, match="outside requested time range"):
+                asyncio.run(capture)
+        assert len(starts) == 2
+    else:
+        settlements = asyncio.run(capture)[-1]
+        assert [q.funding_time_ms for q in settlements] == expected
+        assert starts == [previous["observed_ms"] + 1, *(t + 1 for t in expected[999::1000])]

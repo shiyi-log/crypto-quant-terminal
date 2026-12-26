@@ -41,6 +41,33 @@ def _market_rows(data, symbols):
     return result
 
 
+async def _funding_history(source, symbol, observed_ms, due, ts):
+    limit = 1000
+    max_interval = 8 * 3_600_000
+    rows = []
+    cursor = observed_ms + 1
+    while True:
+        page = await source.funding_rates(symbol, start_time_ms=cursor, end_time_ms=ts, limit=limit)
+        if len(page) > limit:
+            raise PaperValidationError("funding_history_incomplete")
+        for row in page:
+            at = row.funding_time_ms
+            if at < cursor or (not rows and abs(at - due) > 1000) or (
+                rows and at - rows[-1].funding_time_ms > max_interval + 1000
+            ):
+                raise PaperValidationError("funding_history_incomplete")
+            if row.mark_price is None or at >= ts:
+                raise PaperValidationError("funding_mark_missing")
+            rows.append(row)
+            # 起止时间均包含边界。满页时从最后一次结算的下一毫秒继续。
+            cursor = at + 1
+        if len(page) < limit:
+            break
+    if not rows or ts - rows[-1].funding_time_ms >= max_interval:
+        raise PaperValidationError("funding_history_incomplete")
+    return rows
+
+
 async def _capture(transport, source, symbols, previous, clock_ms):
     books, marks=await asyncio.gather(
         transport.get("/fapi/v1/ticker/bookTicker"), transport.get("/fapi/v1/premiumIndex"))
@@ -67,16 +94,8 @@ async def _capture(transport, source, symbols, previous, clock_ms):
                 if due!=int(marks[symbol]["nextFundingTime"]):
                     raise PaperValidationError("funding_schedule_changed")
                 continue
-            rows=await source.funding_rates(symbol,start_time_ms=previous["observed_ms"]+1,
-                                            end_time_ms=ts,limit=1000)
-            times=[row.funding_time_ms for row in rows]
-            if (not rows or len(rows)==1000 or times!=sorted(set(times)) or
-                abs(times[0]-due)>1000 or ts-times[-1]>=8*3_600_000 or
-                any(b-a>8*3_600_000+1000 for a,b in zip(times,times[1:]))):
-                raise PaperValidationError("funding_history_incomplete")
+            rows = await _funding_history(source, symbol, previous["observed_ms"], due, ts)
             for row in rows:
-                if row.mark_price is None or row.funding_time_ms>=ts:
-                    raise PaperValidationError("funding_mark_missing")
                 # 资金费按实际结算时刻入账，不能覆盖稍后采集的实时估值。
                 settlements.append(replace(quotes[symbol],mark_price=row.mark_price,
                     funding_rate=row.rate,funding_time_ms=row.funding_time_ms,as_of_ms=row.funding_time_ms))

@@ -144,6 +144,11 @@ def _position_modes(rows: tuple[BinancePosition, ...]) -> dict[tuple[str, str], 
         side = "LONG" if p.position_amount > 0 else "SHORT"
         if p.position_side not in (side, "BOTH") or (p.symbol, side) in result:
             return None
+        # 同一合约的正负两条非零持仓必须分别为 LONG 和 SHORT，单向模式不能同时持有两侧。
+        opposite = "SHORT" if side == "LONG" else "LONG"
+        other = result.get((p.symbol, opposite))
+        if other is not None and (other == "BOTH" or p.position_side == "BOTH"):
+            return None
         result[p.symbol, side] = p.position_side
     return result
 

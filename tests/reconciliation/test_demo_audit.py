@@ -103,6 +103,46 @@ def test_stop_coverage_requires_active_closing_side_mode_and_valid_trigger(chang
     assert not audit["allow_increase"]
 
 
+def test_hedged_positions_match_by_side_without_netting_workflow_or_protection():
+    positions = (position("2", "LONG"), position("-2", "SHORT"))
+    long = stop(position_side="LONG", reduce_only=False)
+    short = stop(
+        position_side="SHORT", side="BUY", stop_price=D(115), reduce_only=False,
+        order_id="2", client_order_id="short",
+    )
+    snapshot = account(positions, risk_positions=positions[::-1], algo_orders=(short, long))
+    audit = report(snapshot)
+    items = {row["id"]: row for row in audit["items"]}
+    assert items["positions"]["status"] == "matched"
+    assert items["positions"]["issues"] == []
+    assert items["workflow_positions"]["status"] == "unknown"
+    assert audit["protection"]["status"] == "covered"
+    assert {row["side"]: row["covered_quantity"] for row in audit["protection"]["items"]} == {
+        "long": D(2), "short": D(2),
+    }
+    assert not audit["allow_increase"]
+    single = report(replace(snapshot, algo_orders=(short,)))["protection"]
+    assert {row["side"]: row["status"] for row in single["items"]} == {
+        "long": "missing", "short": "covered",
+    }
+
+
+@pytest.mark.parametrize("positions", [
+    (position("2", "LONG"), position("2", "LONG")),
+    (position("2", "BOTH"), position("-2", "BOTH")),
+    (position("2", "BOTH"), position("-2", "SHORT")),
+    (position("2", "LONG"), position("-2", "BOTH")),
+    (position("2", "SHORT"),),
+])
+def test_conflicting_position_modes_cannot_verify_protection(positions):
+    audit = report(account(positions))
+    item = next(row for row in audit["items"] if row["id"] == "positions")
+    assert item["status"] == "mismatch"
+    assert "position_mode_mismatch" in item["issues"]
+    assert audit["protection"]["status"] == "unknown"
+    assert not audit["allow_increase"]
+
+
 def test_short_hedge_and_partially_filled_regular_stop_cannot_cover_other_leg():
     positions = (position("2", "LONG"), position("-2", "SHORT"))
     short = stop(position_side="SHORT", side="BUY", stop_price=D(115), reduce_only=False)

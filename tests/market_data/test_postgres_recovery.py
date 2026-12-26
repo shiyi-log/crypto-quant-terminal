@@ -388,3 +388,71 @@ def test_first_journal_and_clean_resume(tmp_path, isolated_recovery):
     recovery.write_recovery_checksums(verified_journal=resumed.digest)
     assert journal.digest != resumed.digest
     recovery._validate_rollback_journal(manifest)
+
+
+@pytest.fixture
+def rollback_case(tmp_path, monkeypatch, isolated_recovery):
+    from contextlib import nullcontext
+
+    identity = ("binance", "futures", "TEST/USDT:USDT", "1m", "futures")
+    manifest = {"series": [{"identity": identity, "origin_ms": 0, "interval_ms": 60_000}]}
+    _write_rollback_journal(tmp_path, monkeypatch, {
+        "type": "inserted", "identity": identity, "timestamp": 60_000, "source_key": SOURCE_KEY,
+    })
+    baseline = {"candle_rows": 3, "candle_sha256": "candles",
+                "dataset_rows": 1, "dataset_sha256": "datasets"}
+    recovery.BASELINE_PATH.write_text(json.dumps(baseline))
+    monkeypatch.setattr(recovery, "_base_baseline", lambda _: baseline)
+    conn = isolated_recovery
+    conn.transaction.return_value = nullcontext()
+    copy = Mock()
+    conn.cursor.return_value.copy.return_value = nullcontext(copy)
+    conn.execute.return_value.fetchone.return_value = {"count": 0, "mismatch_count": 0, "missing_count": 1}
+    conn.execute.return_value.rowcount = 0
+    return conn, manifest, copy
+
+
+def test_rollback_already_missing_key_preserves_baseline(rollback_case):
+    conn, manifest, copy = rollback_case
+    result = recovery.rollback_recovery(conn, manifest)
+    copy.write_row.assert_called_once_with((*manifest["series"][0]["identity"], 60_000, SOURCE_KEY))
+    assert result["base_snapshot_restored"]
+    assert result["removed_rows"] == 0
+    assert result["already_missing_rows"] == 1
+    cleanup = next(call.args[0] for call in conn.execute.call_args_list
+                   if "DELETE FROM quant.candle_datasets" in call.args[0])
+    assert "rollback_keys" in cleanup and "NOT EXISTS" in cleanup
+
+
+def test_missing_rollback_key_does_not_relax_baseline_check(rollback_case):
+    conn, manifest, _ = rollback_case
+    saved = json.loads(recovery.BASELINE_PATH.read_text())
+    recovery.BASELINE_PATH.write_text(json.dumps({**saved, "dataset_sha256": "different"}))
+    with pytest.raises(RuntimeError, match="did not return to baseline"):
+        recovery.rollback_recovery(conn, manifest)
+
+
+def test_rollback_refuses_changed_source_before_deletion(rollback_case):
+    conn, manifest, _ = rollback_case
+    conn.execute.return_value.fetchone.side_effect = [{"mismatch_count": 1, "missing_count": 0}, {"count": 0}]
+    with pytest.raises(RuntimeError, match="changed or unjournaled"):
+        recovery.rollback_recovery(conn, manifest)
+    assert not any("DELETE FROM" in call.args[0] for call in conn.execute.call_args_list)
+
+
+def test_rollback_rejects_log_changed_between_check_and_copy(rollback_case):
+    from contextlib import contextmanager
+
+    conn, manifest, copy = rollback_case
+
+    @contextmanager
+    def change_log():
+        old = recovery.JOURNAL_PATH.read_bytes()
+        recovery.JOURNAL_PATH.write_bytes(old.replace(b'"timestamp":60000', b'"timestamp":120000'))
+        yield copy
+        recovery.JOURNAL_PATH.write_bytes(old)
+
+    conn.cursor.return_value.copy.return_value = change_log()
+    with pytest.raises(RuntimeError, match="rollback journal"):
+        recovery.rollback_recovery(conn, manifest)
+    assert not any("DELETE FROM" in call.args[0] for call in conn.execute.call_args_list)

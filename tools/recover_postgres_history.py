@@ -1072,23 +1072,32 @@ def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
               timestamp bigint,source_key text
             ) ON COMMIT DROP
         """)
+        # 校验真正装入临时表的字节，防止两次读取之间日志被替换。
+        loaded_hash = hashlib.sha256()
         with conn.cursor().copy("COPY rollback_raw FROM STDIN") as copy:
-            with JOURNAL_PATH.open(encoding="utf-8") as handle:
+            with JOURNAL_PATH.open("rb") as handle:
                 for line in handle:
+                    loaded_hash.update(line)
                     record = json.loads(line)
                     if record.get("type") != "inserted":
                         continue
                     identity = record["identity"]
                     copy.write_row((*identity, int(record["timestamp"]), record["source_key"]))
+        if loaded_hash.hexdigest() != verified_journal:
+            raise RuntimeError("rollback journal changed while loading keys")
         conn.execute("""
             CREATE TEMP TABLE rollback_keys ON COMMIT DROP AS
             SELECT DISTINCT * FROM rollback_raw
         """)
-        mismatch_count = conn.execute("""
-            SELECT count(*) AS count FROM rollback_keys k
-            JOIN quant.candles c USING (exchange,market,pair,timeframe,candle_type,timestamp)
-            WHERE c.source_key IS DISTINCT FROM k.source_key OR k.source_key IS DISTINCT FROM %s
-        """, (SOURCE_KEY,)).fetchone()["count"]
+        # 写入意图在事务提交前落盘，已缺失的键可以跳过，现存行必须匹配来源。
+        preflight = conn.execute("""
+            SELECT count(*) FILTER (WHERE c.timestamp IS NULL) AS missing_count,
+                   count(*) FILTER (WHERE k.source_key IS DISTINCT FROM %s OR
+                     (c.timestamp IS NOT NULL AND c.source_key IS DISTINCT FROM k.source_key)
+                   ) AS mismatch_count
+            FROM rollback_keys k
+            LEFT JOIN quant.candles c USING (exchange,market,pair,timeframe,candle_type,timestamp)
+        """, (SOURCE_KEY,)).fetchone()
         unjournaled = conn.execute("""
             SELECT count(*) AS count FROM quant.candles c
             WHERE c.source_key=%s AND NOT EXISTS (
@@ -1097,7 +1106,7 @@ def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
                     (c.exchange,c.market,c.pair,c.timeframe,c.candle_type,c.timestamp)
             )
         """, (SOURCE_KEY,)).fetchone()["count"]
-        if mismatch_count or unjournaled:
+        if preflight["mismatch_count"] or unjournaled:
             raise RuntimeError("rollback preflight found changed or unjournaled recovery rows")
         removed = conn.execute("""
             DELETE FROM quant.candles c USING rollback_keys k
@@ -1105,17 +1114,18 @@ def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
                   (k.exchange,k.market,k.pair,k.timeframe,k.candle_type,k.timestamp)
               AND c.source_key=k.source_key
         """).rowcount
-        for item in manifest["series"]:
-            identity = tuple(item["identity"])
-            conn.execute("""
-                DELETE FROM quant.candle_datasets d
-                WHERE exchange=%s AND market=%s AND pair=%s AND timeframe=%s AND candle_type=%s
-                  AND NOT EXISTS (
-                    SELECT 1 FROM quant.candles c WHERE c.exchange=d.exchange
-                      AND c.market=d.market AND c.pair=d.pair AND c.timeframe=d.timeframe
-                      AND c.candle_type=d.candle_type
-                  )
-            """, identity)
+        conn.execute("""
+            DELETE FROM quant.candle_datasets d
+            WHERE EXISTS (
+                SELECT 1 FROM rollback_keys k
+                WHERE (k.exchange,k.market,k.pair,k.timeframe,k.candle_type) =
+                      (d.exchange,d.market,d.pair,d.timeframe,d.candle_type)
+            ) AND NOT EXISTS (
+                SELECT 1 FROM quant.candles c WHERE c.exchange=d.exchange
+                  AND c.market=d.market AND c.pair=d.pair AND c.timeframe=d.timeframe
+                  AND c.candle_type=d.candle_type
+            )
+        """)
         after = _base_baseline(conn)
         if any(after[name] != saved[name] for name in (
             "candle_rows", "candle_sha256", "dataset_rows", "dataset_sha256",
@@ -1125,6 +1135,7 @@ def rollback_recovery(conn, manifest: dict[str, Any]) -> dict[str, Any]:
         "status": "rolled_back",
         "journal_sha256": verified_journal,
         "removed_rows": removed,
+        "already_missing_rows": preflight["missing_count"],
         "base_snapshot_restored": True,
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
     }
